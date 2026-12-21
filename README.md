@@ -17,6 +17,18 @@ The script downloads one pinned FFmpeg build, checks its SHA-256 and unpacks it 
 
 ## Keep the last minutes of a game
 
+Double-click `rewindw.exe` in `target\release`, or start it from a terminal:
+
+```powershell
+target\release\rewind
+```
+
+Choose the game from the list of open windows, and recording starts. The one you chose last is at the top. **Record something else** in the sidebar leads back to the list.
+
+rewind can start with Windows: turn it on under Start in the settings. It then waits as an icon beside the clock, without a window, and starts recording once the program you chose last has been open for five seconds. If you open the window while it waits, choose there instead. Starting rewind again brings up the window of the one that is running.
+
+The window's title can also be given in the terminal, for example to record without choosing:
+
 ```powershell
 target\release\rewind list
 target\release\rewind run --window "part of the title"

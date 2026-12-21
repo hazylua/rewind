@@ -2,6 +2,7 @@
 
 pub mod app;
 mod audio;
+mod autostart;
 pub mod buffer;
 pub mod capture;
 pub mod clips;

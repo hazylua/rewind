@@ -23,7 +23,7 @@ use rewind_core::ring::Ring;
 use rewind_core::settings::Settings;
 use rewind_core::time::Ticks;
 
-use crate::capture::{self, CaptureCounters};
+use crate::capture::{self, CaptureCounters, Wanted};
 use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
@@ -83,18 +83,17 @@ pub enum Change {
     Stop,
 }
 
-/// Fills the buffer from the window whose title contains `window` until it's told to
-/// stop, or for `duration`. The save hotkey works meanwhile, through this thread's
+/// Fills the buffer from the `wanted` window until it's told to stop, or for `duration`. The save hotkey works meanwhile, through this thread's
 /// window messages. `view` shows how it goes.
 pub fn run(
     settings: &Settings,
-    window: &str,
+    wanted: &Wanted,
     earlier: Earlier,
     duration: Option<Duration>,
     controls: &Controls,
     view: &Arc<BufferView>,
 ) -> anyhow::Result<Report> {
-    let (title, window) = capture::find_window(window)?;
+    let (title, window) = wanted.find()?;
     if !capture::is_showing(window) {
         bail!("{title} is minimised. Restore it first, so that its size is known");
     }

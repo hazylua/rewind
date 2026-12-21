@@ -14,6 +14,7 @@ use super::selection::Marks;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
+use crate::capture::Wanted;
 use crate::review::{Command, Review};
 
 /// What the last recorder returned in the end. `None` until the first has.
@@ -35,7 +36,7 @@ pub struct Session {
 /// What a recorder is started with.
 pub struct Start {
     pub settings: Settings,
-    pub window: String,
+    pub wanted: Wanted,
     pub earlier: Earlier,
     pub duration: Option<Duration>,
     /// Ends the recorder from outside of the window.
@@ -124,10 +125,10 @@ impl Recorder {
     fn start(start: Start, view: &Arc<BufferView>) -> std::io::Result<Self> {
         let (changes, changed) = unbounded();
         let view = Arc::clone(view);
-        let Start { settings, window, earlier, duration, stop, outcome } = start;
+        let Start { settings, wanted, earlier, duration, stop, outcome } = start;
         let controls = Controls { stop, changes: changed };
         let record = move || {
-            let mut result = buffer::run(&settings, &window, earlier, duration, &controls, &view);
+            let mut result = buffer::run(&settings, &wanted, earlier, duration, &controls, &view);
             let error = result.as_ref().err().map(|error| format!("Recording stopped: {error:#}"));
             let mut outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner);
             if let (Ok(report), Some(Ok(before))) = (&mut result, &*outcome) {

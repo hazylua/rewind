@@ -15,7 +15,7 @@ use super::ask_for_path;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
 use crate::encode::{EncoderKind, HandOff};
-use crate::{buffer, hotkeys};
+use crate::{autostart, buffer, hotkeys};
 
 /// How wide the form gets.
 const WIDTH: f32 = 560.0;
@@ -28,6 +28,8 @@ const FULL_HD: Size = Size { width: 1920, height: 1080 };
 pub struct SettingsScreen {
     draft: Draft,
     choosing: Option<(Folder, Receiver<Option<PathBuf>>)>,
+    /// Whether Windows starts rewind.
+    starts: bool,
     /// Shown above the form until it's closed.
     pub problem: Option<String>,
 }
@@ -67,7 +69,8 @@ type Problems = Vec<(&'static str, String)>;
 
 impl SettingsScreen {
     pub fn new(current: &Settings) -> Self {
-        Self { draft: Draft::of(current), choosing: None, problem: None }
+        let starts = autostart::is_on();
+        Self { draft: Draft::of(current), choosing: None, starts, problem: None }
     }
 
     /// Returns the new settings once they should apply.
@@ -95,6 +98,7 @@ impl SettingsScreen {
                 self.show_video(ui, situation, &problems);
                 self.show_sound(ui, situation);
                 self.show_clips(ui, frame, &problems);
+                self.show_start(ui);
             });
             apply = self.show_actions(ui, situation, &settings, problems.is_empty());
         });
@@ -260,6 +264,23 @@ impl SettingsScreen {
         if choose {
             self.choose(ui, frame, Folder::Clips);
         }
+    }
+
+    fn show_start(&mut self, ui: &mut Ui) {
+        let description = "Applies at once. rewind then waits beside the clock, and records \
+                           the program you chose last as soon as it opens.";
+        fieldset(ui, "Start", description, |ui| {
+            let mut starts = self.starts;
+            if checkbox(ui, &mut starts, "Start with Windows").changed() {
+                match autostart::set(starts) {
+                    Ok(()) => self.starts = starts,
+                    Err(error) => {
+                        tracing::error!(%error, "can't change whether Windows starts rewind");
+                        self.problem = Some(format!("Starting with Windows can't change: {error}"));
+                    }
+                }
+            }
+        });
     }
 
     fn choose(&mut self, ui: &Ui, frame: &eframe::Frame, which: Folder) {

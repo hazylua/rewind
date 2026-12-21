@@ -77,7 +77,7 @@ impl WindowFollower {
             return;
         }
         self.last_search = Instant::now();
-        if let Some(window) = self.target.find() {
+        if let Some((_, window)) = self.target.find() {
             match self.capture(window) {
                 Ok(()) => tracing::info!("found the program's window again"),
                 Err(error) => tracing::warn!(%error, "can't capture the program's new window"),
