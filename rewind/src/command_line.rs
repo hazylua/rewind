@@ -1,18 +1,20 @@
-//! Command-line options shared by the recorder and the zero-copy test.
+//! Command-line options shared by the app and the zero-copy test.
 
 use std::path::PathBuf;
 use std::time::Duration;
+use std::{io, thread};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, bail, ensure};
+use crossbeam_channel::{Receiver, bounded};
 use rewind_core::settings::Settings;
 
-use crate::config;
 use crate::recording::{Report, Request, record};
+use crate::{buffer, config};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
     window: String,
-    output: PathBuf,
+    output: Option<PathBuf>,
     seconds: Option<u64>,
     config: Option<PathBuf>,
 }
@@ -28,12 +30,54 @@ pub fn record_from_options(
     let request = Request {
         window: options.window,
         duration: Duration::from_secs(options.seconds.unwrap_or(default_seconds)),
-        output: options.output,
+        output: options.output.context("--out file.mp4 is required")?,
         require_zero_copy,
     };
     let report = record(&settings, &request)?;
     print_report(&report, &request);
     Ok(())
+}
+
+/// Fills the buffer as described by command-line options, until Enter is pressed.
+pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let options = parse(options)?;
+    ensure!(options.output.is_none(), "--out is only for `rewind record`");
+    let settings = load_settings(options.config)?;
+    let duration = options.seconds.map(Duration::from_secs);
+    println!("Press Enter in this window to stop.");
+    let report = buffer::run(&settings, &options.window, duration, &enter_pressed()?)?;
+    print_buffer_report(&report);
+    Ok(())
+}
+
+/// Receives once Enter is pressed. Stays silent without a terminal to press it in.
+fn enter_pressed() -> io::Result<Receiver<()>> {
+    let (pressed, receiver) = bounded(1);
+    thread::Builder::new().name("terminal".to_owned()).spawn(move || {
+        if io::stdin().read_line(&mut String::new()).is_ok_and(|bytes| bytes > 0) {
+            // Fails if the recording has ended by itself.
+            let _delivered = pressed.send(());
+        }
+    })?;
+    Ok(receiver)
+}
+
+fn print_buffer_report(report: &buffer::Report) {
+    let kept = &report.kept;
+    println!("Frames delivered by Windows: {}", report.delivered);
+    println!("Left out by the frame-rate cap: {}", report.capped);
+    println!("Lost because the encoder was behind: {}", report.lost);
+    println!("New pictures: {}", report.pictures);
+    println!("Repeats of the picture before: {}", report.repeats);
+    println!(
+        "In the buffer: {:.1} s in {} segments, {:.1} MB",
+        kept.recorded.as_millis_f64() / 1000.0,
+        kept.segments,
+        kept.bytes as f64 / 1e6
+    );
+    for clip in &kept.clips {
+        println!("Saved {}", clip.display());
+    }
 }
 
 fn load_settings(path: Option<PathBuf>) -> anyhow::Result<Settings> {
@@ -72,7 +116,7 @@ fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {
     }
     Ok(Options {
         window: window.context("--window \"part of the title\" is required")?,
-        output: output.context("--out file.mp4 is required")?,
+        output,
         seconds,
         config,
     })
@@ -93,7 +137,7 @@ mod tests {
             options,
             Options {
                 window: "game".to_owned(),
-                output: PathBuf::from("a.mp4"),
+                output: Some(PathBuf::from("a.mp4")),
                 seconds: Some(10),
                 config: None
             }
@@ -101,10 +145,18 @@ mod tests {
     }
 
     #[test]
+    fn each_command_checks_the_output_option() {
+        let words = |text: &str| -> Vec<String> { text.split(' ').map(str::to_owned).collect() };
+        let record = record_from_options(words("--window game").into_iter(), 1, false);
+        assert!(record.unwrap_err().to_string().contains("--out"));
+        let buffer = buffer_from_options(words("--window game --out a.mp4").into_iter());
+        assert!(buffer.unwrap_err().to_string().contains("--out"));
+    }
+
+    #[test]
     fn explains_what_is_missing_or_wrong() {
         for (text, expected) in [
             ("--out a.mp4", "--window"),
-            ("--window game", "--out"),
             ("--window", "needs a value"),
             ("--window game --out a.mp4 --seconds 0", "positive"),
             ("--window game --out a.mp4 --seconds soon", "positive"),

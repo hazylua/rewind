@@ -4,8 +4,9 @@
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
 
-use crossbeam_channel::{Receiver, Sender, TrySendError, bounded};
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender, TrySendError, bounded};
 use rewind_core::placement::Size;
 use rewind_core::settings::FrameRateCap;
 use rewind_core::time::Ticks;
@@ -13,8 +14,9 @@ use rewind_core::timing::FrameRateLimiter;
 
 use crate::ffi::d3d::{ComputeQueue, Error, Gpu, Texture, create_bgra_texture};
 
-/// Lets the encoder fall about 55 ms behind at 144 Hz.
-const TEXTURES: usize = 8;
+/// Lets the encoder fall about 55 ms behind at 144 Hz, with one more texture for
+/// the last picture, which the buffer holds on to.
+const TEXTURES: usize = 9;
 
 #[derive(Debug, Default)]
 pub struct CaptureCounters {
@@ -29,6 +31,15 @@ pub struct CaptureCounters {
 pub struct CapturedFrame {
     pub(crate) texture: Texture,
     pub captured_at: Ticks,
+}
+
+/// What `FrameReceiver::wait` found.
+pub enum Received {
+    Frame(CapturedFrame),
+    /// Nothing arrived in time.
+    Nothing,
+    /// The capture ended and every frame has been received.
+    Ended,
 }
 
 pub struct FrameWriter {
@@ -50,13 +61,13 @@ pub fn create(
     gpu: &Gpu,
     size: Size,
     cap: FrameRateCap,
-) -> Result<(FrameWriter, FrameReceiver, Arc<CaptureCounters>), Error> {
+    counters: Arc<CaptureCounters>,
+) -> Result<(FrameWriter, FrameReceiver), Error> {
     let (recycle, free) = bounded(TEXTURES);
     let (filled_sender, filled) = bounded(TEXTURES);
     for _ in 0..TEXTURES {
         give_back(&recycle, create_bgra_texture(gpu, size)?);
     }
-    let counters = Arc::new(CaptureCounters::default());
     let writer = FrameWriter {
         gpu: gpu.clone(),
         queue: ComputeQueue::new(gpu)?,
@@ -64,9 +75,9 @@ pub fn create(
         free,
         filled: filled_sender,
         recycle: recycle.clone(),
-        counters: Arc::clone(&counters),
+        counters,
     };
-    Ok((writer, FrameReceiver { filled, recycle }, counters))
+    Ok((writer, FrameReceiver { filled, recycle }))
 }
 
 impl FrameWriter {
@@ -110,6 +121,15 @@ impl FrameReceiver {
     /// has been received.
     pub fn next(&self) -> Option<CapturedFrame> {
         self.filled.recv().ok()
+    }
+
+    /// Like `next`, but gives up after `timeout`.
+    pub fn wait(&self, timeout: Duration) -> Received {
+        match self.filled.recv_timeout(timeout) {
+            Ok(frame) => Received::Frame(frame),
+            Err(RecvTimeoutError::Timeout) => Received::Nothing,
+            Err(RecvTimeoutError::Disconnected) => Received::Ended,
+        }
     }
 
     pub fn recycle(&self, frame: CapturedFrame) {

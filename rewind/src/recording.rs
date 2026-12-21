@@ -1,6 +1,7 @@
 //! Records one window to one MP4 file.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -10,7 +11,7 @@ use crossbeam_channel::{RecvTimeoutError, bounded};
 use rewind_core::settings::Settings;
 use rewind_core::timing::FrameTimer;
 
-use crate::capture::{self, FrameReceiver};
+use crate::capture::{self, CaptureCounters, FrameReceiver};
 use crate::encode::{EncodeError, HandOff, Mp4Writer, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::Gpu;
 
@@ -60,7 +61,9 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
     let writer = Mp4Writer::create(&request.output, encoder.context())
         .with_context(|| format!("can't create {}", request.output.display()))?;
 
-    let (capture, frames, counters) = capture::start(&gpu, window, format.size, settings)?;
+    let counters = Arc::new(CaptureCounters::default());
+    let (capture, frames) =
+        capture::start(&gpu, window, format.size, settings, Arc::clone(&counters))?;
     let timer = FrameTimer::new(settings.keyframe_interval());
     let (finished, wait_for_finish) = bounded::<()>(1);
     let encoding = thread::Builder::new().name("encode".to_owned()).spawn(move || {

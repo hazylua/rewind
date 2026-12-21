@@ -157,6 +157,11 @@ impl VideoEncoder {
         self.stream.encoder.as_ref()
     }
 
+    /// A copy of the stream's parameters, for writing it to a file later.
+    pub fn parameters(&self) -> codec::Parameters {
+        codec::Parameters::from(&self.stream.encoder)
+    }
+
     /// Queues a frame. `texture` can be reused as soon as this returns.
     pub(crate) fn send(
         &mut self,
@@ -230,7 +235,8 @@ fn open_encoder(
     video.set_color_primaries(color::Primaries::BT709);
     video.set_color_transfer_characteristic(color::TransferCharacteristic::BT709);
     video.set_color_range(color::Range::MPEG);
-    // MP4 keeps the parameter sets in its header.
+    // MP4 keeps the parameter sets in its header. The MPEG-TS muxer copies
+    // them in front of each keyframe that lacks them.
     video.set_flags(codec::Flags::GLOBAL_HEADER);
     if kind == EncoderKind::Qsv {
         // A maximum bitrate would turn QSV's constant-quality mode off.

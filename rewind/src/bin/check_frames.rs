@@ -1,10 +1,10 @@
-//! Checks a recording of `framecounter` for lost frames: every number has to be
+//! Checks a recording, or a folder of buffer segments, of `framecounter` for lost frames: every number has to be
 //! there, in order. Repeats are counted but aren't an error. Some Windows
 //! versions deliver a frame on every monitor refresh, changed or not, so a
 //! 144 Hz monitor shows each number two or three times.
 
-use std::env;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::{env, fs, io};
 
 use anyhow::{Context, bail};
 use rewind::frame_check::{RecordedFrame, read_frames};
@@ -12,8 +12,12 @@ use rewind_core::frame_sequence::{Fault, faults};
 
 fn main() -> anyhow::Result<()> {
     let path =
-        env::args_os().nth(1).map(PathBuf::from).context("usage: check_frames <file.mp4>")?;
-    let frames = read_frames(&path).with_context(|| format!("can't decode {}", path.display()))?;
+        env::args_os().nth(1).map(PathBuf::from).context("usage: check_frames <file or folder>")?;
+    let mut frames = Vec::new();
+    for file in files(&path)? {
+        let decoded = read_frames(&file);
+        frames.extend(decoded.with_context(|| format!("can't decode {}", file.display()))?);
+    }
     print_summary(&frames);
 
     let numbers: Vec<_> = frames.iter().map(|frame| frame.number).collect();
@@ -31,6 +35,22 @@ fn main() -> anyhow::Result<()> {
     }
     println!("No number is missing, unreadable or out of order.");
     Ok(())
+}
+
+/// The file itself, or the segments in a folder from oldest to newest.
+fn files(path: &Path) -> io::Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Ok(vec![path.to_owned()]);
+    }
+    let mut segments = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        if file.extension().is_some_and(|extension| extension == "ts") {
+            segments.push(file);
+        }
+    }
+    segments.sort();
+    Ok(segments)
 }
 
 fn print_summary(frames: &[RecordedFrame]) {

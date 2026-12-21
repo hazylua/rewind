@@ -220,3 +220,27 @@ Measured on Windows 10 build 19045 with a Radeon RX 7700 XT and a 144 Hz monitor
 - **The FFmpeg build has every encoder the plan needs**, including `h264_mf` and
   `hevc_mf`. The pin is a month-end build, because BtbN deletes daily ones after
   about two weeks.
+
+## Milestone 2 decisions
+
+- **Repeats are found by comparing pixels** with the last new picture, on the
+  compute queue. They are still encoded, with their own time, and flagged in the
+  index. A repeat has the number of the picture it repeats.
+- **The save hotkey cuts the current segment first**, so a clip ends at the key
+  press and not up to two seconds before it.
+- **A pause drains the encoder and opens a new one.** Encoders keep the last frames
+  until more arrive, and draining is the only way to get them out. The segment is
+  complete as soon as the game is minimised or closed.
+- **Clips are copied on a thread of their own**, holding a lease on their segments.
+  A long copy would otherwise block the buffer thread, and the encoder behind it.
+- **Clips take their times from the index**, since MPEG-TS rounds them to
+  1/90000 s.
+- **Every start empties the buffer folder** until startup recovery exists
+  (milestone 9). A lock file keeps a second rewind out of a folder in use.
+- **There is no window yet**, only a message loop for the hotkey. eframe shows its
+  window briefly before it can be hidden, which could take the focus from a game,
+  and there is nothing to show in it before milestone 3.
+
+Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor: 5,748 frames in
+40 s, none lost, at about 0.9% of all cores. The comparison flagged 1,220 of them
+as repeats. In a `framecounter` recording the flags match the numbers exactly.

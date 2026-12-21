@@ -14,7 +14,7 @@ use windows::Win32::Graphics::Direct3D11::{
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::*;
 use windows::Win32::Graphics::Dxgi::IDXGIResource1;
-use windows::core::{Interface, PCWSTR, s};
+use windows::core::{Interface, PCSTR, PCWSTR, s};
 
 use super::{Error, Gpu};
 
@@ -25,7 +25,7 @@ const GROUP: u32 = 16;
 
 /// A texture the compute queue can use.
 pub struct Texture {
-    raw: ID3D12Resource,
+    pub(super) raw: ID3D12Resource,
     pub size: Size,
 }
 
@@ -125,7 +125,10 @@ impl ComputeQueue {
 
     /// Records commands, submits them and waits until the GPU has run them, so
     /// everything they use only has to live through this call.
-    fn run(&mut self, record: impl FnOnce(&ID3D12GraphicsCommandList)) -> Result<(), Error> {
+    pub(super) fn run(
+        &mut self,
+        record: impl FnOnce(&ID3D12GraphicsCommandList),
+    ) -> Result<(), Error> {
         // SAFETY: the previous list has finished, so its memory can be reused. A
         // null event makes `SetEventOnCompletion` wait instead of returning.
         unsafe {
@@ -143,14 +146,14 @@ impl ComputeQueue {
 
 /// A texture switched to a state for as long as this lives. Between uses all
 /// textures are in the common state, which D3D11 and other queues expect.
-struct InState<'a> {
+pub(super) struct InState<'a> {
     list: &'a ID3D12GraphicsCommandList,
     raw: &'a ID3D12Resource,
     state: D3D12_RESOURCE_STATES,
 }
 
 impl<'a> InState<'a> {
-    fn new(
+    pub(super) fn new(
         list: &'a ID3D12GraphicsCommandList,
         raw: &'a ID3D12Resource,
         state: D3D12_RESOURCE_STATES,
@@ -196,12 +199,48 @@ fn borrow(resource: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
     unsafe { transmute_copy(resource) }
 }
 
+/// A compute shader and its bindings, which the shader source declares.
+pub(super) struct Pipeline {
+    signature: ID3D12RootSignature,
+    state: ID3D12PipelineState,
+}
+
+impl Pipeline {
+    pub(super) fn new(device: &ID3D12Device, source: &str) -> Result<Self, Error> {
+        let shader = compile_shader(source)?;
+        // SAFETY: the shader bytes and the description are live for each call,
+        // and the shader holds the root signature.
+        unsafe {
+            let signature: ID3D12RootSignature = device.CreateRootSignature(0, &shader)?;
+            let mut description = D3D12_COMPUTE_PIPELINE_STATE_DESC {
+                pRootSignature: ManuallyDrop::new(Some(signature.clone())),
+                CS: D3D12_SHADER_BYTECODE {
+                    pShaderBytecode: shader.as_ptr().cast(),
+                    BytecodeLength: shader.len(),
+                },
+                ..Default::default()
+            };
+            let state = device.CreateComputePipelineState(&description);
+            ManuallyDrop::drop(&mut description.pRootSignature);
+            Ok(Self { signature, state: state? })
+        }
+    }
+
+    pub(super) fn bind(&self, list: &ID3D12GraphicsCommandList) {
+        // SAFETY: the list is open, and `ComputeQueue::run` waits for it while
+        // this is borrowed.
+        unsafe {
+            list.SetComputeRootSignature(&self.signature);
+            list.SetPipelineState(&self.state);
+        }
+    }
+}
+
 /// Converts captured textures to NV12 video of one size.
 pub struct Nv12Converter {
     gpu: Gpu,
     queue: ComputeQueue,
-    signature: ID3D12RootSignature,
-    pipeline: ID3D12PipelineState,
+    pipeline: Pipeline,
     /// The source, luma and chroma, in this order.
     descriptors: ID3D12DescriptorHeap,
     luma: ID3D12Resource,
@@ -231,27 +270,14 @@ impl Nv12Converter {
         let writable = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
         let luma = create_texture(device, size, LUMA, writable)?;
         let chroma = create_texture(device, half(size), CHROMA, writable)?;
-        let shader = compile_shader()?;
         let heap = D3D12_DESCRIPTOR_HEAP_DESC {
             Type: D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV,
             NumDescriptors: 3,
             Flags: D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE,
             NodeMask: 0,
         };
-        // SAFETY: the shader bytes and descriptions are live for each call, and
-        // the shader holds the root signature. The heap has room for 3 entries.
+        // SAFETY: the description is a live local, and the heap has 3 entries.
         unsafe {
-            let signature: ID3D12RootSignature = device.CreateRootSignature(0, &shader)?;
-            let mut pipeline = D3D12_COMPUTE_PIPELINE_STATE_DESC {
-                pRootSignature: ManuallyDrop::new(Some(signature.clone())),
-                CS: D3D12_SHADER_BYTECODE {
-                    pShaderBytecode: shader.as_ptr().cast(),
-                    BytecodeLength: shader.len(),
-                },
-                ..Default::default()
-            };
-            let created = device.CreateComputePipelineState(&pipeline);
-            ManuallyDrop::drop(&mut pipeline.pRootSignature);
             let descriptors: ID3D12DescriptorHeap = device.CreateDescriptorHeap(&heap)?;
             for (index, plane) in [(1, &luma), (2, &chroma)] {
                 let entry = descriptor(device, &descriptors, index);
@@ -260,8 +286,7 @@ impl Nv12Converter {
             Ok(Self {
                 queue: ComputeQueue::new(gpu)?,
                 gpu: gpu.clone(),
-                signature,
-                pipeline: created?,
+                pipeline: Pipeline::new(device, include_str!("nv12.hlsl"))?,
                 descriptors,
                 luma,
                 chroma,
@@ -373,12 +398,11 @@ impl Nv12Converter {
                 let _source = InState::new(list, &source.raw, read);
                 let _luma = InState::new(list, luma, write);
                 let _chroma = InState::new(list, chroma, write);
+                self.pipeline.bind(list);
                 // SAFETY: the bindings match the root signature in the shader,
                 // and everything bound outlives the wait in `ComputeQueue::run`.
                 unsafe {
                     list.SetDescriptorHeaps(&[Some(self.descriptors.clone())]);
-                    list.SetComputeRootSignature(&self.signature);
-                    list.SetPipelineState(&self.pipeline);
                     list.SetComputeRoot32BitConstants(
                         0,
                         constants.len() as u32,
@@ -443,8 +467,7 @@ fn shader_constants(placement: Placement, source: Size) -> [f32; 10] {
 }
 
 /// The compiler is part of Windows.
-fn compile_shader() -> Result<Vec<u8>, Error> {
-    let source = include_str!("nv12.hlsl");
+fn compile_shader(source: &str) -> Result<Vec<u8>, Error> {
     let (mut code, mut messages) = (None, None);
     // SAFETY: the pointers refer to live data of the given length and to live
     // locals. A blob's pointer and size describe its memory while it lives.
@@ -452,7 +475,7 @@ fn compile_shader() -> Result<Vec<u8>, Error> {
         let result = D3DCompile(
             source.as_ptr().cast(),
             source.len(),
-            s!("nv12.hlsl"),
+            PCSTR::null(),
             None,
             None,
             s!("main"),
@@ -478,7 +501,7 @@ fn compile_shader() -> Result<Vec<u8>, Error> {
 /// # Safety
 ///
 /// `index` must be within the heap.
-unsafe fn descriptor(
+pub(super) unsafe fn descriptor(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
     index: usize,
@@ -526,7 +549,7 @@ fn create_texture(
     create_resource(device, D3D12_HEAP_TYPE_DEFAULT, &description, D3D12_RESOURCE_STATE_COMMON)
 }
 
-fn create_resource(
+pub(super) fn create_resource(
     device: &ID3D12Device,
     heap: D3D12_HEAP_TYPE,
     description: &D3D12_RESOURCE_DESC,
