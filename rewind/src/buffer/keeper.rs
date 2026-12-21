@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use std::{fs, io, thread};
+use std::{io, thread};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rewind_core::index::SegmentIndex;
@@ -59,6 +59,8 @@ const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part 
 
 pub struct Keeper {
     pub ring: Ring,
+    /// What an earlier run left, oldest first.
+    pub recovered: Vec<Segment>,
     pub folder: Arc<BufferFolder>,
     pub formats: StreamFormats,
     pub limits: Limits,
@@ -98,6 +100,9 @@ impl Keeper {
     /// Runs until `Message::Stop`, and then until every clip is saved.
     pub fn run(mut self) -> io::Result<Kept> {
         let mut work = Work::default();
+        for segment in std::mem::take(&mut self.recovered) {
+            self.keep(segment, &mut work);
+        }
         let mut stopping = false;
         while !stopping || work.saving > 0 {
             let wait = match work.save_by {
@@ -141,17 +146,18 @@ impl Keeper {
     }
 
     fn add(&mut self, id: SegmentId, index: SegmentIndex, work: &mut Work) -> io::Result<()> {
-        let file = self.folder.segment(id);
-        fs::rename(self.folder.unfinished(id), &file)?;
-        let bytes = fs::metadata(&file)?.len();
+        let bytes = self.folder.finish(id, &index)?;
         let (frames, seconds) = (index.frames.len(), index.duration().as_millis_f64() / 1000.0);
         let repeats = index.frames.iter().filter(|frame| frame.repeat).count();
         tracing::debug!(id, bytes, seconds, frames, repeats, audio = ?index.audio, "new segment");
-        let segment = Segment { id, index, bytes };
+        self.keep(Segment { id, index, bytes }, work);
+        Ok(())
+    }
+
+    fn keep(&mut self, segment: Segment, work: &mut Work) {
         self.view.add_segment(Arc::new(segment.clone()));
         let evicted = self.ring.push(segment);
         self.delete(evicted, work);
-        Ok(())
     }
 
     fn limit(&mut self, limits: Limits, work: &mut Work) {
@@ -195,12 +201,12 @@ impl Keeper {
 
     /// Fails while something has the file open.
     fn try_delete(&self, id: SegmentId) -> bool {
-        match fs::remove_file(self.folder.segment(id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+        match self.folder.delete(id) {
+            Err(error) => {
                 tracing::debug!(id, %error, "can't delete a segment yet");
                 false
             }
-            _ => true,
+            Ok(()) => true,
         }
     }
 
@@ -314,6 +320,7 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use crossbeam_channel::unbounded;
@@ -356,6 +363,7 @@ mod tests {
         let view = Arc::new(BufferView::new(|| {}));
         let keeper = Keeper {
             ring,
+            recovered: Vec::new(),
             folder,
             formats,
             limits: limits(path, 60),

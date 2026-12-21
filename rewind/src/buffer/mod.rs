@@ -64,6 +64,15 @@ pub struct Controls {
     pub changes: Receiver<Change>,
 }
 
+/// What happens to the buffer an earlier run left in the folder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Earlier {
+    /// Goes on with it if it's of the same program and format. A crash may have ended
+    /// that run.
+    Continue,
+    Delete,
+}
+
 pub enum Change {
     /// Only for settings that don't need a new buffer.
     Settings(Box<Settings>),
@@ -76,6 +85,7 @@ pub enum Change {
 pub fn run(
     settings: &Settings,
     window: &str,
+    earlier: Earlier,
     duration: Option<Duration>,
     controls: &Controls,
     view: &Arc<BufferView>,
@@ -100,9 +110,15 @@ pub fn run(
         cut_requested: Arc::clone(&cut_requested),
         counters: Arc::clone(&encoded),
     };
-    let encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
+    let mut encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
     let formats = encoder.stream_formats();
     let in_use = encoder.encoder();
+    let identity = formats.identity(&title);
+    let recovered = folder.recover(&identity, earlier == Earlier::Continue)?;
+    if let Some(last) = recovered.last() {
+        tracing::info!(segments = recovered.len(), "going on with the buffer of the last run");
+        encoder.continue_after(last);
+    }
     let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
     view.set_captured(format.size);
@@ -110,6 +126,7 @@ pub fn run(
     let limits = limits_of(settings, format.size)?;
     let keeper = Keeper {
         ring: Ring::new(limits.length, limits.max_bytes),
+        recovered,
         folder,
         formats,
         limits,

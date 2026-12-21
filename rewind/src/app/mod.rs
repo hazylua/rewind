@@ -25,7 +25,7 @@ use self_egui::widgets::{
 };
 
 use crate::audio::Heard;
-use crate::buffer::{self, BufferFolder, Change, Recording, Report, Segments, Status};
+use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
 use crate::review::{Command, Playback, Review};
 use crate::{capture, config};
 use clips::Clips;
@@ -82,7 +82,7 @@ pub fn run(
                 stop,
                 outcome: result,
             };
-            app.start_session(ctx)?;
+            app.start_session(ctx, Earlier::Continue)?;
             Ok(Box::new(app))
         }),
     )
@@ -242,10 +242,11 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn start_session(&mut self, ctx: &egui::Context) -> std::io::Result<()> {
+    fn start_session(&mut self, ctx: &egui::Context, earlier: Earlier) -> std::io::Result<()> {
         let start = Start {
             settings: self.settings.clone(),
             window: self.window.clone(),
+            earlier,
             duration: self.end.map(|end| end.saturating_duration_since(Instant::now())),
             stop: self.stop.clone(),
             outcome: Arc::clone(&self.outcome),
@@ -336,7 +337,7 @@ impl App {
             }
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
                 self.renewal = None;
-                if let Err(error) = self.start_session(ctx) {
+                if let Err(error) = self.start_session(ctx, Earlier::Delete) {
                     self.screen.problem = Some(format!("Recording can't start: {error}"));
                 }
             }

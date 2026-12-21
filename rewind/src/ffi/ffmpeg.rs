@@ -1,9 +1,10 @@
 mod decode;
 
 use std::ptr::NonNull;
+use std::slice;
 
 use ffmpeg_next::codec::encoder;
-use ffmpeg_next::{Error, format, frame};
+use ffmpeg_next::{Error, codec, format, frame};
 use ffmpeg_sys_next as sys;
 use rewind_core::placement::Size;
 use windows::Win32::Graphics::Direct3D11::{
@@ -90,6 +91,22 @@ impl HardwareFrames {
             Ok((frame, texture))
         }
     }
+}
+
+/// Everything a decoder needs to know about a stream, as text to compare.
+pub fn describe(stream: &codec::Parameters) -> String {
+    // SAFETY: the parameters are live, and FFmpeg keeps `extradata_size` bytes at
+    // `extradata` unless that is null.
+    let (width, height, rate, header) = unsafe {
+        let raw = &*stream.as_ptr();
+        let header = match NonNull::new(raw.extradata) {
+            Some(data) => slice::from_raw_parts(data.as_ptr(), raw.extradata_size.max(0) as usize),
+            None => &[],
+        };
+        (raw.width, raw.height, raw.sample_rate, header)
+    };
+    let header: String = header.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!("{:?} {width}x{height} {rate} {header}", stream.id())
 }
 
 /// An owned reference to an FFmpeg buffer.

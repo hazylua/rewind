@@ -4,7 +4,7 @@ use crate::time::Ticks;
 /// What the encoder should do with a captured frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTiming {
-    /// Time since the first frame of the recording.
+    /// Time since the first frame of the recording, or of the buffer it continues.
     pub pts: Ticks,
     pub keyframe: bool,
     /// The capture time was not later than the previous frame's, so `pts` was
@@ -20,6 +20,8 @@ pub struct FrameTiming {
 pub struct FrameTimer {
     keyframe_interval: Ticks,
     keyframe_forced: bool,
+    /// The time of the first frame.
+    start: Ticks,
     previous: Option<Previous>,
 }
 
@@ -32,7 +34,13 @@ struct Previous {
 
 impl FrameTimer {
     pub fn new(keyframe_interval: Ticks) -> Self {
-        Self { keyframe_interval, keyframe_forced: false, previous: None }
+        Self { keyframe_interval, keyframe_forced: false, start: Ticks(0), previous: None }
+    }
+
+    /// Gives the first frame this time instead of zero, to go on after what was
+    /// recorded earlier.
+    pub fn start_at(&mut self, start: Ticks) {
+        self.start = start;
     }
 
     /// Asks for a keyframe on the next frame, however soon it comes.
@@ -40,7 +48,7 @@ impl FrameTimer {
         self.keyframe_forced = true;
     }
 
-    /// The capture time of the first frame, from which stream times count.
+    /// The capture time that stream times count from.
     pub fn origin(&self) -> Option<Ticks> {
         self.previous.map(|previous| previous.origin)
     }
@@ -48,9 +56,9 @@ impl FrameTimer {
     pub fn next(&mut self, captured_at: Ticks) -> FrameTiming {
         let forced = std::mem::take(&mut self.keyframe_forced);
         let Some(previous) = self.previous else {
-            self.previous =
-                Some(Previous { origin: captured_at, pts: Ticks(0), keyframe_pts: Ticks(0) });
-            return FrameTiming { pts: Ticks(0), keyframe: true, adjusted: false };
+            let (pts, origin) = (self.start, captured_at - self.start);
+            self.previous = Some(Previous { origin, pts, keyframe_pts: pts });
+            return FrameTiming { pts, keyframe: true, adjusted: false };
         };
 
         let elapsed = captured_at - previous.origin;
@@ -104,6 +112,17 @@ mod tests {
 
     fn millis(value: i64) -> Ticks {
         Ticks::from_millis(value)
+    }
+
+    #[test]
+    fn goes_on_after_what_was_recorded_earlier() {
+        let mut timer = FrameTimer::new(Ticks::from_seconds(1));
+        timer.start_at(Ticks::from_seconds(30));
+        let first = timer.next(Ticks::from_seconds(500));
+        assert_eq!((first.pts, first.keyframe), (Ticks::from_seconds(30), true));
+        assert_eq!(timer.origin(), Some(Ticks::from_seconds(470)));
+        let second = timer.next(Ticks::from_millis(500_007));
+        assert_eq!((second.pts, second.keyframe), (Ticks::from_millis(30_007), false));
     }
 
     #[test]

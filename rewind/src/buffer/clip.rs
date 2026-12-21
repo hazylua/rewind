@@ -14,6 +14,7 @@ use windows::Globalization::Calendar;
 use windows::core::h;
 
 use crate::encode::TIME_BASE;
+use crate::ffi::ffmpeg::describe;
 
 /// Where the file's metadata says which frames are repeats.
 pub const REPEATS_TAG: &str = "rewind_repeats";
@@ -35,6 +36,13 @@ pub enum ClipError {
 pub struct StreamFormats {
     pub video: Parameters,
     pub audio: Parameters,
+}
+
+impl StreamFormats {
+    /// Differs whenever segments can't be joined, or are of another program.
+    pub fn identity(&self, title: &str) -> String {
+        format!("{title}\n{}\n{}\n", describe(&self.video), describe(&self.audio))
+    }
 }
 
 pub struct Clip {
