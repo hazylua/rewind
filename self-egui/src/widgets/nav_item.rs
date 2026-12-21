@@ -51,6 +51,7 @@ impl Widget for NavItem<'_> {
         response.widget_info(|| {
             WidgetInfo::selected(Role::Button, ui.is_enabled(), self.selected, self.name)
         });
+        super::reveal(&response);
         if !ui.is_rect_visible(rect) {
             return response;
         }
