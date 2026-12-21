@@ -9,7 +9,7 @@ use std::{env, fs, thread};
 
 use anyhow::{Context, bail, ensure};
 use crossbeam_channel::{Receiver, bounded, never};
-use rewind::buffer::{self, BufferView, Segments};
+use rewind::buffer::{self, BufferView, Controls, Segments};
 use rewind::logging;
 use rewind::review::{Command, Picture, Review, Screen};
 use rewind_core::frame_pattern;
@@ -35,7 +35,8 @@ fn main() -> anyhow::Result<()> {
     let view = Arc::new(BufferView::new(|| {}));
     println!("Recording framecounter for {seconds} s");
     let duration = Some(Duration::from_secs(seconds));
-    let report = buffer::run(&settings, "framecounter", duration, &never(), &view)?;
+    let controls = Controls { stop: never(), changes: never() };
+    let report = buffer::run(&settings, "framecounter", duration, &controls, &view)?;
     ensure!(report.lost == 0, "{} frames were lost while recording", report.lost);
 
     let segments = view.segments();

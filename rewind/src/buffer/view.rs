@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::Sender;
 use ffmpeg_next::{Rational, Rescale};
+use rewind_core::placement::Size;
 use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::time::Ticks;
 
@@ -69,6 +70,10 @@ pub struct Status {
     pub recording: Recording,
     /// The clip saved last, or why saving it failed.
     pub clip: Option<Result<PathBuf, String>>,
+    /// How saving the whole buffer ended, if that was asked for.
+    pub saved_buffer: Option<Result<PathBuf, String>>,
+    /// The size of the window's picture, once that is known.
+    pub captured: Option<Size>,
     /// Problems to show until the user closes them, oldest first.
     pub problems: Vec<String>,
 }
@@ -150,6 +155,13 @@ impl BufferView {
         self.request(Message::SaveClip)
     }
 
+    /// Saves everything in the buffer as a clip, and `Status::saved_buffer` says how
+    /// it went. Returns whether the buffer thread could take the request.
+    pub fn save_buffer(&self) -> bool {
+        self.state().status.saved_buffer = None;
+        self.request(Message::SaveBuffer)
+    }
+
     /// Saves what was recorded in `range` to `path`, from keyframe to keyframe.
     /// Returns whether the buffer thread could take the request.
     pub fn export(&self, range: (Ticks, Ticks), path: PathBuf) -> bool {
@@ -166,6 +178,10 @@ impl BufferView {
     fn request(&self, message: Message) -> bool {
         let requests = self.state().requests.clone();
         requests.is_some_and(|requests| requests.try_send(message).is_ok())
+    }
+
+    pub(super) fn set_captured(&self, size: Size) {
+        self.change(|state| state.status.captured = Some(size));
     }
 
     pub(crate) fn start(&self, title: String, source: Source, requests: Sender<Message>) {
@@ -193,8 +209,14 @@ impl BufferView {
         }
     }
 
-    pub(super) fn set_clip(&self, clip: Result<PathBuf, String>) {
-        self.change(|state| state.status.clip = Some(clip));
+    /// `whole` if it's the whole buffer.
+    pub(super) fn set_clip(&self, whole: bool, clip: Result<PathBuf, String>) {
+        self.change(|state| {
+            if whole {
+                state.status.saved_buffer = Some(clip.clone());
+            }
+            state.status.clip = Some(clip);
+        });
     }
 
     pub(crate) fn add_segment(&self, segment: Arc<Segment>) {

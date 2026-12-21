@@ -1,9 +1,8 @@
 //! Marks a part of the buffer and exports it.
 
 use std::path::{Path, PathBuf};
-use std::thread;
 
-use crossbeam_channel::{Receiver, bounded};
+use crossbeam_channel::Receiver;
 use eframe::egui::{Key, Label, Modifiers, RichText, Ui};
 use rewind_core::selection::Selection;
 use rewind_core::snap::snap_outward;
@@ -12,6 +11,7 @@ use rewind_core::timeline::{self, Span, timecode};
 use self_egui::theme;
 use self_egui::widgets::{Button, Variant};
 
+use super::ask_for_path;
 use super::viewer::row;
 use crate::buffer::{BufferView, Segments, clip_name};
 use crate::review::{Command, Review, Screen};
@@ -117,7 +117,6 @@ impl Marks {
         }
     }
 
-    /// Opens the dialog on a thread of its own, so that the window goes on.
     fn ask(&mut self, ui: &Ui, frame: &eframe::Frame, range: Span, folder: &Path, title: &str) {
         let mut dialog = rfd::FileDialog::new()
             .set_title("Export clip")
@@ -128,15 +127,8 @@ impl Marks {
         if folder.is_dir() || std::fs::create_dir_all(folder).is_ok() {
             dialog = dialog.set_directory(folder);
         }
-        let (sender, answer) = bounded(1);
-        let ctx = ui.ctx().clone();
-        let ask = move || {
-            // Fails if the window has closed in the meantime.
-            let _delivered = sender.send(dialog.save_file());
-            ctx.request_repaint();
-        };
-        match thread::Builder::new().name("file dialog".to_owned()).spawn(ask) {
-            Ok(_) => self.asking = Some(Asking { range, answer }),
+        match ask_for_path(ui.ctx(), move || dialog.save_file()) {
+            Ok(answer) => self.asking = Some(Asking { range, answer }),
             Err(error) => tracing::error!(%error, "can't open the dialog"),
         }
     }

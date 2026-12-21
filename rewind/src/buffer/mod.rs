@@ -17,7 +17,7 @@ use std::{env, thread};
 
 use anyhow::{Context, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded};
-use rewind_core::placement::encoded_size;
+use rewind_core::placement::{Size, encoded_size};
 use rewind_core::ring::Ring;
 use rewind_core::settings::Settings;
 use rewind_core::time::Ticks;
@@ -33,7 +33,7 @@ use encoding::{EncodeCounters, Links, SegmentEncoder};
 pub use folder::BufferFolder;
 use follower::WindowFollower;
 pub(crate) use keeper::Message;
-use keeper::{Keeper, Kept};
+use keeper::{Keeper, Kept, Limits};
 pub use view::{BufferView, ClipFile, Files, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
@@ -57,14 +57,27 @@ pub struct Report {
     pub kept: Kept,
 }
 
-/// Fills the buffer from the window whose title contains `window` until something
-/// arrives on `stop`, or for `duration`. The save hotkey works meanwhile, through
-/// this thread's window messages. `view` shows how it goes.
+/// How others reach a running recorder.
+pub struct Controls {
+    /// Anything that arrives here ends it.
+    pub stop: Receiver<()>,
+    pub changes: Receiver<Change>,
+}
+
+pub enum Change {
+    /// Only for settings that don't need a new buffer.
+    Settings(Box<Settings>),
+    Stop,
+}
+
+/// Fills the buffer from the window whose title contains `window` until it's told to
+/// stop, or for `duration`. The save hotkey works meanwhile, through this thread's
+/// window messages. `view` shows how it goes.
 pub fn run(
     settings: &Settings,
     window: &str,
     duration: Option<Duration>,
-    stop: &Receiver<()>,
+    controls: &Controls,
     view: &Arc<BufferView>,
 ) -> anyhow::Result<Report> {
     let (title, window) = capture::find_window(window)?;
@@ -76,7 +89,6 @@ pub fn run(
     let format =
         VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
     let folder = Arc::new(BufferFolder::open(&buffer_folder(settings)?)?);
-    let clips_folder = clips_folder(settings)?;
     tracing::info!(title, ?format, "filling the buffer from a window");
 
     let (messages, inbox) = bounded(MESSAGES);
@@ -92,20 +104,21 @@ pub fn run(
     let formats = encoder.stream_formats();
     let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
-    let video_size = encoded_size(format.size, settings.output_scale);
+    view.set_captured(format.size);
+    let limits = limits_of(settings, format.size)?;
     let keeper = Keeper {
-        ring: Ring::new(seconds(settings.buffer_seconds), settings.max_disk_bytes(video_size)),
+        ring: Ring::new(limits.length, limits.max_bytes),
         folder,
         formats,
-        clips_folder,
-        clip_length: seconds(settings.hotkey_save_seconds),
+        limits,
         title: title.clone(),
         cut_requested,
         view: Arc::clone(view),
         sender: messages.clone(),
         receiver: inbox,
     };
-    let _hotkey = register_hotkey(settings, messages.clone(), view);
+    let mut hotkey = register_hotkey(settings, messages.clone(), view);
+    let mut keys = settings.save_hotkey.clone();
 
     // The encoder is open before the capture starts. Opening can take longer than
     // the texture ring covers, and the first frames would be lost.
@@ -116,14 +129,30 @@ pub fn run(
     let encoding =
         thread::Builder::new().name("encode".to_owned()).spawn(move || encoder.run(&sources))?;
 
+    let mut stopping = false;
     let end = duration.map(|duration| Instant::now() + duration);
     while end.is_none_or(|end| Instant::now() < end)
-        && stop.try_recv().is_err()
+        && !stopping
+        && controls.stop.try_recv().is_err()
         && !keeping.is_finished()
         && !encoding.is_finished()
     {
         let left = end.map_or(CHECK, |end| end.saturating_duration_since(Instant::now()));
         capture::handle_messages(CHECK.min(left));
+        for change in controls.changes.try_iter() {
+            let Change::Settings(changed) = change else {
+                stopping = true;
+                break;
+            };
+            // Fails if the buffer thread has ended, which the loop notices next.
+            let _delivered = messages.send(Message::Limit(limits_of(&changed, format.size)?));
+            if changed.save_hotkey != keys {
+                // Two can't be registered at a time.
+                drop(hotkey.take());
+                hotkey = register_hotkey(&changed, messages.clone(), view);
+                keys = changed.save_hotkey;
+            }
+        }
         follower.check();
         view.set_recording(follower.recording());
     }
@@ -172,11 +201,21 @@ fn register_hotkey(
         .ok()
 }
 
+fn limits_of(settings: &Settings, captured: Size) -> anyhow::Result<Limits> {
+    let encoded = encoded_size(captured, settings.output_scale);
+    Ok(Limits {
+        length: seconds(settings.buffer_seconds),
+        max_bytes: settings.max_disk_bytes(encoded),
+        clips_folder: clips_folder(settings)?,
+        clip_length: seconds(settings.hotkey_save_seconds),
+    })
+}
+
 fn seconds(seconds: u32) -> Ticks {
     Ticks::from_seconds(i64::from(seconds))
 }
 
-fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
+pub fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     if let Some(folder) = &settings.buffer_folder {
         return Ok(folder.clone());
     }

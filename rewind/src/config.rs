@@ -1,4 +1,4 @@
-//! Loads the settings file.
+//! Loads and saves the settings file.
 
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
@@ -13,6 +13,10 @@ pub enum ConfigError {
     Malformed { path: PathBuf, source: Box<toml::de::Error> },
     #[error("{path}: {source}")]
     Invalid { path: PathBuf, source: InvalidSetting },
+    #[error("can't write {path}: {source}")]
+    Unwritable { path: PathBuf, source: io::Error },
+    #[error("these settings can't be written: {0}")]
+    Unrepresentable(#[from] toml::ser::Error),
 }
 
 /// `%APPDATA%\rewind\config.toml`, or `None` when APPDATA isn't set.
@@ -36,6 +40,21 @@ pub fn load(path: &Path) -> Result<Settings, ConfigError> {
         Ok(()) => Ok(settings),
         Err(source) => Err(ConfigError::Invalid { path, source }),
     }
+}
+
+/// Replaces the settings file. A crash leaves the old file or the new one, but never
+/// half of one.
+pub fn save(path: &Path, settings: &Settings) -> Result<(), ConfigError> {
+    let text = toml::to_string(settings)?;
+    let unfinished = path.with_extension("toml.part");
+    let write = || {
+        if let Some(folder) = path.parent() {
+            fs::create_dir_all(folder)?;
+        }
+        fs::write(&unfinished, text)?;
+        fs::rename(&unfinished, path)
+    };
+    write().map_err(|source| ConfigError::Unwritable { path: path.to_owned(), source })
 }
 
 #[cfg(test)]
@@ -83,9 +102,21 @@ mod tests {
     }
 
     #[test]
-    fn default_settings_survive_a_round_trip() {
-        let text = toml::to_string(&Settings::default()).unwrap();
-        assert_eq!(load_text("round-trip", &text).unwrap(), Settings::default());
+    fn saved_settings_load_again() {
+        let folder = env::temp_dir().join(format!("rewind-config-{}", std::process::id()));
+        let path = folder.join("config.toml");
+        let changed = Settings {
+            max_disk_gb: Some(4),
+            buffer_folder: Some(PathBuf::from(r"D:\Some 'folder'")),
+            frame_rate_cap: FrameRateCap::Fps30,
+            ..Settings::default()
+        };
+        for settings in [Settings::default(), changed] {
+            save(&path, &settings).unwrap();
+            assert_eq!(load(&path).unwrap(), settings);
+        }
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

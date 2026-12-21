@@ -84,6 +84,11 @@ impl Ring {
         self.evict()
     }
 
+    pub fn set_max_bytes(&mut self, max_bytes: u64) -> Evicted {
+        self.max_bytes = max_bytes;
+        self.evict()
+    }
+
     /// Holds on to every segment that overlaps `from..to`.
     pub fn lease(&mut self, from: Ticks, to: Ticks) -> Lease {
         let covered = self

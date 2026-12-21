@@ -6,10 +6,10 @@ use std::time::Duration;
 use std::{io, thread};
 
 use anyhow::{Context, bail, ensure};
-use crossbeam_channel::{Receiver, Sender, bounded};
+use crossbeam_channel::{Receiver, bounded, never};
 use rewind_core::settings::Settings;
 
-use crate::buffer::BufferView;
+use crate::buffer::{BufferView, Controls};
 use crate::recording::{Report, Request, record};
 use crate::{app, buffer, config};
 
@@ -29,7 +29,7 @@ pub fn record_from_options(
     require_zero_copy: bool,
 ) -> anyhow::Result<()> {
     let options = parse(options)?;
-    let settings = load_settings(options.config)?;
+    let (settings, _) = load_settings(options.config)?;
     let request = Request {
         window: options.window,
         duration: Duration::from_secs(options.seconds.unwrap_or(default_seconds)),
@@ -45,32 +45,32 @@ pub fn record_from_options(
 pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let options = parse(options)?;
     ensure!(options.output.is_none(), "--out is only for `rewind record`");
-    let settings = load_settings(options.config)?;
+    let (settings, config) = load_settings(options.config)?;
     let duration = options.seconds.map(Duration::from_secs);
     println!("Press Enter in this window to stop.");
-    let (stop, stopped) = enter_pressed()?;
+    let stopped = enter_pressed()?;
     let report = if options.no_window {
         let view = Arc::new(BufferView::new(|| {}));
-        buffer::run(&settings, &options.window, duration, &stopped, &view)?
+        let controls = Controls { stop: stopped, changes: never() };
+        buffer::run(&settings, &options.window, duration, &controls, &view)?
     } else {
-        app::run(&settings, &options.window, duration, (stop, stopped))?
+        app::run(settings, config, &options.window, duration, stopped)?
     };
     print_buffer_report(&report);
     Ok(())
 }
 
-/// Receives once Enter is pressed, or something is sent. Stays silent without a
-/// terminal to press Enter in.
-fn enter_pressed() -> io::Result<(Sender<()>, Receiver<()>)> {
+/// Receives once Enter is pressed. Stays silent without a terminal to press Enter in.
+fn enter_pressed() -> io::Result<Receiver<()>> {
     let (sender, receiver) = bounded(1);
-    let pressed = sender.clone();
     thread::Builder::new().name("terminal".to_owned()).spawn(move || {
         if io::stdin().read_line(&mut String::new()).is_ok_and(|bytes| bytes > 0) {
             // Fails if the recording has ended by itself.
-            let _delivered = pressed.send(());
+            let _delivered = sender.send(());
         }
+        // Dropping the sender only makes the receiver silent.
     })?;
-    Ok((sender, receiver))
+    Ok(receiver)
 }
 
 fn print_buffer_report(report: &buffer::Report) {
@@ -91,10 +91,11 @@ fn print_buffer_report(report: &buffer::Report) {
     }
 }
 
-fn load_settings(path: Option<PathBuf>) -> anyhow::Result<Settings> {
+/// The settings, and the file they belong in.
+fn load_settings(path: Option<PathBuf>) -> anyhow::Result<(Settings, Option<PathBuf>)> {
     match path.or_else(config::default_path) {
-        Some(path) => Ok(config::load(&path)?),
-        None => Ok(Settings::default()),
+        Some(path) => Ok((config::load(&path)?, Some(path))),
+        None => Ok((Settings::default(), None)),
     }
 }
 
