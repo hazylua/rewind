@@ -12,6 +12,7 @@ use rewind_core::time::Ticks;
 use super::clip::StreamFormats;
 use super::folder::BufferFolder;
 use super::keeper::Message;
+use crate::audio::Heard;
 use crate::encode::TIME_BASE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -74,6 +75,8 @@ pub struct Status {
     pub saved_buffer: Option<Result<PathBuf, String>>,
     /// The size of the window's picture, once that is known.
     pub captured: Option<Size>,
+    /// Whose sound is recorded. `None` if it's nobody's.
+    pub heard: Option<Heard>,
     /// Problems to show until the user closes them, oldest first.
     pub problems: Vec<String>,
 }
@@ -178,6 +181,14 @@ impl BufferView {
     fn request(&self, message: Message) -> bool {
         let requests = self.state().requests.clone();
         requests.is_some_and(|requests| requests.try_send(message).is_ok())
+    }
+
+    pub(super) fn set_heard(&self, heard: Result<Heard, String>) {
+        let problem = heard.as_ref().err().map(|error| format!("Sound isn't recorded: {error}"));
+        self.change(|state| state.status.heard = heard.ok());
+        if let Some(problem) = problem {
+            self.add_problem(problem);
+        }
     }
 
     pub(super) fn set_captured(&self, size: Size) {

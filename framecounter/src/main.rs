@@ -1,6 +1,10 @@
 //! A window that counts its own frames, 60 per second. It draws each number
-//! large for people and as a row of cells for `check_frames`.
+//! large for people and as a row of cells for `check_frames`. With `--click` it also
+//! makes a quiet click with every 60th frame, for `check_sound`.
 
+mod clicks;
+
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -12,6 +16,15 @@ use rewind_core::frame_pattern::{CELLS, MAX_NUMBER, ROW_HEIGHT, cells};
 const FRAME_TIME: Duration = Duration::from_nanos(1_000_000_000 / 60);
 
 fn main() -> eframe::Result {
+    let drawn = Arc::new(Mutex::new((0, Instant::now())));
+    if std::env::args().any(|argument| argument == "--click") {
+        let drawn = Arc::clone(&drawn);
+        thread::spawn(move || {
+            if let Err(error) = clicks::play(&drawn) {
+                eprintln!("can't play the clicks: {error}");
+            }
+        });
+    }
     let mut gpu = WgpuSetupCreateNew::without_display_handle();
     gpu.instance_descriptor.backends = wgpu::Backends::DX12;
     let mut options = eframe::NativeOptions {
@@ -29,12 +42,12 @@ fn main() -> eframe::Result {
     eframe::run_native(
         "framecounter",
         options,
-        Box::new(|creation| {
+        Box::new(move |creation| {
             // A second pass would run `ui` again and skip a number.
             creation.egui_ctx.options_mut(|options| {
                 options.max_passes = std::num::NonZeroUsize::MIN;
             });
-            Ok(Box::new(FrameCounter { number: 0, due: Instant::now() }))
+            Ok(Box::new(FrameCounter { number: 0, due: Instant::now(), drawn }))
         }),
     )
 }
@@ -42,11 +55,15 @@ fn main() -> eframe::Result {
 struct FrameCounter {
     number: u32,
     due: Instant,
+    /// The last frame drawn and when it was due, for the clicks.
+    drawn: Arc<Mutex<(u32, Instant)>>,
 }
 
 impl eframe::App for FrameCounter {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.wait_for_next_frame();
+        *self.drawn.lock().unwrap_or_else(PoisonError::into_inner) =
+            (self.number, self.due - FRAME_TIME);
         draw(ui, self.number);
         self.number = if self.number == MAX_NUMBER { 0 } else { self.number + 1 };
         ui.ctx().request_repaint();

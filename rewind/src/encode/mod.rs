@@ -6,7 +6,7 @@ mod mp4;
 mod segment;
 mod video;
 
-pub use audio::SilentAudio;
+pub use audio::{AudioEncoder, CHANNELS};
 pub use choice::{EncoderKind, HandOff};
 pub use mp4::Mp4Writer;
 pub use segment::SegmentWriter;

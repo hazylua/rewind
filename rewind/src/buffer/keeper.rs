@@ -320,7 +320,7 @@ mod tests {
 
     use super::*;
     use crate::buffer::test_segments::{encode_video, write_segments};
-    use crate::encode::SilentAudio;
+    use crate::encode::AudioEncoder;
 
     fn limits(path: &Path, seconds: i64) -> Limits {
         Limits {
@@ -339,7 +339,7 @@ mod tests {
     ) -> (Vec<Segment>, Kept, Option<Result<PathBuf, String>>) {
         let folder = Arc::new(BufferFolder::open(path).unwrap());
         let (video, packets) = encode_video();
-        let mut audio = SilentAudio::new().unwrap();
+        let mut audio = AudioEncoder::new().unwrap();
         let formats = StreamFormats {
             video: ffmpeg_next::codec::Parameters::from(&video),
             audio: audio.parameters(),

@@ -1,6 +1,7 @@
 //! The recorder behind the `rewind` app and its test tools.
 
 pub mod app;
+mod audio;
 pub mod buffer;
 pub mod capture;
 pub mod clips;

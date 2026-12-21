@@ -24,6 +24,7 @@ use self_egui::widgets::{
     sidebar, work_area,
 };
 
+use crate::audio::Heard;
 use crate::buffer::{self, BufferFolder, Change, Recording, Report, Segments, Status};
 use crate::review::{Command, Playback, Review};
 use crate::{capture, config};
@@ -215,6 +216,7 @@ impl eframe::App for App {
                     let situation = Situation {
                         current: &self.settings,
                         captured: status.captured,
+                        heard: status.heard,
                         failed: status.recording == Recording::Failed,
                     };
                     // While a new buffer starts, there is nothing to apply them to.
@@ -533,6 +535,9 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
     let bytes: u64 = segments.iter().map(|segment| segment.bytes).sum();
     let length = duration_text(recorded_seconds(segments));
     ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
+    if status.heard == Some(Heard::Everything) {
+        ui.label("Sound of all programs");
+    }
     match &status.clip {
         Some(Ok(path)) => {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();

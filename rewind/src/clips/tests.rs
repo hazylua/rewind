@@ -7,7 +7,7 @@ use rewind_core::ring::Segment;
 use super::*;
 use crate::buffer::test_segments::{encode_video, write_segments};
 use crate::buffer::{BufferView, Clip as Copied, Part, StreamFormats, save_clip};
-use crate::encode::SilentAudio;
+use crate::encode::AudioEncoder;
 use crate::review::{Command, Playback, Review, Screen};
 
 struct Folder(PathBuf);
@@ -38,7 +38,7 @@ fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
     let buffer = folder.0.join("buffer");
     fs::create_dir_all(&buffer).unwrap();
     let (video, packets) = encode_video();
-    let mut audio = SilentAudio::new().unwrap();
+    let mut audio = AudioEncoder::new().unwrap();
     let formats = StreamFormats { video: Parameters::from(&video), audio: audio.parameters() };
     let mut segments = write_segments(&buffer, &video, &mut audio, packets);
     let mut number = 0;

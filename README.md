@@ -22,7 +22,7 @@ target\release\rewind list
 target\release\rewind run --window "part of the title"
 ```
 
-This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. There is no sound yet. A window shows the buffer. To stop, use its Stop and quit button or press Enter in the terminal.
+This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. The game's sound is recorded with it. A window shows the buffer. To stop, use its Stop and quit button or press Enter in the terminal.
 
 - **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
 - While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
@@ -47,7 +47,7 @@ These settings are for the buffer: `buffer_seconds`, `hotkey_save_seconds`, `sav
 
 ### Settings
 
-Settings in the sidebar changes everything in the settings file except `audio`, which has no effect until sound is recorded. It shows how much disk space the buffer takes at most. The length, the disk limit, the clips folder and the hotkey apply without stopping. The other settings start a new buffer, and rewind asks first whether to save the current one as a clip. Applying rewrites the settings file, without the comments that were in it.
+Settings in the sidebar changes everything in the settings file, and shows how much disk space the buffer takes at most. The length, the disk limit, the clips folder and the hotkey apply without stopping. The other settings start a new buffer, and rewind asks first whether to save the current one as a clip. Applying rewrites the settings file, without the comments that were in it.
 
 ## Record a window to one file
 
@@ -61,6 +61,7 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
+- `check_sound clip.mp4` compares the clicks in a recording of `framecounter --click` with the frames they belong to, and fails if any is more than one frame off. The clicks are too quiet to hear. If `framecounter` stutters, for example while another window opens over it, its own clicks are off too.
 - `check_stepping 60` records a running `framecounter` for 60 seconds, steps through all of it in both directions, jumps around in it, and fails if any number is missing, repeated or wrong. It prints how long the steps took.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
@@ -68,6 +69,10 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 - Windows 10 2004 (build 19041) or later, x64. Games must run windowed or borderless.
 - Capture sees what the desktop compositor shows, at most once per monitor refresh. A game rendering faster than the monitor has frames that never reach the screen, and nothing records those.
+
+- The sound is the game's own. If Windows can't record it alone, rewind records the sound of all programs and says so in the window. Then what you play back in rewind is recorded too.
+- Playing at normal speed has sound. The live view is silent, because you hear the game itself. Clips from other programs only have sound if it's 48 kHz stereo.
+- `rewind record` has no sound.
 
 ## FFmpeg
 

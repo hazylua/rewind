@@ -40,6 +40,11 @@ impl FrameTimer {
         self.keyframe_forced = true;
     }
 
+    /// The capture time of the first frame, from which stream times count.
+    pub fn origin(&self) -> Option<Ticks> {
+        self.previous.map(|previous| previous.origin)
+    }
+
     pub fn next(&mut self, captured_at: Ticks) -> FrameTiming {
         let forced = std::mem::take(&mut self.keyframe_forced);
         let Some(previous) = self.previous else {

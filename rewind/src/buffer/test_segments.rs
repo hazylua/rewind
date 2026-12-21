@@ -9,7 +9,7 @@ use rewind_core::index::SegmentIndex;
 use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 
-use crate::encode::{SegmentWriter, SilentAudio, TIME_BASE};
+use crate::encode::{AudioEncoder, SegmentWriter, TIME_BASE};
 
 /// Five seconds of video at uneven times with a keyframe every half second,
 /// as the encoder returns it. Uses Windows' software encoder, so that the test
@@ -54,7 +54,7 @@ fn receive(encoder: &mut encoder::video::Encoder, packets: &mut Vec<Packet>) {
 pub fn write_segments(
     folder: &Path,
     video: &encoder::video::Encoder,
-    audio: &mut SilentAudio,
+    audio: &mut AudioEncoder,
     packets: Vec<Packet>,
 ) -> Vec<Segment> {
     let mut cutter = Cutter::default();
@@ -71,7 +71,7 @@ pub fn write_segments(
         let keyframe = packet.is_key();
         if let Some(index) = cutter.push(EncodedFrame { at, keyframe, repeat: false, cut: false }) {
             let mut writer = writer.take().unwrap();
-            for (sample, packet) in audio.take_before(index.end).unwrap() {
+            for (sample, packet) in sound_before(audio, index.end) {
                 writer.write_audio(sample, packet).unwrap();
             }
             count = close(writer, index);
@@ -80,11 +80,17 @@ pub fn write_segments(
         let writer = writer.get_or_insert_with(|| {
             SegmentWriter::create(&path, video.as_ref(), audio.context()).unwrap()
         });
-        for (sample, packet) in audio.take_before(at).unwrap() {
+        for (sample, packet) in sound_before(audio, at) {
             writer.write_audio(sample, packet).unwrap();
         }
         writer.write_video(packet).unwrap();
     }
     close(writer.unwrap(), cutter.finish().unwrap());
     segments
+}
+
+/// Silent where no sound was added.
+fn sound_before(audio: &mut AudioEncoder, time: Ticks) -> Vec<(i64, Packet)> {
+    audio.fill_to(time + Ticks::from_millis(60)).unwrap();
+    audio.take_before(time)
 }
