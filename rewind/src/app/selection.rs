@@ -1,5 +1,3 @@
-//! Marks a part of the buffer and exports it.
-
 use std::path::{Path, PathBuf};
 
 use crossbeam_channel::Receiver;
@@ -20,21 +18,17 @@ use crate::review::{Command, Review, Screen};
 pub struct Marks {
     pub selection: Selection,
     cut: Cut,
-    /// What the review thread was told to keep.
     kept: Option<Span>,
     asking: Option<Asking>,
 }
 
-/// The dialog for the file name is open.
 struct Asking {
     range: Span,
     cut: Cut,
-    /// Receives nothing if the dialog is cancelled.
     answer: Receiver<Option<PathBuf>>,
 }
 
 impl Marks {
-    /// The row under the timeline, and the I and O keys.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -55,8 +49,6 @@ impl Marks {
                 let end = Button::new(Variant::Secondary, "Mark end");
                 last |= ui.add(end).on_hover_text("The last frame of a clip ( O )").clicked();
             });
-            // The frame on screen, which is what someone marks, and not the playhead
-            // that may be a little further on.
             if let Some(at) = screen.picture.as_ref().map(|picture| picture.at) {
                 if first {
                     self.selection.mark_first(at);
@@ -105,7 +97,6 @@ impl Marks {
                 .on_hover_text("The start is encoded again unless it's a keyframe");
             return;
         }
-        // Copying without encoding again can only start at a keyframe.
         let copied = snap_outward(segments.iter().map(|segment| &**segment), span.start, span.end);
         if let Some(copied) = copied {
             let copied = Span { start: copied.start, end: copied.end };
@@ -128,7 +119,6 @@ impl Marks {
             .set_parent(frame)
             .add_filter("MP4 video", &["mp4"])
             .set_file_name(format!("{}.mp4", clip_name(title)));
-        // The dialog shows its own default if the folder doesn't exist yet.
         if folder.is_dir() || std::fs::create_dir_all(folder).is_ok() {
             dialog = dialog.set_directory(folder);
         }
@@ -138,7 +128,6 @@ impl Marks {
         }
     }
 
-    /// Exports once the dialog has been answered, whatever the window shows by then.
     pub fn finish_asking(&mut self, view: &BufferView) {
         let Some(asking) = &self.asking else { return };
         let Ok(answer) = asking.answer.try_recv() else { return };
@@ -151,7 +140,6 @@ impl Marks {
         }
     }
 
-    /// Has the selection kept in the buffer, also while the dialog is open.
     pub fn keep(&mut self, segments: &Segments, review: &Review) {
         let asked = self.asking.as_ref().map(|asking| asking.range);
         let kept = asked.or_else(|| self.selection.span(segments));
@@ -161,7 +149,6 @@ impl Marks {
         }
     }
 
-    /// The picture's own time at `time`, for a mark that is dragged there.
     pub fn frame_time(segments: &Segments, time: Ticks) -> Option<Ticks> {
         let place = timeline::picture_at(segments, timeline::frame_at(segments, time)?);
         Some(segments[place.segment].index.frames[place.frame].at)

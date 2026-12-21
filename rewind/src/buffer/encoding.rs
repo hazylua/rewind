@@ -1,5 +1,3 @@
-//! The encode thread: turns captured frames into segments.
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -25,23 +23,16 @@ use crate::capture::{self, CapturedFrame, FrameReceiver, Received};
 use crate::encode::{AudioEncoder, EncodeError, SegmentWriter, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::{self, Comparer, Gpu};
 
-/// How long to wait for a frame before looking at why there is none.
 const QUIET: Ticks = Ticks::from_millis(50);
 const QUIET_WAIT: Duration = Duration::from_millis(50);
 
-/// Sound that is later than this isn't coming. It arrives within 60 ms otherwise.
 const SOUND_WAIT: Ticks = Ticks::from_millis(200);
-/// How often to look for sound when only that is missing.
 const SOUND_CHECK: Duration = Duration::from_millis(5);
 
-/// The gap between an earlier run and this one.
 const BETWEEN_RUNS: Ticks = Ticks::from_seconds(1);
 
-/// A step that takes longer than this is worth knowing about.
 const SLOW: Duration = Duration::from_millis(20);
 
-/// Encoders may round times to 1/90000 s. A larger difference means a packet
-/// belongs to another frame.
 const TIME_TOLERANCE: i64 = Ticks::PER_SECOND / 10_000;
 
 #[derive(Debug, thiserror::Error)]
@@ -60,28 +51,21 @@ pub enum BufferError {
     KeeperStopped,
 }
 
-/// The frames of one window. A new source starts when the window was closed and
-/// opened again.
 pub struct Source {
     pub window: Window,
     pub frames: FrameReceiver,
-    /// `None` if sound isn't recorded.
     pub sound: Option<Receiver<Block>>,
 }
 
 #[derive(Debug, Default)]
 pub struct EncodeCounters {
-    /// Frames with a new picture.
     pub pictures: AtomicU64,
-    /// Frames that show the same picture as the one before.
     pub repeats: AtomicU64,
 }
 
-/// What the encode thread shares with the others.
 pub struct Links {
     pub folder: Arc<BufferFolder>,
     pub messages: Sender<Message>,
-    /// Set to end the current segment early. `Message::UpToDate` answers it.
     pub cut_requested: Arc<AtomicBool>,
     pub counters: Arc<EncodeCounters>,
 }
@@ -92,23 +76,17 @@ pub struct SegmentEncoder {
 
     video: VideoEncoder,
     audio: AudioEncoder,
-    /// Where the current source's sound comes from.
     sound: Option<Receiver<Block>>,
     timer: FrameTimer,
     comparer: Comparer,
-    /// The last new picture, to compare with and to repeat.
     last: Option<CapturedFrame>,
     last_keyframe: Ticks,
-    /// Frames the encoder hasn't returned yet. It keeps their order.
     encoding: VecDeque<Sent>,
-    /// Whether frames were encoded since the last pause.
     recording: bool,
 
     cutter: Cutter,
     writer: Option<SegmentWriter>,
-    /// Has all of its pictures, but not all of its sound.
     closing: Option<Closing>,
-    /// The segment being written, or the next one.
     segment: SegmentId,
 }
 
@@ -116,7 +94,6 @@ struct Closing {
     writer: SegmentWriter,
     index: SegmentIndex,
     segment: SegmentId,
-    /// Whether someone waits for this segment.
     cut: bool,
 }
 
@@ -126,7 +103,6 @@ struct Sent {
     cut: bool,
 }
 
-/// Logs a step that takes so long that frames may get lost.
 fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
     let start = Instant::now();
     let result = run();
@@ -163,8 +139,6 @@ impl SegmentEncoder {
         })
     }
 
-    /// Goes on after a segment of an earlier run. How long ago that was isn't known,
-    /// so the timeline shows a short gap.
     pub fn continue_after(&mut self, last: &Segment) {
         self.segment = last.id + 1;
         self.timer.start_at(last.index.end + BETWEEN_RUNS);
@@ -180,7 +154,6 @@ impl SegmentEncoder {
         StreamFormats { video: self.video.parameters(), audio: self.audio.parameters() }
     }
 
-    /// Encodes one source after the other, until no more can come.
     pub fn run(mut self, sources: &Receiver<Source>) -> Result<(), BufferError> {
         loop {
             match sources.recv_timeout(QUIET_WAIT) {
@@ -209,7 +182,6 @@ impl SegmentEncoder {
             }
             self.close_with_sound()?;
         }
-        // Its texture belongs to this source.
         self.last = None;
         self.pause()
     }
@@ -261,11 +233,8 @@ impl SegmentEncoder {
         self.write_ready_packets()
     }
 
-    /// The window is on screen, but nothing in it changed. Encodes its picture
-    /// again when a keyframe is due, so that segments don't grow without end.
     fn fill_quiet(&mut self) -> Result<(), BufferError> {
         let Some(last) = self.last.take() else { return self.answer_cut_without_frames() };
-        // A frame that is still on its way was captured later than this.
         let at = capture::now()? - QUIET;
         let due = at - self.last_keyframe >= self.settings.keyframe_interval();
         let result = if due || self.links.cut_requested.load(Ordering::Relaxed) {
@@ -277,13 +246,9 @@ impl SegmentEncoder {
         result
     }
 
-    /// The window has no picture any more. Completes the current segment, so that
-    /// everything up to here can be saved.
     fn pause(&mut self) -> Result<(), BufferError> {
         if self.recording {
             self.recording = false;
-            // The only way to get the last frames out. The encoder can't go on
-            // after that, so a new one takes over.
             self.video.finish()?;
             self.write_ready_packets()?;
             if !self.encoding.is_empty() {
@@ -292,7 +257,6 @@ impl SegmentEncoder {
             if let Some(index) = self.cutter.finish() {
                 self.close_segment(index)?;
             }
-            // No frame waits meanwhile.
             while self.closing.is_some() {
                 self.close_with_sound()?;
                 thread::sleep(SOUND_CHECK);
@@ -302,7 +266,6 @@ impl SegmentEncoder {
         self.answer_cut_without_frames()
     }
 
-    /// Nothing is waiting to be written, so there is nothing to cut.
     fn answer_cut_without_frames(&self) -> Result<(), BufferError> {
         if self.links.cut_requested.swap(false, Ordering::Relaxed) {
             self.send(Message::UpToDate)?;
@@ -346,7 +309,6 @@ impl SegmentEncoder {
         }
         self.close_with_sound()?;
         if let Some(writer) = &mut self.writer {
-            // What the segment before still waits for comes first.
             if self.closing.is_none() {
                 for (first_sample, packet) in self.audio.take_before(sent.at) {
                     writer.write_audio(first_sample, packet)?;
@@ -360,7 +322,6 @@ impl SegmentEncoder {
     }
 
     fn close_segment(&mut self, index: SegmentIndex) -> Result<(), BufferError> {
-        // Only when segments are cut within moments of each other.
         while self.closing.is_some() {
             self.close_with_sound()?;
             thread::sleep(SOUND_CHECK);
@@ -373,8 +334,6 @@ impl SegmentEncoder {
         self.close_with_sound()
     }
 
-    /// Completes the segment that waits for its sound, once that is there. The next
-    /// segment goes on in the meantime, so that no picture has to wait.
     fn close_with_sound(&mut self) -> Result<(), BufferError> {
         self.take_sound()?;
         let Some(closing) = &mut self.closing else { return Ok(()) };
@@ -394,11 +353,9 @@ impl SegmentEncoder {
         Ok(())
     }
 
-    /// Hands the sound that has arrived to its encoder, and silence where none came.
     fn take_sound(&mut self) -> Result<(), BufferError> {
         let origin = self.timer.origin().filter(|_| self.recording || self.closing.is_some());
         let Some(origin) = origin else {
-            // Nothing is recorded, and this would fill up.
             self.sound.iter().flat_map(Receiver::try_iter).for_each(drop);
             return Ok(());
         };

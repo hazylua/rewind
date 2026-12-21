@@ -1,36 +1,21 @@
-//! Fits recorded sound, which comes in blocks with a time each, onto one line of
-//! samples without gaps.
-
 use crate::audio_map::{PACKET_SAMPLES, SAMPLE_RATE};
 
-/// Blocks that start later than the line ends by more than this follow a silence.
 const GAP: i64 = PACKET_SAMPLES;
-/// Blocks that start earlier than the line ends by more than this overlap it.
 const OVERLAP: i64 = SAMPLE_RATE / 50;
-/// A block may be this far off without anything being done about it.
 const JITTER: i64 = SAMPLE_RATE / 500;
 
-/// What to do with a block before it's appended.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Fit {
-    /// Samples of silence to add first.
     pub silence: i64,
-    /// Samples to leave out at the block's beginning.
     pub skip: i64,
-    /// Whether to add the first sample twice.
     pub repeat: bool,
 }
 
-/// For the first block after a start or a pause, which goes exactly where it belongs.
-/// The blocks after it only follow slowly.
 pub fn place(end: i64, start: i64, samples: i64) -> Fit {
     let late = start - end;
     Fit { silence: late.max(0), skip: (-late).clamp(0, samples), repeat: false }
 }
 
-/// `end` is where the line ends so far, and `start` where the block should start.
-/// The sound device's clock runs a little faster or slower than the computer's. One
-/// sample more or less per block makes up for that, which nobody hears.
 pub fn fit(end: i64, start: i64, samples: i64) -> Fit {
     let late = start - end;
     if late > GAP {

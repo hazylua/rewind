@@ -1,7 +1,3 @@
-//! Copies and converts frames on a D3D12 compute queue. Everything D3D11 submits
-//! runs on the graphics queue, where each piece waits behind a whole frame of
-//! the game. The compute queue is separate hardware and runs alongside.
-
 use std::mem::{ManuallyDrop, transmute_copy};
 use std::slice;
 
@@ -20,22 +16,17 @@ use super::{Error, Gpu};
 
 const LUMA: DXGI_FORMAT = DXGI_FORMAT_R8_UNORM;
 const CHROMA: DXGI_FORMAT = DXGI_FORMAT_R8G8_UNORM;
-/// How many pixels in each direction one shader group covers.
 const GROUP: u32 = 16;
 
-/// A texture the compute queue can use.
 pub struct Texture {
     pub(super) raw: ID3D12Resource,
     pub size: Size,
 }
 
-/// Textures made by D3D11, opened for D3D12. Windows and FFmpeg reuse a few, so
-/// each is opened once.
 #[derive(Default)]
 pub struct SharedTextures(Vec<(ID3D11Texture2D, Texture)>);
 
 impl SharedTextures {
-    /// `texture` has to be created as shareable.
     pub fn open(&mut self, gpu: &Gpu, texture: &ID3D11Texture2D) -> Result<&Texture, Error> {
         let index = match self.0.iter().position(|(known, _)| known == texture) {
             Some(index) => index,
@@ -75,8 +66,6 @@ fn open_shared(gpu: &Gpu, texture: &ID3D11Texture2D) -> Result<Texture, Error> {
     Ok(Texture { raw, size: Size { width: description.Width, height: description.Height } })
 }
 
-/// Runs one piece of work at a time and waits for it. That takes a fraction of a
-/// millisecond, also while a game keeps the graphics queue full.
 pub struct ComputeQueue {
     queue: ID3D12CommandQueue,
     allocator: ID3D12CommandAllocator,
@@ -91,7 +80,6 @@ impl ComputeQueue {
         let kind = D3D12_COMMAND_LIST_TYPE_COMPUTE;
         let description = D3D12_COMMAND_QUEUE_DESC {
             Type: kind,
-            // Ahead of normal compute work, where the driver allows it.
             Priority: D3D12_COMMAND_QUEUE_PRIORITY_HIGH.0,
             ..Default::default()
         };
@@ -100,7 +88,6 @@ impl ComputeQueue {
             let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind)?;
             let list: ID3D12GraphicsCommandList =
                 device.CreateCommandList(0, kind, &allocator, None)?;
-            // Lists start out open, and `run` opens them itself.
             list.Close()?;
             Ok(Self {
                 queue: device.CreateCommandQueue(&description)?,
@@ -112,7 +99,6 @@ impl ComputeQueue {
         }
     }
 
-    /// Copies between textures of the same size and format.
     pub fn copy(&mut self, from: &Texture, to: &Texture) -> Result<(), Error> {
         self.run(|list| {
             let from = InState::new(list, &from.raw, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -123,8 +109,6 @@ impl ComputeQueue {
         })
     }
 
-    /// Records commands, submits them and waits until the GPU has run them, so
-    /// everything they use only has to live through this call.
     pub(super) fn run(
         &mut self,
         record: impl FnOnce(&ID3D12GraphicsCommandList),
@@ -144,8 +128,6 @@ impl ComputeQueue {
     }
 }
 
-/// A texture switched to a state for as long as this lives. Between uses all
-/// textures are in the common state, which D3D11 and other queues expect.
 pub(super) struct InState<'a> {
     list: &'a ID3D12GraphicsCommandList,
     raw: &'a ID3D12Resource,
@@ -191,15 +173,12 @@ fn transition(
     unsafe { list.ResourceBarrier(&[barrier]) };
 }
 
-/// For structs that hold an interface without owning it. The result must not
-/// outlive `resource`.
 fn borrow(resource: &ID3D12Resource) -> ManuallyDrop<Option<ID3D12Resource>> {
     // SAFETY: an interface and an optional interface are both one pointer, and
     // `ManuallyDrop` never releases the reference this doesn't own.
     unsafe { transmute_copy(resource) }
 }
 
-/// A compute shader and its bindings, which the shader source declares.
 pub(super) struct Pipeline {
     signature: ID3D12RootSignature,
     state: ID3D12PipelineState,
@@ -236,26 +215,22 @@ impl Pipeline {
     }
 }
 
-/// Converts captured textures to NV12 video of one size.
 pub struct Nv12Converter {
     gpu: Gpu,
     queue: ComputeQueue,
     pipeline: Pipeline,
-    /// The source, luma and chroma, in this order.
     descriptors: ID3D12DescriptorHeap,
     luma: ID3D12Resource,
     chroma: ID3D12Resource,
     size: Size,
 }
 
-/// NV12 pixels in CPU memory. Both planes have rows of `stride` bytes.
 pub struct Nv12Planes<'a> {
     pub luma: &'a [u8],
     pub chroma: &'a [u8],
     pub stride: usize,
 }
 
-/// CPU-readable memory for one converted frame.
 pub struct Nv12Readback {
     buffer: ID3D12Resource,
     stride: u32,
@@ -264,7 +239,6 @@ pub struct Nv12Readback {
 }
 
 impl Nv12Converter {
-    /// `size` has to be even in both directions.
     pub fn new(gpu: &Gpu, size: Size) -> Result<Self, Error> {
         let device = &gpu.compute_device;
         let writable = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
@@ -295,7 +269,6 @@ impl Nv12Converter {
         }
     }
 
-    /// Converts `source` into `target`, an NV12 texture of the video's size.
     pub fn convert(
         &mut self,
         source: &Texture,
@@ -339,7 +312,6 @@ impl Nv12Converter {
         Ok(Nv12Readback { buffer, stride, luma_bytes, chroma_bytes })
     }
 
-    /// Converts `source` and passes the pixels to `read`.
     pub fn convert_to_memory<T>(
         &mut self,
         source: &Texture,
@@ -372,7 +344,6 @@ impl Nv12Converter {
         }
     }
 
-    /// Converts `source` into the two planes, then runs the copies out of them.
     fn run(
         &mut self,
         source: &Texture,
@@ -449,7 +420,6 @@ fn half(size: Size) -> Size {
     Size { width: size.width / 2, height: size.height / 2 }
 }
 
-/// In the order of the shader's `Placement` block.
 fn shader_constants(placement: Placement, source: Size) -> [f32; 10] {
     let Placement { source: from, target: to } = placement;
     [
@@ -466,7 +436,6 @@ fn shader_constants(placement: Placement, source: Size) -> [f32; 10] {
     ]
 }
 
-/// The compiler is part of Windows.
 fn compile_shader(source: &str) -> Result<Vec<u8>, Error> {
     let (mut code, mut messages) = (None, None);
     // SAFETY: the pointers refer to live data of the given length and to live
@@ -498,9 +467,6 @@ fn compile_shader(source: &str) -> Result<Vec<u8>, Error> {
     }
 }
 
-/// # Safety
-///
-/// `index` must be within the heap.
 pub(super) unsafe fn descriptor(
     device: &ID3D12Device,
     heap: &ID3D12DescriptorHeap,
@@ -522,7 +488,6 @@ fn subresource(resource: &ID3D12Resource, index: u32) -> D3D12_TEXTURE_COPY_LOCA
     }
 }
 
-/// A BGRA texture that can receive captured frames and be converted.
 pub fn create_bgra_texture(gpu: &Gpu, size: Size) -> Result<Texture, Error> {
     let format = DXGI_FORMAT_B8G8R8A8_UNORM;
     let raw = create_texture(&gpu.compute_device, size, format, D3D12_RESOURCE_FLAG_NONE)?;

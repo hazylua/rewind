@@ -10,7 +10,6 @@ const PADDING_START: f32 = 8.0;
 const PADDING_END: f32 = 12.0;
 const GAP: f32 = 2.0;
 
-/// One item of a side list, as wide as the list: a name and a line about it.
 pub struct NavItem<'a> {
     name: &'a str,
     meta: Option<&'a str>,
@@ -68,7 +67,6 @@ impl Widget for NavItem<'_> {
             );
         }
         if response.has_focus() {
-            // Inside, since a list that scrolls would cut it off.
             let ring = Stroke::new(2.0, colors.accent);
             painter.rect_stroke(rect, tokens::SIZE_RADIUS_CTL, ring, StrokeKind::Inside);
         }

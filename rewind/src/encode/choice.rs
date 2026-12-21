@@ -7,16 +7,12 @@ pub enum EncoderKind {
     Nvenc,
     Amf,
     Qsv,
-    /// Windows' own encoder, in software.
     MediaFoundation,
 }
 
-/// How a frame gets from the GPU to the encoder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum HandOff {
-    /// Through CPU memory. Works with every encoder.
     CpuCopy,
-    /// As a D3D11 texture, on the adapter that captured it.
     ZeroCopy,
 }
 
@@ -35,10 +31,6 @@ impl EncoderKind {
     }
 }
 
-/// Encoders to try, in order. The adapter's own comes first and takes frames as
-/// textures, because uploading them from CPU memory waits for a busy GPU. Then
-/// come other vendors' encoders, which may sit on a second adapter, and software.
-/// QSV can't take D3D11 textures without a device of its own.
 pub fn candidates(vendor: Vendor) -> Vec<(EncoderKind, HandOff)> {
     let own = match vendor {
         Vendor::Nvidia => Some(EncoderKind::Nvenc),
@@ -59,8 +51,6 @@ pub fn candidates(vendor: Vendor) -> Vec<(EncoderKind, HandOff)> {
         .collect()
 }
 
-/// FFmpeg options for constant quality, with requested keyframes that start a
-/// closed group. The encoder must never skip a frame to save bits.
 pub fn options(
     kind: EncoderKind,
     codec: Codec,
@@ -82,9 +72,6 @@ pub fn options(
             vec![
                 ("usage", "transcoding"),
                 ("quality", "balanced"),
-                // Constant quality below the maximum bitrate. AMF's own mode for
-                // that, QVBR, analyses every frame on the graphics queue, where
-                // it waits for the game.
                 ("rc", "vbr_peak"),
                 ("qmin", by_quality(quality, ["30", "25", "20"])),
                 ("forced_idr", "1"),
@@ -98,7 +85,6 @@ pub fn options(
     }
 }
 
-/// QSV takes its constant-quality level from the codec context, not an option.
 pub fn qsv_quality(quality: Quality) -> i32 {
     by_quality(quality, [30, 25, 20])
 }

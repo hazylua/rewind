@@ -1,5 +1,3 @@
-//! What the review window needs to decode segments and show them.
-
 use std::ffi::CString;
 use std::path::Path;
 use std::ptr::{self, NonNull};
@@ -10,8 +8,6 @@ use rewind_core::placement::Size;
 
 use super::check;
 
-/// Opens a file without reading ahead to find out what is in it. That takes as
-/// long as decoding part of it, and the formats in the buffer are known.
 pub fn open_known(path: &Path) -> Result<format::context::Input, Error> {
     let path = path.to_str().and_then(|path| CString::new(path).ok()).ok_or(Error::InvalidData)?;
     let mut input = ptr::null_mut();
@@ -23,16 +19,12 @@ pub fn open_known(path: &Path) -> Result<format::context::Input, Error> {
     }
 }
 
-/// A frame as the file's own index lists it.
 #[derive(Clone, Copy, Debug)]
 pub struct IndexEntry {
-    /// In the stream's time base.
     pub time: i64,
     pub keyframe: bool,
 }
 
-/// Every frame of a stream, without reading the frames. Empty for formats without
-/// an index.
 pub fn index_entries(stream: &format::stream::Stream) -> Vec<IndexEntry> {
     // SAFETY: the stream is live for the whole function. The functions only read
     // from it, although one of them asks for a mutable pointer. Each entry is copied
@@ -49,14 +41,11 @@ pub fn index_entries(stream: &format::stream::Stream) -> Vec<IndexEntry> {
     }
 }
 
-/// Whether frames are stored in another order than they are shown in.
 pub fn is_reordered(stream: &format::stream::Stream) -> bool {
     // SAFETY: a live stream always has parameters.
     unsafe { (*(*stream.as_ptr()).codecpar).video_delay > 0 }
 }
 
-/// Continues reading at the keyframe of `stream` that is at `time`, or the one
-/// before it.
 pub fn seek_to_keyframe(
     input: &mut format::context::Input,
     stream: usize,
@@ -69,7 +58,6 @@ pub fn seek_to_keyframe(
     })
 }
 
-/// Scales frames and converts them to another format.
 pub struct Scaler {
     context: NonNull<sys::SwsContext>,
     from: Shape,
@@ -94,7 +82,6 @@ impl Shape {
 unsafe impl Send for Scaler {}
 
 impl Scaler {
-    /// To RGBA, from the colors the encoder wrote: BT.709 in limited range.
     pub fn to_rgba(from: &frame::Video, to: Size) -> Result<Self, Error> {
         let scaler = Self::new(from, Shape { format: format::Pixel::RGBA, size: to }, 1)?;
         // SAFETY: the context is live, and the coefficients are static tables.
@@ -114,12 +101,10 @@ impl Scaler {
         Ok(scaler)
     }
 
-    /// To a smaller format with the same colors, on `threads` threads.
     pub fn to_planes(from: &frame::Video, to: Size, threads: u32) -> Result<Self, Error> {
         Self::new(from, Shape { format: format::Pixel::YUV420P, size: to }, threads)
     }
 
-    /// To what the encoders take, with the same size and colors.
     pub fn to_nv12(from: &frame::Video) -> Result<Self, Error> {
         let size = Shape::of(from).size;
         Self::new(from, Shape { format: format::Pixel::NV12, size }, 1)
@@ -175,7 +160,6 @@ impl Drop for Scaler {
     }
 }
 
-/// The pixels of an RGBA frame row by row, without padding.
 pub fn pixels(frame: &frame::Video) -> Vec<u8> {
     let row = frame.width() as usize * 4;
     let height = frame.height() as usize;

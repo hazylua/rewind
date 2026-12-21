@@ -7,7 +7,6 @@ use crate::{theme, tokens};
 const INSET: f32 = 3.0;
 const PADDING: f32 = 12.0;
 
-/// A choice among a few options that are all visible. Returns whether it changed.
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let colors = theme::colors(ui);
     let font = theme::sans(tokens::SIZE_TYPE_SMALL);

@@ -1,5 +1,3 @@
-//! The window: shows the buffer and the clips, and plays them back.
-
 mod chooser;
 mod clips;
 mod instance;
@@ -40,40 +38,31 @@ use settings::{SettingsScreen, Situation};
 use tray::Requests;
 use tray_icon::TrayIcon;
 
-/// How often a window with nothing going on looks whether it is still visible.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// How often to look for the program while waiting for it.
 const SEARCH: Duration = Duration::from_secs(2);
 
-/// What the app is started with.
+const CLIP_SAVE_PATIENCE: Duration = Duration::from_secs(20);
+
 pub struct Launch {
     pub settings: Settings,
-    /// Changed settings are saved here.
     pub config: Option<PathBuf>,
-    /// Ends the app from outside of the window.
     pub stop: Receiver<()>,
     pub first: First,
 }
 
-/// What the app does first.
 pub enum First {
-    /// Records the window with this in its title, for as long as given.
     Record(String, Option<Duration>),
     Choose,
-    /// Only shows the icon until the program chosen last time has a window.
     Wait,
 }
 
-/// Records until something arrives on `stop` or the user quits, and shows the buffer
-/// in a window of its own meanwhile. Returns `None` if nothing was recorded.
 pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     let Launch { settings, config, stop, first } = launch;
     let folder = state_folder()?;
     let requests = Arc::new(Requests::default());
     let (mut wanted, mut duration, mut hidden, mut instance) = (None, None, false, None);
     if let First::Record(title, length) = &first {
-        // Said right away in the terminal, instead of in a window without content.
         capture::find_window(title)?;
         wanted = Some(Wanted::Title(title.clone()));
         duration = *length;
@@ -90,7 +79,6 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
     let chooser = Chooser::new(&folder);
-    // Without the icon nobody would know that it waits.
     if let (First::Wait, Some(tray), Some(instance)) = (&first, &tray, &instance) {
         match wait(&chooser, tray, &requests, instance, &stop) {
             Waited::Found => {
@@ -114,8 +102,6 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     };
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);
     if hidden {
-        // eframe shows every window for one frame. This keeps that out of sight, and
-        // the focus in the game.
         options.viewport = options.viewport.with_active(false).with_position(OUT_OF_SIGHT);
     }
 
@@ -158,37 +144,30 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             Ok(Box::new(app))
         }),
     )
-    // The error isn't `Send`, which `anyhow` needs.
     .map_err(|error| anyhow!("can't show the window: {error}"))?;
 
     let outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
     outcome.transpose()
 }
 
-/// Ends the rewind whose window or icon is open, and waits until it's gone.
 pub fn quit() -> anyhow::Result<()> {
-    // Long enough to finish a clip that is being saved.
-    instance::end_first(&state_folder()?, Duration::from_secs(20))
+    instance::end_first(&state_folder()?, CLIP_SAVE_PATIENCE)
 }
 
-/// Where rewind keeps what it remembers between two starts.
 fn state_folder() -> anyhow::Result<PathBuf> {
     let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
     Ok(Path::new(&local).join("rewind"))
 }
 
-/// Outside of every monitor.
 const OUT_OF_SIGHT: [f32; 2] = [-20_000.0, -20_000.0];
 const IN_SIGHT: egui::Pos2 = egui::pos2(80.0, 80.0);
 
 enum Waited {
     Found,
-    /// The user wants the window.
     Open,
     Quit,
 }
 
-/// Waits without a window, which would take memory and, for a moment, the focus.
 fn wait(
     chooser: &Chooser,
     tray: &TrayIcon,
@@ -206,7 +185,6 @@ fn wait(
     tracing::info!("{text}");
     let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
     let waited = loop {
-        // The icon needs this thread's messages.
         capture::handle_messages(Duration::from_millis(250));
         if requests.quit() || stop.try_recv().is_ok() || instance.take_end() {
             break Waited::Quit;
@@ -239,65 +217,47 @@ enum Page {
 }
 
 struct App {
-    /// `None` if Windows couldn't show it. Closing the window minimises it then.
     tray: Option<TrayIcon>,
     requests: Arc<Requests>,
-    /// `None` if a title was given in the terminal, and then there can be several.
     instance: Option<Instance>,
-    /// Closed, but still recording.
     hidden: bool,
-    /// Never shown so far, and outside of the monitors.
     out_of_sight: bool,
-    /// How many more frames until a window that starts hidden can be hidden.
     hide_in: u8,
-    /// The user wants to quit.
     quitting: bool,
     chooser: Chooser,
     page: Page,
-    /// The sidebar of a narrow window lies over the content.
     menu_open: bool,
     clips: Clips,
     screen: SettingsScreen,
-    /// `None` while the user chooses what to record, between two buffers, and once the
-    /// window is closing.
     session: Option<Session>,
     renewal: Option<Renewal>,
 
-    /// The settings in use.
     settings: Settings,
     config: Option<PathBuf>,
     clips_folder: PathBuf,
-    /// `None` until the user has chosen.
     wanted: Option<Wanted>,
     end: Option<Instant>,
     stop: Receiver<()>,
     outcome: Outcome,
 }
 
-/// On the way to a new buffer.
 struct Renewal {
     next: Next,
     step: Step,
 }
 
-/// What comes after the current buffer.
 enum Next {
-    /// The same program with these settings.
     Settings(Settings),
-    /// The user chooses what to record.
     Choose,
 }
 
 enum Step {
-    /// The user decides what happens to the current buffer.
     Asking,
     Saving,
     Stopping,
-    /// Until nothing has the old buffer's files open.
     Emptying(Weak<BufferFolder>),
 }
 
-/// What happens to the current buffer.
 enum Decision {
     Keep,
     Discard,
@@ -309,7 +269,6 @@ impl eframe::App for App {
         self.renew(ctx);
         let recording = self.session.as_ref().map(|session| session.view.status().recording);
         let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));
-        // After an error the window stays, to say what went wrong.
         if recording == Some(Recording::Stopped) && self.renewal.is_none() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
@@ -334,7 +293,6 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Focus);
         } else if closing && !ended && !self.hidden {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            // Without the icon a hidden window could never come back.
             self.hidden = self.tray.is_some();
             ctx.send_viewport_cmd(if self.hidden {
                 ViewportCommand::Visible(false)
@@ -342,7 +300,6 @@ impl eframe::App for App {
                 ViewportCommand::Minimized(true)
             });
         }
-        // eframe shows the window after its first frame, whatever was asked for.
         if self.hidden && self.hide_in > 0 {
             self.hide_in -= 1;
             if self.hide_in == 0 {
@@ -422,7 +379,6 @@ impl eframe::App for App {
                         heard: status.heard,
                         failed: status.recording == Recording::Failed,
                     };
-                    // While a new buffer starts, there is nothing to apply them to.
                     let enabled = self.renewal.is_none();
                     let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation);
                     if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
@@ -448,7 +404,6 @@ impl App {
         self.session.is_none() && self.renewal.is_none()
     }
 
-    /// Starts recording what the user wants.
     fn start_session(&mut self, ctx: &egui::Context, earlier: Earlier) -> std::io::Result<()> {
         let Some(wanted) = self.wanted.clone() else { return Ok(()) };
         let start = Start {
@@ -492,7 +447,6 @@ impl App {
         self.renewal = Some(Renewal { next, step });
     }
 
-    /// Makes `settings` the current ones and saves them.
     fn use_settings(&mut self, ctx: &egui::Context, settings: Settings) {
         let saved = match &self.config {
             Some(path) => config::save(path, &settings).map_err(|error| error.to_string()),
@@ -519,14 +473,12 @@ impl App {
     ) -> anyhow::Result<()> {
         let folder = buffer::clips_folder(settings)?;
         if folder != self.clips_folder {
-            // An open clip was from the old folder.
             self.clips = Clips::new(ctx, folder.clone())?;
             self.clips_folder = folder;
         }
         Ok(())
     }
 
-    /// Takes the next step towards a new buffer once the one before is done.
     fn renew(&mut self, ctx: &egui::Context) {
         let Some(renewal) = &mut self.renewal else { return };
         match (&renewal.step, &self.session) {
@@ -543,7 +495,6 @@ impl App {
             (Step::Stopping, Some(session)) => {
                 let title = session.view.status().title;
                 match &mut self.wanted {
-                    // More exact than what the user typed.
                     Some(Wanted::Title(wanted)) if !title.is_empty() => *wanted = title,
                     _ => {}
                 }
@@ -574,7 +525,6 @@ impl App {
 
     fn ask_about_buffer(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
         let can_save = status.recording == Recording::Running;
-        // Without a picture of the game a new buffer can't start.
         let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
         let can_start = can_save || status.recording == Recording::Failed || is_choice;
         let (title, go_on) = if is_choice {
@@ -628,7 +578,6 @@ impl App {
         );
         let Some(renewal) = &mut self.renewal else { return };
         match decision {
-            // Left with Escape.
             None | Some(Some(Decision::Keep)) => self.renewal = None,
             Some(Some(Decision::Discard)) => renewal.step = Step::Stopping,
             Some(Some(Decision::Save)) => {
@@ -685,7 +634,6 @@ impl App {
         if let Some(page) = chosen {
             self.page = page;
             self.menu_open = false;
-            // `logic` tells the review threads who is on screen now.
             ui.ctx().request_repaint();
         }
     }
@@ -719,8 +667,6 @@ impl App {
     }
 }
 
-/// Opens a file dialog on a thread of its own, so that the window goes on. The
-/// answer is nothing if the dialog is cancelled.
 fn ask_for_path(
     ctx: &egui::Context,
     ask: impl FnOnce() -> Option<PathBuf> + Send + 'static,
@@ -728,7 +674,6 @@ fn ask_for_path(
     let (sender, answer) = bounded(1);
     let ctx = ctx.clone();
     let ask = move || {
-        // Fails if the window has closed in the meantime.
         let _delivered = sender.send(ask());
         ctx.request_repaint();
     };
@@ -736,7 +681,6 @@ fn ask_for_path(
     Ok(answer)
 }
 
-/// The keys for playing, for the buffer or a clip.
 fn handle_keys(ui: &egui::Ui, review: &Review) {
     let pressed = |key| ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
     let speed = match review.screen().playback {
@@ -752,7 +696,6 @@ fn handle_keys(ui: &egui::Ui, review: &Review) {
         review.send(Command::Pause);
     }
     for (key, forward) in [(Key::Period, true), (Key::Comma, false)] {
-        // A key that is held can repeat more than once per frame of the window.
         let steps = ui.input_mut(|input| input.count_and_consume_key(egui::Modifiers::NONE, key));
         for _ in 0..steps {
             review.send(Command::Step { forward, pressed: Instant::now() });
@@ -766,7 +709,6 @@ fn handle_keys(ui: &egui::Ui, review: &Review) {
     }
 }
 
-/// Every press in the same direction doubles the speed, up to eight times.
 fn shuttle(speed: f64, direction: f64) -> f64 {
     if speed * direction > 0.0 { (speed * 2.0).clamp(-8.0, 8.0) } else { direction }
 }

@@ -36,12 +36,9 @@ pub enum Vendor {
     Other,
 }
 
-/// The adapter that captures, converts and encodes, as one device of each kind.
 #[derive(Clone)]
 pub struct Gpu {
-    /// Windows Graphics Capture and the encoders need D3D11.
     device: ID3D11Device,
-    /// Copies and converts frames.
     compute_device: ID3D12Device,
     pub adapter_name: String,
     pub luid: u64,
@@ -49,8 +46,6 @@ pub struct Gpu {
 }
 
 impl Gpu {
-    /// Opens the adapter that drives `monitor`, or the first one whose name
-    /// contains `adapter_name`, ignoring case.
     pub fn open(monitor: &Monitor, adapter_name: Option<&str>) -> Result<Self, Error> {
         let adapter = match adapter_name {
             Some(name) => find_adapter(|adapter| adapter_name_contains(adapter, name))?

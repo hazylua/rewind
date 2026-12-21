@@ -1,16 +1,10 @@
-//! When the recordings in the buffer were started. The timeline leaves out how long it
-//! was between two of them.
-
 use rewind_core::ring::{Segment, SegmentId};
 use windows::Globalization::Calendar;
 use windows::core::h;
 
-/// The local date and time.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct LocalTime {
-    /// Like `2026-01-31`.
     pub date: String,
-    /// Like `18:05:09`.
     pub time: String,
 }
 
@@ -26,15 +20,12 @@ impl LocalTime {
     }
 }
 
-/// One recording, from when rewind started it until it ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Run {
     pub first: SegmentId,
     pub started: LocalTime,
 }
 
-/// The runs whose first segment is still in the buffer. A run that ended before its
-/// first segment was complete left an entry too, and the next run used its number again.
 pub fn still_there(runs: Vec<Run>, segments: &[Segment]) -> Vec<Run> {
     let is_there = |run: &Run| segments.binary_search_by_key(&run.first, |s| s.id).is_ok();
     runs.into_iter().filter(is_there).collect()
@@ -45,7 +36,6 @@ pub fn to_text(runs: &[Run]) -> String {
     runs.iter().map(line).collect()
 }
 
-/// Leaves out lines that can't be read. Only their labels are missing then.
 pub fn from_text(text: &str) -> Vec<Run> {
     text.lines().filter_map(read_line).collect()
 }

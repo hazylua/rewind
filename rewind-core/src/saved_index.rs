@@ -1,19 +1,13 @@
-//! A segment's index as text, so that a buffer can be used again after a crash. The
-//! video file alone has neither the exact times nor which frames are repeats.
-
 use std::fmt::Write;
 
 use crate::index::{AudioRange, FrameEntry, SegmentIndex};
 use crate::time::Ticks;
 
-/// Changes whenever older text can't be read any more.
 const HEADER: &str = "rewind segment 1";
 
-/// `bytes` is the size of the video file.
 pub fn to_text(index: &SegmentIndex, bytes: u64) -> String {
     let mut text = format!("{HEADER}\n{bytes} {} {}\n", index.start.0, index.end.0);
     let audio = index.audio.unwrap_or(AudioRange { first_sample: 0, packets: 0 });
-    // Writing to a string can't fail.
     let _ = writeln!(text, "{} {}", audio.first_sample, audio.packets);
     for frame in &index.frames {
         let (keyframe, repeat) = (u8::from(frame.keyframe), u8::from(frame.repeat));
@@ -23,7 +17,6 @@ pub fn to_text(index: &SegmentIndex, bytes: u64) -> String {
     text
 }
 
-/// The index and the size of the video file. `None` if the text isn't complete.
 pub fn from_text(text: &str) -> Option<(SegmentIndex, u64)> {
     let mut lines = text.strip_suffix("end\n")?.lines();
     if lines.next()? != HEADER {

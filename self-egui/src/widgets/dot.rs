@@ -5,7 +5,6 @@ use crate::theme;
 
 const DIAMETER: f32 = 8.0;
 
-/// A state as a colored dot with its word beside it.
 pub fn dot(ui: &mut Ui, tone: Tone, word: &str) -> Response {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 6.0;

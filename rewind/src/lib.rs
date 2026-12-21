@@ -1,5 +1,3 @@
-//! The recorder behind the `rewind` app and its test tools.
-
 pub mod app;
 mod audio;
 mod autostart;

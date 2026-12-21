@@ -20,7 +20,6 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        // For the installer, which can't replace a program that runs.
         Some("quit") => app::quit(),
         Some("run") => command_line::buffer_from_options(arguments),
         Some("record") => command_line::record_from_options(arguments, 60, false),

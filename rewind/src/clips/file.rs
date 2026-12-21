@@ -1,5 +1,3 @@
-//! Opens a clip so that the review window can show it like the buffer.
-
 use std::path::Path;
 use std::sync::Arc;
 
@@ -23,10 +21,8 @@ pub enum OpenError {
     Reordered,
 }
 
-/// The timeline shows a thumbnail for each part of this length.
 const PART: Ticks = Ticks::from_seconds(2);
 
-/// Reads which frames are in the file, but no pictures.
 pub fn open(path: &Path) -> Result<(Source, Vec<Segment>), OpenError> {
     let input = open_known(path)?;
     let video = input.streams().best(media::Type::Video).ok_or(OpenError::NoVideo)?;
@@ -39,18 +35,15 @@ pub fn open(path: &Path) -> Result<(Source, Vec<Segment>), OpenError> {
     }
     let file = ClipFile { path: Arc::from(path), first: first.time, time_base: video.time_base() };
     let recorded_until = file.at(video.duration().saturating_add(first.time));
-    // A file without a length still shows its last frame for a moment.
     let end = recorded_until.max(file.at(last.time) + Ticks::from_millis(1));
     let segments = split(&file, &entries, &repeats_in(&input, entries.len()), end);
 
-    // Copies, because a stream's own parameters keep the file open.
     let audio = input.streams().best(media::Type::Audio);
     let audio = audio.map_or_else(Parameters::new, |audio| audio.parameters().clone());
     let formats = StreamFormats { video: video.parameters().clone(), audio };
     Ok((Source { files: Files::Clip(file), formats }, segments))
 }
 
-/// Without a note from rewind, every frame counts as new.
 fn repeats_in(input: &format::context::Input, frames: usize) -> Vec<bool> {
     let metadata = input.metadata();
     let noted = metadata.get(REPEATS_TAG).and_then(|text| repeats::from_text(text, frames));

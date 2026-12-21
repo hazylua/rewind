@@ -1,5 +1,3 @@
-//! One buffer from its start to its end: the recorder that fills it and what shows it.
-
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -17,29 +15,23 @@ use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, F
 use crate::capture::Wanted;
 use crate::review::{Command, Review};
 
-/// What the last recorder returned in the end. `None` until the first has.
 pub type Outcome = Arc<Mutex<Option<anyhow::Result<Report>>>>;
 
-/// Every buffer has a session of its own, because segments are numbered from zero
-/// again. Pictures of the old one could be taken for the new one's otherwise.
 pub struct Session {
     pub view: Arc<BufferView>,
     pub review: Review,
     recorder: Recorder,
-    /// Whether the buffer is on screen.
     visible: bool,
     viewer: Viewer,
     timeline: Timeline,
     pub marks: Marks,
 }
 
-/// What a recorder is started with.
 pub struct Start {
     pub settings: Settings,
     pub wanted: Wanted,
     pub earlier: Earlier,
     pub duration: Option<Duration>,
-    /// Ends the recorder from outside of the window.
     pub stop: Receiver<()>,
     pub outcome: Outcome,
 }
@@ -71,7 +63,6 @@ impl Session {
         }
     }
 
-    /// For whoever changes something without the window.
     pub fn changes(&self) -> &Sender<Change> {
         &self.recorder.changes
     }
@@ -88,7 +79,6 @@ impl Session {
         let screen = self.review.screen();
         self.review.thumbnails.update();
         let span = recorded(&segments);
-        // The timeline takes what it needs at the bottom, the picture the rest.
         ui.with_layout(Layout::bottom_up(Align::Min), |ui: &mut egui::Ui| {
             self.marks.show(ui, frame, &segments, &screen, clips_folder, &self.view);
             self.marks.keep(&segments, &self.review);
@@ -99,8 +89,6 @@ impl Session {
         });
     }
 
-    /// Waits for the recorder to end. What is returned is empty once nothing uses
-    /// the buffer's files any more.
     pub fn end(self) -> Weak<BufferFolder> {
         let folder = match self.view.source().map(|source| source.files) {
             Some(Files::Buffer(folder)) => Arc::downgrade(&folder),
@@ -114,8 +102,6 @@ impl Session {
     }
 }
 
-/// The recorder needs a thread with a message loop of its own. The hotkey then
-/// works whatever the window is doing.
 struct Recorder {
     thread: JoinHandle<()>,
     changes: Sender<Change>,

@@ -1,5 +1,3 @@
-//! The settings screen. Changes are typed into a draft, and apply together.
-
 use std::path::{Path, PathBuf};
 
 use crossbeam_channel::Receiver;
@@ -17,20 +15,16 @@ use crate::buffer::EncoderInUse;
 use crate::encode::{EncoderKind, HandOff};
 use crate::{autostart, buffer, hotkeys};
 
-/// How wide the form gets.
 const WIDTH: f32 = 560.0;
 const NUMBER: f32 = 120.0;
 const TEXT: f32 = 280.0;
 const PATH: f32 = 420.0;
-/// Assumed until the window's size is known.
 const FULL_HD: Size = Size { width: 1920, height: 1080 };
 
 pub struct SettingsScreen {
     draft: Draft,
     choosing: Option<(Folder, Receiver<Option<PathBuf>>)>,
-    /// Whether Windows starts rewind.
     starts: bool,
-    /// Shown above the form until it's closed.
     pub problem: Option<String>,
 }
 
@@ -40,17 +34,14 @@ enum Folder {
     Clips,
 }
 
-/// What the screen has to know about the recorder.
 pub struct Situation<'a> {
     pub current: &'a Settings,
     pub captured: Option<Size>,
     pub encoder: Option<EncoderInUse>,
     pub heard: Option<Heard>,
-    /// Recording ended because of an error, and can be started again.
     pub failed: bool,
 }
 
-/// The settings as they are typed. Empty text means the default where there is one.
 #[derive(Clone, Debug, PartialEq)]
 struct Draft {
     buffer_seconds: String,
@@ -60,11 +51,9 @@ struct Draft {
     hotkey_save_seconds: String,
     buffer_folder: String,
     clips_folder: String,
-    /// The settings that can't be typed wrong, and those this screen doesn't show.
     rest: Settings,
 }
 
-/// The name of a setting and what is wrong with it.
 type Problems = Vec<(&'static str, String)>;
 
 impl SettingsScreen {
@@ -73,7 +62,6 @@ impl SettingsScreen {
         Self { draft: Draft::of(current), choosing: None, starts, problem: None }
     }
 
-    /// Returns the new settings once they should apply.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -327,8 +315,6 @@ impl Draft {
         }
     }
 
-    /// The settings, and what is wrong with them. A number that can't be read keeps
-    /// the value it had.
     fn read(&self) -> (Settings, Problems) {
         let mut problems = Problems::new();
         let mut number = |name, text: &str| {
@@ -405,7 +391,6 @@ fn number(ui: &mut Ui, name: &str, hint: &str, problem: &str, text: &mut String)
     });
 }
 
-/// Returns whether to choose the folder in a dialog.
 fn folder(ui: &mut Ui, name: &str, hint: &str, text: &mut String) -> bool {
     field(ui, name, hint, None, |ui| {
         ui.horizontal(|ui| {

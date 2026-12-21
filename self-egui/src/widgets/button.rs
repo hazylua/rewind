@@ -6,16 +6,12 @@ use crate::{theme, tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Variant {
-    /// The main action of a region: one at most.
     Primary,
     Secondary,
-    /// Destroys something, after a confirmation.
     Danger,
-    /// A quiet action in a band.
     Ghost,
 }
 
-/// Acts on something. Its size follows its label.
 pub struct Button<'a> {
     label: &'a str,
     variant: Variant,
@@ -27,7 +23,6 @@ impl<'a> Button<'a> {
         Self { label, variant, selected: false }
     }
 
-    /// Marks a button that stands for something that is on.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
         self

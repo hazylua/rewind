@@ -1,5 +1,3 @@
-//! The list of clips, and the one that is open.
-
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
@@ -48,7 +46,6 @@ impl Clips {
         Ok(Self { list, opening: None, open: None, problem: None, visible: false })
     }
 
-    /// Looks for new and deleted clips.
     pub fn update(&self) {
         self.list.update();
     }
@@ -68,7 +65,6 @@ impl Clips {
         self.visible = visible;
         if let Some(review) = self.review() {
             if !visible {
-                // Nobody wants to come back to a clip that has gone on without them.
                 review.send(Command::Pause);
             }
             review.send(Command::SetVisible(visible));
@@ -77,7 +73,6 @@ impl Clips {
 
     pub fn show(&mut self, ui: &mut Ui) {
         let clips = self.list.clips();
-        // Deleted or renamed elsewhere.
         if self.open.as_ref().is_some_and(|open| !clips.iter().any(|clip| clip.path == open.path)) {
             self.open = None;
         }
@@ -130,7 +125,6 @@ impl Clips {
         }
     }
 
-    /// The clip that is open, or that is going to be in a moment.
     fn is_current(&self, path: &Path) -> bool {
         match (&self.opening, &self.open) {
             (Some(opening), _) => opening.clip.path == path,
@@ -138,13 +132,11 @@ impl Clips {
         }
     }
 
-    /// Reads the file on a thread of its own, since the disk may have to wake up.
     fn start_opening(&mut self, ctx: &Context, clip: Clip) {
         self.problem = None;
         let (sender, result) = bounded(1);
         let (path, ctx) = (clip.path.clone(), ctx.clone());
         let read = move || {
-            // Fails if another clip was chosen in the meantime.
             let _delivered = sender.send(clips::open(&path));
             ctx.request_repaint();
         };
@@ -194,7 +186,6 @@ impl OpenClip {
         Ok(Self { path, view, review, viewer, timeline })
     }
 
-    /// From the bottom up, like the buffer.
     fn show(&mut self, ui: &mut Ui) {
         let (segments, screen) = (self.view.segments(), self.review.screen());
         self.review.thumbnails.update();
@@ -205,7 +196,6 @@ impl OpenClip {
 
 fn describe(clip: &Clip, now: SystemTime) -> String {
     let megabytes = clip.bytes as f64 / 1e6;
-    // A clock that was set back makes files from the future.
     let age = ago(now.duration_since(clip.modified).unwrap_or_default());
     let Some(length) = clip.length else {
         return format!("Can't be read, {megabytes:.1} MB, {age}");

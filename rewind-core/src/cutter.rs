@@ -1,16 +1,10 @@
-//! Splits the stream of encoded frames into segments.
-
 use crate::index::{FrameEntry, SegmentIndex};
 use crate::time::Ticks;
 
-/// Segments are cut at the first keyframe after this long.
 pub const SEGMENT_LENGTH: Ticks = Ticks::from_seconds(2);
 
-/// A longer pause than this between frames means nothing was recorded. A window
-/// that is only still gets a repeated frame at least once per segment.
 const LONGEST_STILL: Ticks = Ticks::from_seconds(3);
 
-/// How long the last frame before a pause counts as shown.
 const LAST_FRAME: Ticks = Ticks::from_millis(16);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,7 +12,6 @@ pub struct EncodedFrame {
     pub at: Ticks,
     pub keyframe: bool,
     pub repeat: bool,
-    /// Start a segment here even if the current one is short.
     pub cut: bool,
 }
 
@@ -29,12 +22,10 @@ pub struct Cutter {
 }
 
 impl Cutter {
-    /// Goes on counting after an earlier recording that had this many pictures.
     pub fn after(pictures: u64) -> Self {
         Self { current: None, pictures }
     }
 
-    /// Adds a frame. If it starts a new segment, returns the one before it.
     pub fn push(&mut self, frame: EncodedFrame) -> Option<SegmentIndex> {
         let closed = match &self.current {
             Some(current) if frame.keyframe => {
@@ -62,7 +53,6 @@ impl Cutter {
         closed
     }
 
-    /// Returns the unfinished segment, if there is one.
     pub fn finish(&mut self) -> Option<SegmentIndex> {
         self.close(None)
     }
@@ -86,7 +76,6 @@ mod tests {
         EncodedFrame { at: Ticks::from_millis(millis), keyframe, repeat: false, cut: false }
     }
 
-    /// Start and end of each segment, in milliseconds.
     fn cut(frames: impl IntoIterator<Item = EncodedFrame>) -> Vec<(f64, f64)> {
         let mut cutter = Cutter::default();
         let mut segments: Vec<_> =

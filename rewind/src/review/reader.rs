@@ -1,5 +1,3 @@
-//! Decodes the frames of segments, one after the other.
-
 use std::sync::Arc;
 
 use ffmpeg_next::{Packet, codec, decoder, format, frame, media};
@@ -21,18 +19,13 @@ pub struct SegmentReader {
 struct Open {
     segment: Arc<Segment>,
     input: format::context::Input,
-    /// Video packets read so far. The decoder works on several at a time.
     read: usize,
-    /// The position of the frame that comes out next.
     next: usize,
-    /// The file has no more packets, and the decoder has been told.
     at_end: bool,
 }
 
-/// A frame and its entry in the index.
 pub struct Decoded {
     pub entry: FrameEntry,
-    /// Its position in the segment's list of frames.
     pub position: usize,
     frame: frame::Video,
 }
@@ -44,8 +37,6 @@ impl Decoded {
 }
 
 impl SegmentReader {
-    /// Decodes on the CPU. Beside a game the GPU decodes as quickly, but each picture
-    /// then waits for the game's graphics work before it can be copied.
     pub fn new(source: Source, threads: usize) -> Result<Self, ffmpeg_next::Error> {
         let mut context = codec::Context::from_parameters(source.formats.video.clone())?;
         let mut threading = codec::threading::Config::kind(codec::threading::Type::Frame);
@@ -54,12 +45,10 @@ impl SegmentReader {
         Ok(Self { source, decoder: context.decoder().video()?, open: None })
     }
 
-    /// Where the next frame comes from: the segment and the position in it.
     pub fn next_position(&self) -> Option<(SegmentId, usize)> {
         self.open.as_ref().map(|open| (open.segment.id, open.next))
     }
 
-    /// Continues at a keyframe. Everything decoded before is forgotten.
     pub fn go_to(
         &mut self,
         segment: &Arc<Segment>,
@@ -85,7 +74,6 @@ impl SegmentReader {
     fn open_at(&self, segment: &Arc<Segment>, keyframe: usize) -> Result<Open, ffmpeg_next::Error> {
         let (input, read) = match &self.source.files {
             Files::Buffer(folder) => (open_known(&folder.segment(segment.id))?, 0),
-            // The segment may be far into the file.
             Files::Clip(file) => {
                 let mut input = open_known(&file.path)?;
                 let video = input.streams().best(media::Type::Video);
@@ -99,7 +87,6 @@ impl SegmentReader {
         Ok(Open { segment: Arc::clone(segment), input, read, next: read, at_end: false })
     }
 
-    /// The next frame of the segment, or `None` after its last one.
     pub fn next(&mut self) -> Result<Option<Decoded>, ffmpeg_next::Error> {
         let Some(open) = &mut self.open else { return Ok(None) };
         let mut frame = frame::Video::empty();
@@ -127,17 +114,13 @@ impl SegmentReader {
         }
     }
 
-    /// Lets go of the file.
     pub fn close(&mut self) {
         self.open = None;
     }
 }
 
 impl Open {
-    /// The next video packet, with its position as its time. The decoder passes that
-    /// on unchanged, while the times in the file are rounded.
     fn next_packet(&mut self) -> Result<Option<Packet>, ffmpeg_next::Error> {
-        // A clip goes on with the next segment.
         if self.read >= self.segment.index.frames.len() {
             return Ok(None);
         }
@@ -159,10 +142,8 @@ impl Open {
     }
 }
 
-/// On one thread, shrinking a frame takes longer than decoding it.
 const SHRINK_THREADS: u32 = 4;
 
-/// Turns decoded frames into pictures.
 #[derive(Default)]
 pub struct PictureMaker {
     direct: Option<Scaler>,
@@ -179,7 +160,6 @@ impl PictureMaker {
         Ok(Picture { size, rgba, at: entry.at, number: entry.number, asked: None })
     }
 
-    /// The first half of `make`, for a frame that may be shown later.
     pub fn shrink(&mut self, decoded: Decoded, room: Size) -> Result<Small, ffmpeg_next::Error> {
         let Decoded { entry, frame, .. } = decoded;
         let size = fitted(size_of(&frame), room);
@@ -188,7 +168,6 @@ impl PictureMaker {
         Ok(Small { frame: small, at: entry.at, number: entry.number })
     }
 
-    /// The second half.
     pub fn color(&mut self, small: &Small) -> Result<Picture, ffmpeg_next::Error> {
         let Small { frame, at, number } = small;
         let size = size_of(frame);
@@ -202,7 +181,6 @@ fn size_of(frame: &frame::Video) -> Size {
     Size { width: frame.width(), height: frame.height() }
 }
 
-/// The scaler used last, or a new one if the sizes have changed.
 fn fitting<'a>(
     scaler: &'a mut Option<Scaler>,
     from: &frame::Video,

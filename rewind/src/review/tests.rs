@@ -10,8 +10,6 @@ use crate::buffer::test_segments::{encode_video, write_segments};
 use crate::buffer::{BufferFolder, BufferView, Files, Message, Source, StreamFormats};
 use crate::encode::AudioEncoder;
 
-/// Three segments with a frame every 1/60 s. Frame `n` is a plain grey of
-/// brightness `n`, starting over at 256.
 struct Recorded {
     path: PathBuf,
     view: Arc<BufferView>,
@@ -48,7 +46,6 @@ impl Recorded {
 
 impl Drop for Recorded {
     fn drop(&mut self) {
-        // The readers may need a moment to close their files.
         for _ in 0..50 {
             if fs::remove_dir_all(&self.path).is_ok() {
                 return;
@@ -70,7 +67,6 @@ fn wait_for(review: &Review, what: &str, reached: impl Fn(&Screen) -> bool) -> S
     }
 }
 
-/// The brightness the encoder was given, read back from the picture.
 fn brightness(picture: &Picture) -> i32 {
     let middle = picture.rgba.len() / 2 + picture.size.width as usize * 2;
     (f64::from(picture.rgba[middle]) * 219.0 / 255.0 + 16.0).round() as i32
@@ -81,7 +77,6 @@ fn shows_exactly_the_frame_at_a_moment() {
     let recorded = Recorded::new("exact");
     let review = Review::start(&recorded.view, || {}).unwrap();
     review.send(Command::SetVisible(true));
-    // Forwards within a group, backwards, into other segments, the last frame.
     for number in [40, 45, 41, 200, 119, 120, 121, 60, 299, 29] {
         let time = recorded.time_of(number) + Ticks(1000);
         review.send(Command::Show { time, exact: true });
@@ -94,7 +89,6 @@ fn shows_exactly_the_frame_at_a_moment() {
         assert_eq!(picture.at, recorded.time_of(number));
         let expected = (number % 256) as i32;
         let found = brightness(&picture);
-        // Video doesn't use the values below 16 and above 235.
         let expected = expected.clamp(16, 235);
         assert!((found - expected).abs() <= 2, "frame {number}: {found} instead of {expected}");
     }
@@ -181,7 +175,6 @@ fn steps_show_every_frame_in_both_directions() {
     review.send(Command::SetVisible(true));
     review.send(Command::Show { time: recorded.time_of(20), exact: true });
     wait_for(&review, "the start", |screen| screen.picture.is_some());
-    // Over the ends of groups and of the first segment.
     for (numbers, forward) in
         [((21..=130).collect::<Vec<_>>(), true), ((15..130).rev().collect(), false)]
     {
@@ -219,7 +212,6 @@ fn stepping_stops_at_the_ends_of_the_buffer() {
     review.send(Command::SetVisible(true));
     for (number, forward, back) in [(0, false, 1), (299, true, 298)] {
         review.send(Command::Show { time: recorded.time_of(number), exact: true });
-        // The first step goes nowhere, so the second one leaves the end.
         review.send(Command::Step { forward, pressed: Instant::now() });
         step_to(&review, back, !forward);
     }
@@ -244,7 +236,6 @@ fn slow_reverse_shows_more_than_keyframes() {
     });
     let numbers = numbers.into_inner().unwrap();
     assert!(numbers.is_sorted_by(|before, after| before > after), "{numbers:?}");
-    // Most of the 60 frames, even on a busy computer.
     assert!(numbers.len() > 30, "{numbers:?}");
 }
 
@@ -262,7 +253,6 @@ fn keeps_the_selection_instead_of_the_playhead_until_it_is_hidden() {
     let (start, end) = (Ticks::from_seconds(1), Ticks::from_seconds(2));
     review.send(Command::Keep(Some(Span { start, end })));
     assert_eq!(next(), Some((start, end)));
-    // The playhead doesn't matter now.
     review.send(Command::Show { time: recorded.time_of(299), exact: true });
     review.send(Command::Keep(None));
     let at = recorded.time_of(299);

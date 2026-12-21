@@ -1,6 +1,3 @@
-//! Shows single frames, and keeps the ones around the playhead decoded so that
-//! stepping is quick.
-
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -14,18 +11,14 @@ use rewind_core::timeline::{Place, group_around};
 use super::Picture;
 use super::reader::{Decoded, PictureMaker, SegmentReader};
 
-/// The most the decoded frames take. That is two seconds at 120 new frames per
-/// second in a window of usual size.
 const BUDGET: usize = 256 << 20;
 
-/// The frames of a segment that decode from one keyframe.
 type Group = (SegmentId, Range<usize>);
 
 pub struct Frames {
     reader: SegmentReader,
     pictures: PictureMaker,
     cache: Cache,
-    /// Groups around the playhead that have been decoded to their end.
     loaded: Vec<Group>,
 }
 
@@ -35,7 +28,6 @@ impl Frames {
         Self { reader, pictures, cache, loaded: Vec::new() }
     }
 
-    /// The picture at `place`. `None` if `interrupted` before it was decoded.
     pub fn show(
         &mut self,
         segments: &[Arc<Segment>],
@@ -65,9 +57,6 @@ impl Frames {
         Err(Error::InvalidData)
     }
 
-    /// Decodes one more frame that a step may need soon: first the group around
-    /// `place`, then the group before it if `place` is in the first third, or the
-    /// one after it if it's in the last third. Returns false once all are there.
     pub fn prepare(
         &mut self,
         segments: &[Arc<Segment>],
@@ -89,7 +78,6 @@ impl Frames {
         Ok(true)
     }
 
-    /// Forgets every picture, for a different size.
     pub fn clear(&mut self) {
         self.cache.frames.clear();
         self.cache.bytes = 0;
@@ -97,13 +85,10 @@ impl Frames {
         self.reader.close();
     }
 
-    /// Lets go of the file, but keeps the pictures.
     pub fn close_file(&mut self) {
         self.reader.close();
     }
 
-    /// Continues where the reader is if that is in `frames`, and otherwise at their
-    /// start, which is a keyframe.
     fn go_into(&mut self, segment: &Arc<Segment>, frames: Range<usize>) -> Result<(), Error> {
         let next = self.reader.next_position();
         if next.is_some_and(|(id, next)| id == segment.id && frames.contains(&next)) {
@@ -112,7 +97,6 @@ impl Frames {
         self.reader.go_to(segment, frames.start)
     }
 
-    /// No step ever goes to a repeat, so those aren't worth keeping.
     fn keep(&mut self, segment: SegmentId, decoded: Decoded, room: Size) -> Result<(), Error> {
         if !decoded.entry.repeat {
             let position = decoded.position;
@@ -123,8 +107,6 @@ impl Frames {
     }
 }
 
-/// The groups that steps from `place` may soon reach, the most urgent first, with
-/// the position of their segment.
 fn groups_near(segments: &[Arc<Segment>], place: Place) -> Vec<(usize, Range<usize>)> {
     let group = group_around(segments, place);
     let into = (place.frame - group.start) * 3;
@@ -151,8 +133,6 @@ fn groups_near(segments: &[Arc<Segment>], place: Place) -> Vec<(usize, Range<usi
     near.into_iter().map(|place| (place.segment, group_around(segments, place))).collect()
 }
 
-/// A frame in the size of the window's picture. It isn't RGBA yet, which would take
-/// more than twice as much memory.
 pub struct Small {
     pub frame: frame::Video,
     pub at: Ticks,
@@ -165,13 +145,10 @@ impl Small {
     }
 }
 
-/// Decoded frames in the order of time. When there are too many, those farthest
-/// from the playhead go.
 struct Cache {
     frames: BTreeMap<(SegmentId, usize), Small>,
     bytes: usize,
     budget: usize,
-    /// Where the playhead is.
     center: Ticks,
 }
 

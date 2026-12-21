@@ -1,26 +1,17 @@
 use crate::settings::FrameRateCap;
 use crate::time::Ticks;
 
-/// What the encoder should do with a captured frame.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameTiming {
-    /// Time since the first frame of the recording, or of the buffer it continues.
     pub pts: Ticks,
     pub keyframe: bool,
-    /// The capture time was not later than the previous frame's, so `pts` was
-    /// moved to one tick after it. Encoders reject repeated timestamps, and
-    /// dropping the frame would lose it.
     pub adjusted: bool,
 }
 
-/// Turns capture times into stream times and decides where keyframes go.
-/// Keyframes follow elapsed time, because the frame rate is variable and a
-/// frame count would give groups of unpredictable length.
 #[derive(Clone, Debug)]
 pub struct FrameTimer {
     keyframe_interval: Ticks,
     keyframe_forced: bool,
-    /// The time of the first frame.
     start: Ticks,
     previous: Option<Previous>,
 }
@@ -37,18 +28,14 @@ impl FrameTimer {
         Self { keyframe_interval, keyframe_forced: false, start: Ticks(0), previous: None }
     }
 
-    /// Gives the first frame this time instead of zero, to go on after what was
-    /// recorded earlier.
     pub fn start_at(&mut self, start: Ticks) {
         self.start = start;
     }
 
-    /// Asks for a keyframe on the next frame, however soon it comes.
     pub fn force_keyframe(&mut self) {
         self.keyframe_forced = true;
     }
 
-    /// The capture time that stream times count from.
     pub fn origin(&self) -> Option<Ticks> {
         self.previous.map(|previous| previous.origin)
     }
@@ -71,7 +58,6 @@ impl FrameTimer {
     }
 }
 
-/// Decides which frames a frame-rate cap keeps.
 #[derive(Clone, Debug)]
 pub struct FrameRateLimiter {
     interval: Option<Ticks>,
@@ -85,7 +71,6 @@ impl FrameRateLimiter {
         Self { interval, next_due: None }
     }
 
-    /// Returns whether to keep the frame captured at `captured_at`.
     pub fn keep(&mut self, captured_at: Ticks) -> bool {
         let Some(interval) = self.interval else { return true };
         let Some(due) = self.next_due else {
@@ -93,13 +78,10 @@ impl FrameRateLimiter {
             return true;
         };
 
-        // Refreshes jitter by a fraction of a millisecond. Without the margin a
-        // 60 Hz source capped at 60 would lose every frame that is slightly early.
-        let margin = Ticks(interval.0 / 8);
-        if captured_at + margin < due {
+        let jitter_margin = Ticks(interval.0 / 8);
+        if captured_at + jitter_margin < due {
             return false;
         }
-        // Stay on the grid while frames keep up, start a new one after a pause.
         let on_grid = due + interval;
         self.next_due = Some(if on_grid > captured_at { on_grid } else { captured_at + interval });
         true

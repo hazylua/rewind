@@ -1,5 +1,3 @@
-//! The review thread: finds, decodes and times the pictures for the window.
-
 use std::collections::VecDeque;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -16,60 +14,40 @@ use super::{Command, Picture, Playback, Screen, SharedScreen};
 use crate::audio::{Cue, Speaker};
 use crate::buffer::{BufferView, Segments};
 
-/// Enough for a second of 1080p at 144 frames in about 0.1 s.
 const THREADS: usize = 4;
-/// More for single frames, which someone waits for. They only work for a moment.
 const STEP_THREADS: usize = 6;
-/// Kept from being deleted on either side of the playhead.
 const HELD: Ticks = Ticks::from_seconds(30);
-/// How far the playhead moves before the held range follows.
 const HOLD_STEP: Ticks = Ticks::from_seconds(5);
-/// Faster than this only keyframes are shown.
 const FASTEST_FULL: f64 = 2.0;
-/// Playback that falls further behind than this skips ahead.
 const LATEST: Ticks = Ticks::from_millis(700);
-/// A live view that falls further behind the newest frame starts over.
 const LIVE_LAG: Ticks = Ticks::from_seconds(7);
-/// The longest time between two looks at the clock and the commands.
 const BUSY: Duration = Duration::from_millis(30);
-/// How often to look for new frames at the live edge.
 const LOOK_AGAIN: Duration = Duration::from_millis(15);
-/// How long to load frames before the next look at the clock, playing backwards.
 const LOAD: Duration = Duration::from_millis(5);
-/// How long to wait before trying again what didn't work.
 const RETRY: Duration = Duration::from_millis(300);
 
 pub struct Player {
     view: Arc<BufferView>,
     commands: Receiver<Command>,
-    /// Received, but not carried out yet.
     queue: VecDeque<Command>,
     screen: SharedScreen,
     changed: Box<dyn Fn() + Send>,
-    /// Only there while the window is visible.
     decoding: Option<Decoding>,
-    /// Only there while single frames are shown, or played backwards.
     frames: Option<Frames>,
     pictures: PictureMaker,
-    /// Only there once something has been played.
     speaker: Option<Speaker>,
     visible: bool,
     room: Size,
     position: Ticks,
-    /// The moment to show next, and whether it has to be the exact frame.
     wanted: Option<(Ticks, bool)>,
-    /// When the key was pressed, if it's a step that is wanted.
     asked: Option<Instant>,
     playing: Option<Playing>,
-    /// Selected in the window, and kept as long as it's visible.
     selected: Option<Span>,
     held: Option<Held>,
-    /// The frame on screen.
     shown: Option<Shown>,
     since_previous: Option<Ticks>,
 }
 
-/// The part of the buffer that can't be deleted.
 #[derive(Clone, Copy)]
 enum Held {
     Around(Ticks),
@@ -85,7 +63,6 @@ struct Shown {
 
 struct Decoding {
     reader: SegmentReader,
-    /// Decoded, but not due yet.
     upcoming: Option<(SegmentId, Decoded)>,
 }
 
@@ -93,16 +70,13 @@ struct Decoding {
 struct Playing {
     speed: f64,
     live: bool,
-    /// The position at the time the clock was started.
     from: Ticks,
     started: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
-    /// Decodes one frame after the other.
     Forwards,
-    /// Loads frames in groups before they are due.
     Backwards,
     Keyframes,
 }
@@ -170,8 +144,6 @@ impl Player {
                 }
             }
             self.queue.extend(self.commands.try_iter());
-            // A drag sends more positions than there is time to show. Every step is
-            // shown, though.
             while let Some(command) = self.queue.pop_front() {
                 self.take(command);
                 if matches!(command, Command::Step { .. }) {
@@ -186,7 +158,6 @@ impl Player {
         }
     }
 
-    /// Live is silent, because the game itself can be heard then. Other speeds are too.
     fn play_sound(&mut self) {
         let playing = self.playing.filter(|playing| {
             self.visible && self.wanted.is_none() && !playing.live && playing.speed == 1.0
@@ -202,7 +173,6 @@ impl Player {
         }
     }
 
-    /// While a clip only shows a picture, Explorer can rename or delete the file.
     fn close_clip(&mut self) {
         if self.view.is_growing() {
             return;
@@ -216,7 +186,6 @@ impl Player {
         }
     }
 
-    /// Whether to give up on a picture because something else is wanted by now.
     fn is_interrupted(commands: &Receiver<Command>, queue: &mut VecDeque<Command>) -> bool {
         queue.extend(commands.try_iter());
         queue.iter().any(|command| !matches!(command, Command::Step { .. } | Command::Keep(_)))
@@ -272,7 +241,6 @@ impl Player {
             && !self.view.is_growing()
             && last.is_some_and(|last| self.position >= last.at)
         {
-            // From the end of a clip there is only the beginning to go to.
             self.position = segments[0].index.start;
         }
         let before = self.playing;
@@ -281,7 +249,6 @@ impl Player {
         if playing.mode() == Mode::Forwards {
             self.frames = None;
         }
-        // Only then is the decoder at the right frame.
         let continues = before.is_some_and(|before| before.mode() == Mode::Forwards);
         if !continues || playing.mode() != Mode::Forwards {
             self.wanted = Some((self.position, true));
@@ -302,7 +269,6 @@ impl Player {
         }
     }
 
-    /// The frame on screen, or the one that should be.
     fn shown_place(&self, segments: &Segments) -> Option<Place> {
         let on_screen = self.shown.and_then(|shown| {
             let segment = segments.binary_search_by_key(&shown.segment, |segment| segment.id);
@@ -311,8 +277,6 @@ impl Player {
         on_screen.or_else(|| timeline::frame_at(segments, self.position))
     }
 
-    /// Loads the frames around the playhead until a command arrives or it's `until`.
-    /// Returns whether there is nothing left to load.
     fn prepare_steps(&mut self, until: Option<Instant>) -> bool {
         let segments = self.view.segments();
         let place = self.shown_place(&segments);
@@ -325,7 +289,6 @@ impl Player {
                 Ok(true) => {}
                 Ok(false) => return true,
                 Err(error) => {
-                    // The step itself tries again, and says so if that fails too.
                     tracing::debug!(%error, "can't prepare the frames around the playhead");
                     frames.clear();
                     return true;
@@ -335,8 +298,6 @@ impl Player {
         false
     }
 
-    /// Starts with the newest segment. By the time it has been shown, the next one
-    /// is there.
     fn go_live(&mut self) {
         let newest = self.view.segments().last().map(|segment| segment.index.start);
         let from = newest.unwrap_or(self.position);
@@ -345,14 +306,12 @@ impl Player {
         self.wanted = Some((from, true));
     }
 
-    /// Shows what is due and returns how long there is nothing to do.
     fn work(&mut self) -> Duration {
         let segments = self.view.segments();
         let Some(recorded) = timeline::recorded(&segments) else { return RETRY };
         let (mut wait, error) = match self.advance(&segments, recorded) {
             Ok(wait) => (wait, None),
             Err(error) => {
-                // It may just have been deleted. The next try finds what is there.
                 tracing::warn!(%error, position = ?self.position, "can't show the frame");
                 self.wanted = Some((self.position, true));
                 self.shown = None;
@@ -383,7 +342,6 @@ impl Player {
             let time = Ticks(time.0.clamp(recorded.start.0, recorded.end.0));
             self.position = time;
             if !self.show(segments, time, exact)? {
-                // A newer command is waiting, and it may want something else.
                 return Ok(Duration::ZERO);
             }
             self.wanted = None;
@@ -403,7 +361,6 @@ impl Player {
         }
     }
 
-    /// Shows one moment. Returns false if it gave up because of a newer command.
     fn show(
         &mut self,
         segments: &Segments,
@@ -416,7 +373,6 @@ impl Player {
             timeline::nearest_keyframe(segments, time)
         };
         let Some(place) = place else { return Ok(true) };
-        // Playing every frame needs the decoder to be there too.
         let only_a_picture = self.playing.is_none_or(|playing| playing.mode() != Mode::Forwards);
         if exact && only_a_picture {
             return self.show_picture(segments, timeline::picture_at(segments, place));
@@ -449,7 +405,6 @@ impl Player {
         }
     }
 
-    /// Shows a picture and keeps those decoded on the way, for steps from here.
     fn show_picture(
         &mut self,
         segments: &Segments,
@@ -509,7 +464,6 @@ impl Player {
                     self.stop_at_end(segments);
                     break Duration::ZERO;
                 }
-                // Everything recorded has been shown, and more is coming.
                 playing.live = true;
                 playing.speed = 1.0;
                 let end = segments.last().map_or(self.position, |newest| newest.index.end);
@@ -539,7 +493,6 @@ impl Player {
             self.position = playing.now();
             self.playing = Some(playing);
         }
-        // A repeat looks the same as what is on screen.
         if let Some((segment, decoded)) = due
             && !(decoded.entry.repeat && self.shown.is_some())
         {
@@ -557,7 +510,6 @@ impl Player {
         }
     }
 
-    /// Plays backwards, or so fast that only keyframes are shown.
     fn shuttle(
         &mut self,
         segments: &Segments,
@@ -595,7 +547,6 @@ impl Player {
             return Ok(Duration::ZERO);
         }
         if began.elapsed() > BUSY {
-            // This group wasn't loaded in time. Goes on from here, to skip nothing.
             playing.restart_at(now);
             self.playing = Some(playing);
         }
@@ -603,8 +554,6 @@ impl Player {
         Ok(if all_loaded { LOAD } else { Duration::ZERO })
     }
 
-    /// Asks to keep the selection, or else what is around the playhead. Returns
-    /// false if that has to be tried again.
     fn hold(&mut self) -> bool {
         let position = self.position;
         let (wanted, range) = match (self.selected, self.held) {
@@ -649,7 +598,6 @@ impl Decoding {
         Ok(Self { reader, upcoming: None })
     }
 
-    /// The frame after the last one, also from the next segment.
     fn decode_next(
         &mut self,
         segments: &Segments,
@@ -666,7 +614,6 @@ impl Decoding {
     }
 }
 
-/// Whether nothing was recorded right before `next`.
 fn follows_gap(segments: &[Arc<Segment>], id: SegmentId, next: &Decoded) -> bool {
     let segment = segments.partition_point(|segment| segment.id < id);
     next.position == 0

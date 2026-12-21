@@ -1,6 +1,3 @@
-//! The buffer thread: owns the finished segments, deletes the ones that aren't
-//! needed any more and saves clips.
-
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -19,49 +16,33 @@ use super::folder::BufferFolder;
 use super::view::{BufferView, Files, Source};
 
 pub enum Message {
-    /// A segment is completely written, but still has its unfinished name.
     Closed(SegmentId, SegmentIndex),
-    /// Everything recorded before the last request to cut is in closed segments.
     UpToDate,
     SaveClip,
-    /// Save everything that is in the buffer. `Status::saved_buffer` answers it.
     SaveBuffer,
     Limit(Limits),
-    /// Save what was recorded in a range to a file.
     Export((Ticks, Ticks), Cut, PathBuf),
-    /// Keep what is being looked at, instead of the range before.
     Hold(Option<(Ticks, Ticks)>),
-    ClipFinished {
-        lease: Lease,
-        whole: bool,
-        result: Result<PathBuf, ClipError>,
-    },
+    ClipFinished { lease: Lease, whole: bool, result: Result<PathBuf, ClipError> },
     Stop,
 }
 
-/// Where an exported clip starts and ends.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Cut {
-    /// At the keyframes around the selection. Everything is copied.
     #[default]
     Fast,
-    /// At the selected frames. The start may have to be encoded again.
     Exact,
 }
 
-/// The settings that apply while recording goes on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
     pub length: Ticks,
     pub max_bytes: u64,
     pub clips_folder: PathBuf,
-    /// How much the hotkey saves.
     pub clip_length: Ticks,
 }
 
-/// How often to try again to delete files that were open.
 const RETRY: Duration = Duration::from_secs(1);
-/// How long a save waits for the newest frames before it does without them.
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 
 const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part of what \
@@ -69,13 +50,11 @@ const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part 
 
 pub struct Keeper {
     pub ring: Ring,
-    /// What an earlier run left, oldest first.
     pub recovered: Vec<Segment>,
     pub folder: Arc<BufferFolder>,
     pub formats: StreamFormats,
     pub encoding: Encoding,
     pub limits: Limits,
-    /// Names the clips.
     pub title: String,
     pub cut_requested: Arc<AtomicBool>,
     pub view: Arc<BufferView>,
@@ -83,7 +62,6 @@ pub struct Keeper {
     pub receiver: Receiver<Message>,
 }
 
-/// What is there at the end.
 #[derive(Debug)]
 pub struct Kept {
     pub segments: usize,
@@ -92,23 +70,17 @@ pub struct Kept {
     pub clips: Vec<PathBuf>,
 }
 
-/// What changes while the thread runs.
 #[derive(Default)]
 struct Work {
-    /// When to save even without the newest frames.
     save_by: Option<Instant>,
-    /// Whether that is the whole buffer.
     save_all: bool,
     saving: usize,
-    /// On what the window shows.
     held: Option<Lease>,
     clips: Vec<PathBuf>,
-    /// Segments whose files couldn't be deleted yet.
     undeleted: BTreeSet<SegmentId>,
 }
 
 impl Keeper {
-    /// Runs until `Message::Stop`, and then until every clip is saved.
     pub fn run(mut self) -> io::Result<Kept> {
         let mut work = Work::default();
         for segment in std::mem::take(&mut self.recovered) {
@@ -212,7 +184,6 @@ impl Keeper {
         }
     }
 
-    /// Fails while something has the file open.
     fn try_delete(&self, id: SegmentId) -> bool {
         match self.folder.delete(id) {
             Err(error) => {
@@ -223,7 +194,6 @@ impl Keeper {
         }
     }
 
-    /// The new lease comes first, so that nothing both ranges share is lost.
     fn hold(&mut self, range: Option<(Ticks, Ticks)>, work: &mut Work) {
         let lease = range.map(|(from, to)| self.ring.lease(from, to));
         if let Some(before) = std::mem::replace(&mut work.held, lease) {
@@ -232,8 +202,6 @@ impl Keeper {
         }
     }
 
-    /// Asks for the newest frames first. Pressing the key again before they arrive
-    /// changes nothing.
     fn request_clip(&self, work: &mut Work) {
         if work.save_by.is_none() {
             tracing::info!("saving a clip");
@@ -242,7 +210,6 @@ impl Keeper {
         }
     }
 
-    /// Saves the last `clip_length`, or everything.
     fn save_requested_clip(&mut self, work: &mut Work) -> io::Result<()> {
         if work.save_by.take().is_none() {
             return Ok(());
@@ -287,8 +254,6 @@ impl Keeper {
         })
     }
 
-    /// Runs `write` on a thread of its own, since copying a long clip takes longer
-    /// than the encoder may wait.
     fn save(
         &mut self,
         ExactCut { lead, copied: range }: ExactCut,
@@ -325,7 +290,6 @@ impl Keeper {
         let sender = self.sender.clone();
         thread::Builder::new().name("save clip".to_owned()).spawn(move || {
             let result = write(&clip);
-            // This thread waits for every clip, so it only fails after an error.
             let _delivered = sender.send(Message::ClipFinished { lease, whole, result });
         })?;
         work.saving += 1;
@@ -379,8 +343,6 @@ mod tests {
         }
     }
 
-    /// Runs a keeper that has five seconds recorded until it has carried out
-    /// `requests`, and returns what it kept and what it says about the last clip.
     fn carry_out(
         path: &Path,
         requests: Vec<Message>,
@@ -388,7 +350,6 @@ mod tests {
         carry_out_at(path, requests, 60)
     }
 
-    /// `rate` only goes into the header of what is encoded again.
     fn carry_out_at(
         path: &Path,
         requests: Vec<Message>,
@@ -444,7 +405,6 @@ mod tests {
         assert_eq!(clip, Some(Ok(file.clone())));
         assert_eq!(kept.clips, std::slice::from_ref(&file));
 
-        // Keyframes are half a second apart, and the times a little uneven.
         let copied = snap_outward(&segments, range.0, range.1).unwrap();
         let expected = segments
             .iter()
@@ -457,8 +417,6 @@ mod tests {
         fs::remove_dir_all(&path).unwrap();
     }
 
-    /// How bright each picture is. Every frame of the test video is a little brighter
-    /// than the one before.
     fn brightness(file: &Path) -> Vec<f64> {
         let mut input = ffmpeg_next::format::input(file).unwrap();
         let stream = input.streams().best(ffmpeg_next::media::Type::Video).unwrap().index();
@@ -484,7 +442,6 @@ mod tests {
         found
     }
 
-    /// When the test video's frame `n` was recorded.
     fn recorded_at(n: usize) -> Ticks {
         Ticks(n as i64 * 166_667 + (n as i64 % 3) * 12_345)
     }
@@ -493,7 +450,6 @@ mod tests {
         let found = brightness(file);
         assert_eq!(found.len(), last - first + 1, "{first} to {last}");
         for (found, number) in found.iter().zip(first..) {
-            // Encoding changes the brightness a little.
             let recorded = number as f64;
             assert!((found - recorded).abs() < 2.5, "{found} instead of {recorded}");
         }
@@ -514,7 +470,6 @@ mod tests {
     fn an_exact_export_has_exactly_the_selected_frames() {
         let path = std::env::temp_dir().join(format!("rewind-exact-export-{}", std::process::id()));
         fs::create_dir_all(&path).unwrap();
-        // Within a group, across several, from a keyframe, and a single frame.
         for (number, (first, last)) in
             [(37, 41), (37, 215), (60, 100), (119, 119)].into_iter().enumerate()
         {
@@ -541,7 +496,6 @@ mod tests {
             assert_has_frames(&file, 37, 215);
             header(&file)
         });
-        // Otherwise the second one was joined as well.
         assert_ne!(headers[0], headers[1]);
         fs::remove_dir_all(&path).unwrap();
     }
@@ -574,7 +528,6 @@ mod tests {
     #[test]
     fn saves_the_whole_buffer() {
         let path = std::env::temp_dir().join(format!("rewind-whole-{}", std::process::id()));
-        // Nobody encodes here, so stopping is what carries out the request.
         let (segments, kept, clip) = carry_out(&path, vec![Message::SaveBuffer]);
         let file = clip.unwrap().unwrap();
         assert_eq!(kept.clips, std::slice::from_ref(&file));

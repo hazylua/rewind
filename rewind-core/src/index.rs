@@ -1,21 +1,13 @@
-//! What is in a segment: every frame with its exact time. Lookups go through
-//! this and never divide by a frame rate, because the rate varies.
-
 use crate::time::Ticks;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameEntry {
-    /// Time since the first frame of the buffer.
     pub at: Ticks,
-    /// Counts new pictures since the start of the buffer. A repeat has the number
-    /// of the picture it repeats.
     pub number: u64,
     pub keyframe: bool,
-    /// Shows the same picture as the frame before it. Stepping skips these.
     pub repeat: bool,
 }
 
-/// The audio packets of a segment. They follow each other without gaps.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AudioRange {
     pub first_sample: i64,
@@ -25,9 +17,7 @@ pub struct AudioRange {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SegmentIndex {
     pub start: Ticks,
-    /// Where the next segment starts, or where recording paused.
     pub end: Ticks,
-    /// In order of time. The first is a keyframe.
     pub frames: Vec<FrameEntry>,
     pub audio: Option<AudioRange>,
 }
@@ -37,8 +27,6 @@ impl SegmentIndex {
         self.end - self.start
     }
 
-    /// The newest picture shown at `time`, or `None` if this segment has none yet
-    /// by then: the picture on screen is from an earlier segment.
     pub fn frame_at(&self, time: Ticks) -> Option<&FrameEntry> {
         let shown = self.frames.partition_point(|frame| frame.at <= time);
         self.frames[..shown].iter().rfind(|frame| !frame.repeat)
@@ -54,7 +42,6 @@ impl SegmentIndex {
 mod tests {
     use super::*;
 
-    /// Frames at uneven times, with 2 and 4 as repeats.
     fn segment() -> SegmentIndex {
         let entry = |millis, number, repeat| FrameEntry {
             at: Ticks::from_millis(millis),

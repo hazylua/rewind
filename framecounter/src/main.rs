@@ -1,7 +1,3 @@
-//! A window that counts its own frames, 60 per second. It draws each number
-//! large for people and as a row of cells for `check_frames`. With `--click` it also
-//! makes a quiet click with every 60th frame, for `check_sound`.
-
 mod clicks;
 
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,16 +30,12 @@ fn main() -> eframe::Result {
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);
-    // Queued frames each stay up for at least one refresh. Without vsync a frame
-    // could be replaced before it's ever shown, and its number would be missing
-    // from any recording.
     options.wgpu_options.surface.present_mode = wgpu::PresentMode::Fifo;
 
     eframe::run_native(
         "framecounter",
         options,
         Box::new(move |creation| {
-            // A second pass would run `ui` again and skip a number.
             creation.egui_ctx.options_mut(|options| {
                 options.max_passes = std::num::NonZeroUsize::MIN;
             });
@@ -55,7 +47,6 @@ fn main() -> eframe::Result {
 struct FrameCounter {
     number: u32,
     due: Instant,
-    /// The last frame drawn and when it was due, for the clicks.
     drawn: Arc<Mutex<(u32, Instant)>>,
 }
 
@@ -71,9 +62,6 @@ impl eframe::App for FrameCounter {
 }
 
 impl FrameCounter {
-    /// Holds each frame to the 60 per second grid, whatever caused the repaint.
-    /// After a stall the grid starts over: catching up would show frames faster
-    /// than the monitor does.
     fn wait_for_next_frame(&mut self) {
         let now = Instant::now();
         if let Some(early) = self.due.checked_duration_since(now) {

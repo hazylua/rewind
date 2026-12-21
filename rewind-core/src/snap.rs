@@ -1,6 +1,3 @@
-//! Which frames a clip is copied from. Copying without re-encoding can only start
-//! at a keyframe, so the range grows outward until it does.
-
 use std::ops::Range;
 
 use crate::ring::{Segment, SegmentId};
@@ -9,7 +6,6 @@ use crate::time::Ticks;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ClipPart {
     pub segment: SegmentId,
-    /// Positions in the segment's list of frames.
     pub frames: Range<usize>,
 }
 
@@ -17,12 +13,9 @@ pub struct ClipPart {
 pub struct ClipRange {
     pub start: Ticks,
     pub end: Ticks,
-    /// Oldest first, never empty.
     pub parts: Vec<ClipPart>,
 }
 
-/// The smallest range of whole keyframe groups that contains `from..to`, limited
-/// to what is recorded. `None` if nothing is recorded there.
 pub fn snap_outward<'a>(
     segments: impl IntoIterator<Item = &'a Segment>,
     from: Ticks,
@@ -46,26 +39,19 @@ pub fn snap_outward<'a>(
     Some(range)
 }
 
-/// Exactly the selected frames.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ExactCut {
-    /// The first frames, unless they start at a keyframe. They have to be encoded
-    /// again, because they need frames from before the selection.
     pub lead: Option<Lead>,
-    /// The rest is copied. `start` and `end` include the lead.
     pub copied: ClipRange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lead {
     pub segment: SegmentId,
-    /// Where decoding has to start.
     pub keyframe: usize,
     pub frames: Range<usize>,
 }
 
-/// From the frame on screen at `from` to the last one before `to`. The end needs no
-/// encoding, because no frame needs a later one. `None` if part of that isn't recorded.
 pub fn cut_exactly<'a>(
     segments: impl IntoIterator<Item = &'a Segment> + Clone,
     from: Ticks,
@@ -95,12 +81,10 @@ pub fn cut_exactly<'a>(
     let next = (start..first.frames.end).find(|position| of_first[*position].keyframe);
     let end = next.unwrap_or(first.frames.end);
     let lead = Lead { segment: first.segment, keyframe, frames: start..end };
-    // Stays even if it's empty now, since it says where the lead's sound is.
     first.frames.start = end;
     Some(ExactCut { lead: Some(lead), copied: range })
 }
 
-/// A keyframe and the frames that need it.
 struct Group {
     segment: SegmentId,
     frames: Range<usize>,
@@ -129,7 +113,6 @@ mod tests {
     use super::*;
     use crate::cutter::{Cutter, EncodedFrame};
 
-    /// Ten seconds at ten frames per second with a keyframe every second.
     fn segments() -> Vec<Segment> {
         let mut cutter = Cutter::default();
         let frame = |n: i64| EncodedFrame {

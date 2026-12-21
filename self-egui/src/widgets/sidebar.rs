@@ -4,16 +4,12 @@ use super::{Button, Variant};
 use crate::{theme, tokens};
 
 const WIDTH: f32 = 184.0;
-/// Narrower windows have no room for a sidebar.
 const WINDOW_CUT: f32 = 1024.0;
 
-/// Whether the window is wide enough for a sidebar beside the content.
 pub fn has_sidebar(ui: &Ui) -> bool {
     ui.ctx().content_rect().width() >= WINDOW_CUT
 }
 
-/// The app's places, beside the content. In a narrow window it's a drawer that lies
-/// over the content while `open`, and needs a button that opens it.
 pub fn sidebar(ui: &mut Ui, open: &mut bool, content: impl FnOnce(&mut Ui)) {
     let colors = theme::colors(ui);
     let frame = Frame::new().fill(colors.room).inner_margin(Margin::same(8));

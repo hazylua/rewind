@@ -10,14 +10,10 @@ use super::Picture;
 use super::reader::{PictureMaker, SegmentReader};
 use crate::buffer::{BufferView, Source};
 
-/// The room for a thumbnail, in pixels.
 const ROOM: Size = Size { width: 240, height: 80 };
 
-/// `None` for a segment whose thumbnail couldn't be made.
 type Made = Arc<Mutex<BTreeMap<SegmentId, Option<Arc<Picture>>>>>;
 
-/// One small picture per segment: its first keyframe. They are made on a thread of
-/// their own, where one takes a few milliseconds.
 pub struct Thumbnails {
     made: Made,
     wake: Sender<()>,
@@ -40,10 +36,7 @@ impl Thumbnails {
         Ok(Self { made, wake })
     }
 
-    /// Makes the thumbnails that are missing. The window calls this while it's
-    /// visible, so a hidden one costs nothing.
     pub fn update(&self) {
-        // Full means that the thread is going to look anyway.
         let _already_awake = self.wake.try_send(());
     }
 
@@ -64,7 +57,6 @@ impl Maker {
         while woken.recv().is_ok() {
             let Some(source) = self.view.source() else { continue };
             while let Some(segment) = self.next_missing() {
-                // The segment may have been deleted in the meantime.
                 let picture = self
                     .make(&source, &segment)
                     .inspect_err(|error| {
@@ -90,7 +82,6 @@ impl Maker {
         self.pictures.make(first, ROOM)
     }
 
-    /// The newest segment without a thumbnail. Forgets those of deleted segments.
     fn next_missing(&self) -> Option<Arc<Segment>> {
         let segments = self.view.segments();
         let mut made = self.made.lock().unwrap_or_else(PoisonError::into_inner);

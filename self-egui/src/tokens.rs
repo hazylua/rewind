@@ -1,42 +1,23 @@
-//! SELF 25.0.0, written by `self-egui/gen`. Don't edit it by hand.
-
 use egui::Color32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Colors {
-    /// The ground everything sits on.
     pub bg: Color32,
-    /// Sheets on the ground.
     pub surface: Color32,
-    /// A step up from a sheet: secondary buttons, hover.
     pub surface_2: Color32,
-    /// Header, sidebar and footer.
     pub room: Color32,
-    /// Hairlines.
     pub border: Color32,
-    /// Hairlines that have to be seen.
     pub border_strong: Color32,
-    /// Text.
     pub text: Color32,
-    /// Labels and metadata.
     pub text_muted: Color32,
-    /// Selection, focus and the main action.
     pub accent: Color32,
-    /// `accent` under the pointer.
     pub accent_hover: Color32,
-    /// Text on `accent`.
     pub accent_contrast: Color32,
-    /// Good.
     pub success: Color32,
-    /// Needs attention.
     pub warning: Color32,
-    /// Bad.
     pub danger: Color32,
-    /// A mark of identity, never text or state.
     pub brand: Color32,
-    /// "hazy" and "://" in the wordmark.
     pub brand_haze: Color32,
-    /// Under a floating layer.
     pub shadow_pop: Color32,
 }
 
@@ -82,17 +63,11 @@ pub const DARK: Colors = Colors {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Density {
-    /// Running text.
     pub size_type_base: f32,
-    /// Line height of paragraphs, times the size.
     pub line_height_type_base: f32,
-    /// Corners of containers.
     pub size_radius_card: f32,
-    /// Width of a notice's rail as its edge.
     pub size_rail_edge: f32,
-    /// Width of a notice's rail as a separate bar.
     pub size_rail_bar: f32,
-    /// Padding at the start of a notice.
     pub size_notice_start: f32,
 }
 
@@ -114,7 +89,6 @@ pub const ROOMY: Density = Density {
     size_notice_start: 32.0,
 };
 
-// Sizes are in points and durations in seconds.
 pub const SIZE_TYPE_META: f32 = 12.0;
 pub const SIZE_TYPE_SMALL: f32 = 13.0;
 pub const SIZE_TYPE_BODY: f32 = 14.0;

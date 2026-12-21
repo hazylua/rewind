@@ -1,5 +1,3 @@
-//! The workbench frame: header, content and footer.
-
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, CentralPanel, Frame, InnerResponse, Layout, Margin, Panel, RichText, Sense, Ui, vec2,
@@ -7,8 +5,6 @@ use egui::{
 
 use crate::{theme, tokens};
 
-/// The wordmark with the tool's name, the screen's title and its actions. The
-/// actions are laid out from the end.
 pub fn header<R>(
     ui: &mut Ui,
     tool: &str,
@@ -36,7 +32,6 @@ pub fn header<R>(
     })
 }
 
-/// Status, muted and small.
 pub fn footer<R>(ui: &mut Ui, status: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     band(Panel::bottom("self-footer"), ui, |ui| {
         ui.visuals_mut().override_text_color = Some(theme::colors(ui).text_muted);
@@ -45,7 +40,6 @@ pub fn footer<R>(ui: &mut Ui, status: impl FnOnce(&mut Ui) -> R) -> InnerRespons
     })
 }
 
-/// What the screen is about, between the header and the footer.
 pub fn main_area<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> InnerResponse<R> {
     let margin = Margin::same((3.0 * tokens::SIZE_SPACE) as i8);
     let frame = Frame::new().fill(theme::colors(ui).bg).inner_margin(margin);
@@ -57,8 +51,6 @@ fn band<R>(panel: Panel, ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> Inn
     panel.resizable(false).frame(frame).show(ui, content)
 }
 
-/// `hazylua://` and the tool's name. SELF sets it in Ubuntu at weight 500, which
-/// isn't among the bundled fonts, so this is the sans face it falls back to.
 fn wordmark(ui: &Ui, tool: &str) -> LayoutJob {
     let colors = theme::colors(ui);
     let mut job = LayoutJob::default();

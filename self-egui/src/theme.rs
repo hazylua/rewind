@@ -1,5 +1,3 @@
-//! Fonts and egui styles in SELF's looks, for light and dark.
-
 use std::sync::Arc;
 
 use egui::style::{ScrollStyle, WidgetVisuals};
@@ -13,8 +11,6 @@ use crate::tokens::{self, Colors};
 const SANS: &str = "IBM Plex Sans";
 const MONO: &str = "Lilex";
 
-/// Loads the fonts and sets both themes. egui follows the system's choice of
-/// light or dark unless told otherwise.
 pub fn install(ctx: &Context) {
     ctx.set_fonts(fonts());
     for (theme, colors) in [(Theme::Light, &tokens::LIGHT), (Theme::Dark, &tokens::DARK)] {
@@ -22,7 +18,6 @@ pub fn install(ctx: &Context) {
     }
 }
 
-/// The colors of the theme in use.
 pub fn colors(ui: &Ui) -> &'static Colors {
     if ui.visuals().dark_mode { &tokens::DARK } else { &tokens::LIGHT }
 }
@@ -31,12 +26,10 @@ pub fn sans(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
-/// For figures that have to line up, and for technical values.
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
 
-/// `amount` of `over` on `color`, both opaque.
 pub fn mix(color: Color32, over: Color32, amount: f32) -> Color32 {
     let channel = |from: u8, to: u8| {
         (f32::from(from) + (f32::from(to) - f32::from(from)) * amount).round() as u8
@@ -49,7 +42,6 @@ pub fn mix(color: Color32, over: Color32, amount: f32) -> Color32 {
 }
 
 fn fonts() -> FontDefinitions {
-    // egui's own fonts, if the app has them, cover what these two lack.
     let mut fonts = FontDefinitions::default();
     let sans = include_bytes!("../fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
     let mono = include_bytes!("../fonts/lilex/Lilex-Regular.ttf");
@@ -131,7 +123,6 @@ mod tests {
                 ui.fonts_mut(|fonts| assert!(fonts.has_glyphs(&font, "0123456789:.-abc")));
             }
         });
-        // egui insists that textures are uploaded or explicitly dropped.
         output.textures_delta.clear();
     }
 
