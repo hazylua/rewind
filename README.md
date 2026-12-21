@@ -33,7 +33,8 @@ In the window:
 
 - Click or drag on the timeline to go to a moment. Dragging shows the nearest keyframe, letting go the exact frame.
 - The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
-- Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Backwards and above 2x, only keyframes are shown for now.
+- Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Above 2x only keyframes are shown.
+- `,` and `.` step one frame back and forward. Frames that only repeat the picture before them are skipped. Next to the frame's number and time is how long after the frame before it appeared.
 - **Live** follows the newest frames, about two to four seconds behind the game.
 - What you are looking at, and 30 seconds on either side, isn't deleted until you move on or minimise the window.
 - Closing the window minimises it, and recording goes on. Minimised, it uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
@@ -54,6 +55,7 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
+- `check_stepping 60` records a running `framecounter` for 60 seconds, steps through all of it in both directions, jumps around in it, and fails if any number is missing, repeated or wrong. It prints how long the steps took.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
 ## Limits

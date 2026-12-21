@@ -1,6 +1,7 @@
 //! The picture at the playhead, with the controls for playing.
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use eframe::egui::{
     self, Align, Color32, ColorImage, Layout, Rect, RichText, Sense, TextureHandle, TextureOptions,
@@ -24,6 +25,8 @@ pub struct Viewer {
     /// What the texture shows.
     picture: Option<Arc<Picture>>,
     room: Option<Size>,
+    /// When the key was pressed for the step that is being put on screen.
+    stepped: Option<Instant>,
 }
 
 impl Viewer {
@@ -36,6 +39,11 @@ impl Viewer {
         recorded: Option<Span>,
         recording: Recording,
     ) {
+        // The window's frame before this one is on screen by now.
+        if let Some(pressed) = self.stepped.take() {
+            let ms = pressed.elapsed().as_secs_f64() * 1000.0;
+            tracing::debug!("a step was on screen after {ms:.1} ms");
+        }
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), tokens::SIZE_CONTROL_H),
             Layout::left_to_right(Align::Center),
@@ -83,6 +91,10 @@ impl Viewer {
                 self.texture = Some(ctx.load_texture("picture", image, TextureOptions::LINEAR));
             }
         }
+        if picture.asked.is_some() {
+            self.stepped = picture.asked;
+            ctx.request_repaint();
+        }
         self.picture = Some(Arc::clone(picture));
     }
 }
@@ -100,6 +112,14 @@ fn controls(ui: &mut Ui, screen: &Screen, review: &Review, recorded: Option<Span
         {
             review.send(if paused { Command::Play { speed: 1.0 } } else { Command::Pause });
         }
+        for (label, forward, hint) in
+            [("Previous", false, "The frame before ( , )"), ("Next", true, "The next frame ( . )")]
+        {
+            let step = Button::new(Variant::Secondary, label);
+            if ui.add(step).on_hover_text(hint).clicked() {
+                review.send(Command::Step { forward, pressed: Instant::now() });
+            }
+        }
         let live = Button::new(Variant::Secondary, "Live");
         if ui.add(live.selected(screen.playback == Playback::Live)).clicked() {
             review.send(Command::Live);
@@ -107,7 +127,11 @@ fn controls(ui: &mut Ui, screen: &Screen, review: &Review, recorded: Option<Span
     });
     let Some(recorded) = recorded else { return };
     let muted = theme::colors(ui).text_muted;
-    ui.label(RichText::new(timecode(screen.position)).monospace());
+    // While paused, the playhead can be anywhere between this frame and the next.
+    let paused = screen.playback == Playback::Paused;
+    let frame = screen.picture.as_ref().filter(|_| paused);
+    let time = frame.map_or(screen.position, |picture| picture.at);
+    ui.label(RichText::new(timecode(time)).monospace());
     let behind = (recorded.end - screen.position).as_millis_f64().max(0.0) / 1000.0;
     ui.label(RichText::new(format!("-{behind:.1} s")).monospace().color(muted))
         .on_hover_text("Behind the newest recorded frame");
@@ -118,5 +142,13 @@ fn controls(ui: &mut Ui, screen: &Screen, review: &Review, recorded: Option<Span
     }
     if let Some(picture) = &screen.picture {
         ui.label(RichText::new(format!("frame {}", picture.number)).monospace().color(muted));
+    }
+    if let Some(gap) = screen.since_previous
+        && paused
+    {
+        let ms = gap.as_millis_f64();
+        let text = format!("+{ms:.1} ms, {:.1} frames at 60 Hz", ms * 60.0 / 1000.0);
+        ui.label(RichText::new(text).monospace().color(muted))
+            .on_hover_text("Since the frame before");
     }
 }
