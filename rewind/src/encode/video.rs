@@ -25,6 +25,8 @@ pub enum EncodeError {
     NoEncoder(Vec<String>),
     #[error("captured textures can't go straight to an encoder on {0}")]
     NoZeroCopyEncoder(String),
+    #[error("it returned no picture")]
+    NothingEncoded,
     #[error("the video encoder failed: {0}")]
     Ffmpeg(#[from] ffmpeg_next::Error),
     #[error(transparent)]
@@ -44,7 +46,8 @@ pub struct VideoEncoder {
     stream: PacketStream,
     pub kind: EncoderKind,
     pub hand_off: HandOff,
-    size: Size,
+    format: VideoFormat,
+    settings: Settings,
     converter: Nv12Converter,
     frames: FrameSource,
     gpu: Gpu,
@@ -118,8 +121,6 @@ impl VideoEncoder {
         settings: &Settings,
         require_zero_copy: bool,
     ) -> Result<Self, EncodeError> {
-        let size = encoded_size(captured.size, settings.output_scale);
-        let format = VideoFormat { size, ..captured };
         let mut candidates = candidates(gpu.vendor);
         if require_zero_copy {
             candidates.retain(|(_, hand_off)| *hand_off == HandOff::ZeroCopy);
@@ -128,28 +129,61 @@ impl VideoEncoder {
             }
         }
 
-        let converter = Nv12Converter::new(gpu, size)?;
         let mut failures = Vec::new();
         for (kind, hand_off) in candidates {
             let name = kind.ffmpeg_name(settings.codec);
-            let opened = frame_source(gpu, &converter, size, hand_off)
-                .and_then(|frames| Ok((open_encoder(kind, format, settings, &frames)?, frames)));
-            match opened {
-                Ok((encoder, frames)) => {
-                    let luid = format!("{:#x}", gpu.luid);
+            match Self::open_one(gpu, captured, settings, kind, hand_off) {
+                Ok(encoder) => {
+                    let (size, luid) = (encoder.format.size, format!("{:#x}", gpu.luid));
                     let adapter = &gpu.adapter_name;
                     tracing::info!(name, ?hand_off, ?size, adapter, luid, "opened the encoder");
-                    let stream = PacketStream { encoder, finished: VecDeque::new() };
-                    let gpu = gpu.clone();
-                    return Ok(Self { stream, kind, hand_off, size, converter, frames, gpu });
+                    return Ok(encoder);
                 }
                 Err(error) => {
-                    tracing::warn!(name, ?hand_off, %error, "can't open this encoder");
+                    tracing::warn!(name, ?hand_off, %error, "this encoder doesn't work");
                     failures.push(format!("{name} ({error})"));
                 }
             }
         }
         Err(EncodeError::NoEncoder(failures))
+    }
+
+    /// Opens this encoder, and only returns it if it can encode.
+    pub(super) fn open_one(
+        gpu: &Gpu,
+        captured: VideoFormat,
+        settings: &Settings,
+        kind: EncoderKind,
+        hand_off: HandOff,
+    ) -> Result<Self, EncodeError> {
+        let size = encoded_size(captured.size, settings.output_scale);
+        let format = VideoFormat { size, ..captured };
+        let converter = Nv12Converter::new(gpu, size)?;
+        let (stream, frames) = start(gpu, &converter, format, settings, kind, hand_off)?;
+        let (gpu, settings) = (gpu.clone(), settings.clone());
+        let mut encoder = Self { stream, kind, hand_off, format, settings, converter, frames, gpu };
+        encoder.try_out()?;
+        Ok(encoder)
+    }
+
+    /// Some encoders open without an error and then fail at the first frame, for
+    /// example when the driver is too old for them.
+    fn try_out(&mut self) -> Result<(), EncodeError> {
+        let blank = d3d::create_bgra_texture(&self.gpu, self.format.size)?;
+        self.send(&blank, FrameTiming { pts: Ticks(0), keyframe: true, adjusted: false })?;
+        self.finish()?;
+        if !self.receive()?.is_some_and(|packet| packet.is_key()) {
+            return Err(EncodeError::NothingEncoded);
+        }
+        self.reopen()
+    }
+
+    /// Makes the encoder usable again after `finish`. It stays the same one, because
+    /// what another one encodes can't be joined to what is there.
+    pub(crate) fn reopen(&mut self) -> Result<(), EncodeError> {
+        let Self { gpu, converter, settings, kind, hand_off, format, .. } = &*self;
+        (self.stream, self.frames) = start(gpu, converter, *format, settings, *kind, *hand_off)?;
+        Ok(())
     }
 
     /// The open codec context, for the muxer to copy its parameters from.
@@ -168,11 +202,11 @@ impl VideoEncoder {
         texture: &Texture,
         timing: FrameTiming,
     ) -> Result<(), EncodeError> {
-        let placement = place(texture.size, self.size);
+        let placement = place(texture.size, self.format.size);
         let mut frame = match &mut self.frames {
             FrameSource::Cpu(readback) => {
                 self.converter.convert_to_memory(texture, placement, readback, |planes| {
-                    to_frame(self.size, &planes)
+                    to_frame(self.format.size, &planes)
                 })?
             }
             FrameSource::Gpu(pool, textures) => {
@@ -197,6 +231,19 @@ impl VideoEncoder {
     pub fn receive(&mut self) -> Result<Option<Packet>, EncodeError> {
         Ok(self.stream.receive()?)
     }
+}
+
+fn start(
+    gpu: &Gpu,
+    converter: &Nv12Converter,
+    format: VideoFormat,
+    settings: &Settings,
+    kind: EncoderKind,
+    hand_off: HandOff,
+) -> Result<(PacketStream, FrameSource), EncodeError> {
+    let frames = frame_source(gpu, converter, format.size, hand_off)?;
+    let encoder = open_encoder(kind, format, settings, &frames)?;
+    Ok((PacketStream { encoder, finished: VecDeque::new() }, frames))
 }
 
 fn frame_source(

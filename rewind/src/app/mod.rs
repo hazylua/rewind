@@ -216,6 +216,7 @@ impl eframe::App for App {
                     let situation = Situation {
                         current: &self.settings,
                         captured: status.captured,
+                        encoder: status.encoder,
                         heard: status.heard,
                         failed: status.recording == Recording::Failed,
                     };

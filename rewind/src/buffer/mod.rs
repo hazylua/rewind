@@ -34,7 +34,7 @@ pub use folder::BufferFolder;
 use follower::WindowFollower;
 pub(crate) use keeper::Message;
 use keeper::{Keeper, Kept, Limits};
-pub use view::{BufferView, ClipFile, Files, Recording, Segments, Source, Status};
+pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
 const CHECK: Duration = Duration::from_millis(250);
@@ -102,9 +102,11 @@ pub fn run(
     };
     let encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
     let formats = encoder.stream_formats();
+    let in_use = encoder.encoder();
     let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
     view.set_captured(format.size);
+    view.set_encoder(in_use);
     let limits = limits_of(settings, format.size)?;
     let keeper = Keeper {
         ring: Ring::new(limits.length, limits.max_bytes),

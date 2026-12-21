@@ -13,7 +13,7 @@ use super::clip::StreamFormats;
 use super::folder::BufferFolder;
 use super::keeper::Message;
 use crate::audio::Heard;
-use crate::encode::TIME_BASE;
+use crate::encode::{EncoderKind, HandOff, TIME_BASE};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Recording {
@@ -65,6 +65,14 @@ pub struct Source {
     pub formats: StreamFormats,
 }
 
+/// What encodes the video.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EncoderInUse {
+    pub kind: EncoderKind,
+    pub hand_off: HandOff,
+    pub name: &'static str,
+}
+
 #[derive(Clone, Default)]
 pub struct Status {
     pub title: String,
@@ -75,6 +83,7 @@ pub struct Status {
     pub saved_buffer: Option<Result<PathBuf, String>>,
     /// The size of the window's picture, once that is known.
     pub captured: Option<Size>,
+    pub encoder: Option<EncoderInUse>,
     /// Whose sound is recorded. `None` if it's nobody's.
     pub heard: Option<Heard>,
     /// Problems to show until the user closes them, oldest first.
@@ -193,6 +202,15 @@ impl BufferView {
 
     pub(super) fn set_captured(&self, size: Size) {
         self.change(|state| state.status.captured = Some(size));
+    }
+
+    pub(super) fn set_encoder(&self, encoder: EncoderInUse) {
+        self.change(|state| state.status.encoder = Some(encoder));
+        if encoder.kind == EncoderKind::MediaFoundation {
+            let problem = "No graphics card here can encode the video, so the processor does. \
+                           That can slow the game down. A lower quality or resolution helps.";
+            self.add_problem(problem.to_owned());
+        }
     }
 
     pub(crate) fn start(&self, title: String, source: Source, requests: Sender<Message>) {

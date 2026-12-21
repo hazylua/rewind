@@ -1,5 +1,4 @@
-//! The ring between the capture callback and the encoder: a fixed set of
-//! textures that move from the `free` channel to the `filled` one and back.
+//! The ring between the capture callback and the encoder: a set of textures that move from the `free` channel to the `filled` one and back.
 //! Whoever holds a texture owns it, so neither side can touch one in use.
 
 use std::sync::Arc;
@@ -17,6 +16,9 @@ use crate::ffi::d3d::{ComputeQueue, Error, Gpu, Texture, create_bgra_texture};
 /// Lets the encoder fall about 55 ms behind at 144 Hz, with one more texture for
 /// the last picture, which the buffer holds on to.
 const TEXTURES: usize = 9;
+/// The ring grows up to this when the encoder is held up for longer, which happens
+/// rarely. That is about 180 ms at 144 Hz.
+const MOST_TEXTURES: usize = 27;
 
 #[derive(Debug, Default)]
 pub struct CaptureCounters {
@@ -49,6 +51,8 @@ pub struct FrameWriter {
     free: Receiver<Texture>,
     filled: Sender<CapturedFrame>,
     recycle: Sender<Texture>,
+    /// How many textures there are, here and with the encoder.
+    textures: usize,
     counters: Arc<CaptureCounters>,
 }
 
@@ -63,8 +67,8 @@ pub fn create(
     cap: FrameRateCap,
     counters: Arc<CaptureCounters>,
 ) -> Result<(FrameWriter, FrameReceiver), Error> {
-    let (recycle, free) = bounded(TEXTURES);
-    let (filled_sender, filled) = bounded(TEXTURES);
+    let (recycle, free) = bounded(MOST_TEXTURES);
+    let (filled_sender, filled) = bounded(MOST_TEXTURES);
     for _ in 0..TEXTURES {
         give_back(&recycle, create_bgra_texture(gpu, size)?);
     }
@@ -75,6 +79,7 @@ pub fn create(
         free,
         filled: filled_sender,
         recycle: recycle.clone(),
+        textures: TEXTURES,
         counters,
     };
     Ok((writer, FrameReceiver { filled, recycle }))
@@ -89,9 +94,16 @@ impl FrameWriter {
             self.counters.capped.fetch_add(1, Ordering::Relaxed);
             return Ok(());
         }
-        let Ok(mut texture) = self.free.try_recv() else {
-            self.count_lost(captured_at);
-            return Ok(());
+        let mut texture = match self.free.try_recv() {
+            Ok(texture) => texture,
+            Err(_) if self.textures < MOST_TEXTURES => {
+                self.textures += 1;
+                create_bgra_texture(&self.gpu, source.size)?
+            }
+            Err(_) => {
+                self.count_lost(captured_at);
+                return Ok(());
+            }
         };
         // The window was resized since this texture was made.
         if texture.size != source.size {

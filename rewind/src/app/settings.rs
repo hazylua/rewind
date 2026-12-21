@@ -13,6 +13,8 @@ use self_egui::{theme, tokens};
 
 use super::ask_for_path;
 use crate::audio::Heard;
+use crate::buffer::EncoderInUse;
+use crate::encode::{EncoderKind, HandOff};
 use crate::{buffer, hotkeys};
 
 /// How wide the form gets.
@@ -40,6 +42,7 @@ enum Folder {
 pub struct Situation<'a> {
     pub current: &'a Settings,
     pub captured: Option<Size>,
+    pub encoder: Option<EncoderInUse>,
     pub heard: Option<Heard>,
     /// Recording ended because of an error, and can be started again.
     pub failed: bool,
@@ -89,7 +92,7 @@ impl SettingsScreen {
             ScrollArea::vertical().auto_shrink(false).max_height(height).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 24.0;
                 self.show_buffer(ui, frame, situation, &settings, &problems);
-                self.show_video(ui, &problems);
+                self.show_video(ui, situation, &problems);
                 self.show_sound(ui, situation);
                 self.show_clips(ui, frame, &problems);
             });
@@ -168,9 +171,13 @@ impl SettingsScreen {
         }
     }
 
-    fn show_video(&mut self, ui: &mut Ui, problems: &Problems) {
+    fn show_video(&mut self, ui: &mut Ui, situation: &Situation, problems: &Problems) {
         let draft = &mut self.draft;
-        fieldset(ui, "Video", "Changing any of these starts a new buffer.", |ui| {
+        let mut description = "Changing any of these starts a new buffer.".to_owned();
+        if let Some(encoder) = situation.encoder {
+            description = format!("{description} {}", describe_encoder(encoder));
+        }
+        fieldset(ui, "Video", &description, |ui| {
             field(ui, "Quality", "", None, |ui| {
                 let options =
                     [(Quality::Low, "Low"), (Quality::Medium, "Medium"), (Quality::High, "High")];
@@ -352,6 +359,18 @@ impl Draft {
             problems.push(("save_hotkey", text.to_owned()));
         }
         (settings, problems)
+    }
+}
+
+fn describe_encoder(encoder: EncoderInUse) -> String {
+    let name = encoder.name;
+    match (encoder.kind, encoder.hand_off) {
+        (EncoderKind::MediaFoundation, _) => format!("The processor encodes, with {name}."),
+        (_, HandOff::ZeroCopy) => format!("The graphics card encodes, with {name}."),
+        (_, HandOff::CpuCopy) => format!(
+            "The graphics card encodes, with {name}. Frames go through main memory, which \
+             takes more of the processor."
+        ),
     }
 }
 
