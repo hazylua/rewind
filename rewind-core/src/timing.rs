@@ -19,6 +19,7 @@ pub struct FrameTiming {
 #[derive(Clone, Debug)]
 pub struct FrameTimer {
     keyframe_interval: Ticks,
+    keyframe_forced: bool,
     previous: Option<Previous>,
 }
 
@@ -31,10 +32,16 @@ struct Previous {
 
 impl FrameTimer {
     pub fn new(keyframe_interval: Ticks) -> Self {
-        Self { keyframe_interval, previous: None }
+        Self { keyframe_interval, keyframe_forced: false, previous: None }
+    }
+
+    /// Asks for a keyframe on the next frame, however soon it comes.
+    pub fn force_keyframe(&mut self) {
+        self.keyframe_forced = true;
     }
 
     pub fn next(&mut self, captured_at: Ticks) -> FrameTiming {
+        let forced = std::mem::take(&mut self.keyframe_forced);
         let Some(previous) = self.previous else {
             self.previous =
                 Some(Previous { origin: captured_at, pts: Ticks(0), keyframe_pts: Ticks(0) });
@@ -44,7 +51,7 @@ impl FrameTimer {
         let elapsed = captured_at - previous.origin;
         let adjusted = elapsed <= previous.pts;
         let pts = if adjusted { previous.pts + Ticks(1) } else { elapsed };
-        let keyframe = pts - previous.keyframe_pts >= self.keyframe_interval;
+        let keyframe = forced || pts - previous.keyframe_pts >= self.keyframe_interval;
         let keyframe_pts = if keyframe { pts } else { previous.keyframe_pts };
         self.previous = Some(Previous { origin: previous.origin, pts, keyframe_pts });
         FrameTiming { pts, keyframe, adjusted }
@@ -126,6 +133,18 @@ mod tests {
         timer.next(millis(0));
         assert!(timer.next(millis(60_000)).keyframe);
         assert!(!timer.next(millis(60_016)).keyframe);
+    }
+
+    #[test]
+    fn a_forced_keyframe_restarts_the_interval() {
+        let mut timer = FrameTimer::new(millis(1000));
+        timer.next(millis(0));
+        timer.force_keyframe();
+        let keyframes: Vec<i64> = [600, 700, 1100, 1600]
+            .into_iter()
+            .filter(|time| timer.next(millis(*time)).keyframe)
+            .collect();
+        assert_eq!(keyframes, [600, 1600]);
     }
 
     #[test]
