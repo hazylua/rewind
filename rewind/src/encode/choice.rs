@@ -16,7 +16,7 @@ pub enum EncoderKind {
 pub enum HandOff {
     /// Through CPU memory. Works with every encoder.
     CpuCopy,
-    /// As a D3D11 texture, on the device that captured it.
+    /// As a D3D11 texture, on the adapter that captured it.
     ZeroCopy,
 }
 
@@ -35,27 +35,28 @@ impl EncoderKind {
     }
 }
 
-/// Encoders to try, in order. With a CPU copy the adapter's own encoder comes
-/// first, then other vendors', which may sit on a second adapter, then software.
-/// Zero-copy only works on the adapter that captured the frame. QSV can't take
-/// D3D11 textures without a device of its own, so it isn't offered there.
-pub fn candidates(vendor: Vendor, hand_off: HandOff) -> Vec<EncoderKind> {
+/// Encoders to try, in order. The adapter's own comes first and takes frames as
+/// textures, because uploading them from CPU memory waits for a busy GPU. Then
+/// come other vendors' encoders, which may sit on a second adapter, and software.
+/// QSV can't take D3D11 textures without a device of its own.
+pub fn candidates(vendor: Vendor) -> Vec<(EncoderKind, HandOff)> {
     let own = match vendor {
         Vendor::Nvidia => Some(EncoderKind::Nvenc),
         Vendor::Amd => Some(EncoderKind::Amf),
         Vendor::Intel => Some(EncoderKind::Qsv),
         Vendor::Other => None,
     };
-    match hand_off {
-        HandOff::ZeroCopy => own.into_iter().filter(|kind| *kind != EncoderKind::Qsv).collect(),
-        HandOff::CpuCopy => {
-            let hardware = [EncoderKind::Nvenc, EncoderKind::Amf, EncoderKind::Qsv];
-            own.into_iter()
-                .chain(hardware.into_iter().filter(|kind| Some(*kind) != own))
-                .chain([EncoderKind::MediaFoundation])
-                .collect()
-        }
-    }
+    let zero_copy = own.filter(|kind| *kind != EncoderKind::Qsv);
+    let hardware = [EncoderKind::Nvenc, EncoderKind::Amf, EncoderKind::Qsv];
+    let through_cpu = own
+        .into_iter()
+        .chain(hardware.into_iter().filter(|kind| Some(*kind) != own))
+        .chain([EncoderKind::MediaFoundation]);
+    zero_copy
+        .map(|kind| (kind, HandOff::ZeroCopy))
+        .into_iter()
+        .chain(through_cpu.map(|kind| (kind, HandOff::CpuCopy)))
+        .collect()
 }
 
 /// FFmpeg options for constant quality, with requested keyframes that start a
@@ -81,8 +82,11 @@ pub fn options(
             vec![
                 ("usage", "transcoding"),
                 ("quality", "balanced"),
-                ("rc", "qvbr"),
-                ("qvbr_quality_level", by_quality(quality, ["30", "25", "20"])),
+                // Constant quality below the maximum bitrate. AMF's own mode for
+                // that, QVBR, analyses every frame on the graphics queue, where
+                // it waits for the game.
+                ("rc", "vbr_peak"),
+                ("qmin", by_quality(quality, ["30", "25", "20"])),
                 ("forced_idr", "1"),
                 (skip_frames, "0"),
             ]
@@ -114,18 +118,33 @@ mod tests {
     #[test]
     fn tries_the_adapters_own_encoder_first_and_software_last() {
         use EncoderKind::{Amf, MediaFoundation, Nvenc, Qsv};
-        assert_eq!(candidates(Vendor::Amd, HandOff::CpuCopy), [Amf, Nvenc, Qsv, MediaFoundation]);
+        use HandOff::{CpuCopy, ZeroCopy};
+        assert_eq!(
+            candidates(Vendor::Amd),
+            [
+                (Amf, ZeroCopy),
+                (Amf, CpuCopy),
+                (Nvenc, CpuCopy),
+                (Qsv, CpuCopy),
+                (MediaFoundation, CpuCopy)
+            ]
+        );
     }
 
     #[test]
     fn unknown_adapters_still_reach_every_encoder_once() {
-        assert_eq!(candidates(Vendor::Other, HandOff::CpuCopy).len(), 4);
+        assert_eq!(candidates(Vendor::Other).len(), 4);
     }
 
     #[test]
-    fn zero_copy_never_leaves_the_capture_adapter() {
-        assert_eq!(candidates(Vendor::Nvidia, HandOff::ZeroCopy), [EncoderKind::Nvenc]);
-        assert_eq!(candidates(Vendor::Intel, HandOff::ZeroCopy), []);
-        assert_eq!(candidates(Vendor::Other, HandOff::ZeroCopy), []);
+    fn only_the_adapters_own_encoder_gets_textures() {
+        let zero_copy = |vendor| {
+            let mut found = candidates(vendor);
+            found.retain(|(_, hand_off)| *hand_off == HandOff::ZeroCopy);
+            found
+        };
+        assert_eq!(zero_copy(Vendor::Nvidia), [(EncoderKind::Nvenc, HandOff::ZeroCopy)]);
+        assert_eq!(zero_copy(Vendor::Intel), []);
+        assert_eq!(zero_copy(Vendor::Other), []);
     }
 }

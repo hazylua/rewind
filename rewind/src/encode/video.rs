@@ -11,7 +11,9 @@ use rewind_core::time::Ticks;
 use rewind_core::timing::FrameTiming;
 
 use super::choice::{EncoderKind, HandOff, candidates, options, qsv_quality};
-use crate::ffi::d3d::{self, Gpu, Nv12Converter, Nv12Planes, Nv12Readback, Texture};
+use crate::ffi::d3d::{
+    self, Gpu, Nv12Converter, Nv12Planes, Nv12Readback, SharedTextures, Texture,
+};
 use crate::ffi::ffmpeg::HardwareFrames;
 
 /// Capture times are in 100 ns units, and so is the encoded stream.
@@ -41,6 +43,7 @@ pub struct VideoFormat {
 pub struct VideoEncoder {
     stream: PacketStream,
     pub kind: EncoderKind,
+    pub hand_off: HandOff,
     size: Size,
     converter: Nv12Converter,
     frames: FrameSource,
@@ -97,90 +100,51 @@ impl PacketStream {
 }
 
 enum FrameSource {
-    Cpu(ReadbackQueue),
-    Gpu(HardwareFrames),
+    Cpu(Nv12Readback),
+    Gpu(HardwareFrames, SharedTextures),
 }
 
-/// Frames on their way from the GPU to the CPU. On a GPU that a game keeps busy
-/// each takes tens of milliseconds, so several have to be under way at once.
-struct ReadbackQueue {
-    converted: Texture,
-    free: Vec<Nv12Readback>,
-    /// Oldest first.
-    pending: VecDeque<(Nv12Readback, FrameTiming)>,
-}
-
-const READBACKS: usize = 16;
-/// How long to wait before asking the GPU or the encoder again.
+/// How long to wait before asking a full encoder again.
 const POLL: Duration = Duration::from_micros(200);
 const TRY_AGAIN: ffmpeg_next::Error =
     ffmpeg_next::Error::Other { errno: ffmpeg_next::error::EAGAIN };
 
-impl ReadbackQueue {
-    fn new(gpu: &Gpu, size: Size) -> Result<Self, d3d::Error> {
-        let free =
-            (0..READBACKS).map(|_| Nv12Readback::new(gpu, size)).collect::<Result<_, _>>()?;
-        Ok(Self { converted: gpu.create_nv12_texture(size)?, free, pending: VecDeque::new() })
-    }
-
-    /// Queues the readback of the frame in `converted`. The next frame can be
-    /// converted into it at once: the GPU keeps the order of its commands.
-    fn start(&mut self, mut readback: Nv12Readback, timing: FrameTiming) {
-        readback.start(&self.converted);
-        self.pending.push_back((readback, timing));
-    }
-
-    /// Takes out the oldest frame if it has arrived.
-    fn try_take(&mut self, size: Size) -> Result<Option<frame::Video>, d3d::Error> {
-        let Some((mut readback, timing)) = self.pending.pop_front() else { return Ok(None) };
-        let pixels = readback.try_read(|planes| to_frame(size, &planes))?;
-        match pixels {
-            Some(mut frame) => {
-                set_timing(&mut frame, timing);
-                self.free.push(readback);
-                Ok(Some(frame))
-            }
-            None => {
-                self.pending.push_front((readback, timing));
-                Ok(None)
-            }
-        }
-    }
-}
-
 impl VideoEncoder {
-    /// Opens the first encoder that works for this adapter and hand-off.
+    /// Opens the first encoder that works for this adapter. With
+    /// `require_zero_copy`, frames may not go through CPU memory.
     pub(crate) fn open(
         gpu: &Gpu,
         captured: VideoFormat,
         settings: &Settings,
-        hand_off: HandOff,
+        require_zero_copy: bool,
     ) -> Result<Self, EncodeError> {
         let size = encoded_size(captured.size, settings.output_scale);
         let format = VideoFormat { size, ..captured };
-        let kinds = candidates(gpu.vendor, hand_off);
-        if kinds.is_empty() {
-            return Err(EncodeError::NoZeroCopyEncoder(gpu.adapter_name.clone()));
+        let mut candidates = candidates(gpu.vendor);
+        if require_zero_copy {
+            candidates.retain(|(_, hand_off)| *hand_off == HandOff::ZeroCopy);
+            if candidates.is_empty() {
+                return Err(EncodeError::NoZeroCopyEncoder(gpu.adapter_name.clone()));
+            }
         }
 
-        let converter = Nv12Converter::new(gpu, captured.size, size)?;
-        let frames = match hand_off {
-            HandOff::CpuCopy => FrameSource::Cpu(ReadbackQueue::new(gpu, size)?),
-            HandOff::ZeroCopy => FrameSource::Gpu(HardwareFrames::new(gpu, size)?),
-        };
+        let converter = Nv12Converter::new(gpu, size)?;
         let mut failures = Vec::new();
-        for kind in kinds {
+        for (kind, hand_off) in candidates {
             let name = kind.ffmpeg_name(settings.codec);
-            match open_encoder(kind, format, settings, &frames) {
-                Ok(encoder) => {
+            let opened = frame_source(gpu, &converter, size, hand_off)
+                .and_then(|frames| Ok((open_encoder(kind, format, settings, &frames)?, frames)));
+            match opened {
+                Ok((encoder, frames)) => {
                     let luid = format!("{:#x}", gpu.luid);
                     let adapter = &gpu.adapter_name;
                     tracing::info!(name, ?hand_off, ?size, adapter, luid, "opened the encoder");
                     let stream = PacketStream { encoder, finished: VecDeque::new() };
-                    return Ok(Self { stream, kind, size, converter, frames, gpu: gpu.clone() });
+                    let gpu = gpu.clone();
+                    return Ok(Self { stream, kind, hand_off, size, converter, frames, gpu });
                 }
                 Err(error) => {
-                    tracing::warn!(name, %error, "can't open this encoder");
+                    tracing::warn!(name, ?hand_off, %error, "can't open this encoder");
                     failures.push(format!("{name} ({error})"));
                 }
             }
@@ -199,48 +163,27 @@ impl VideoEncoder {
         texture: &Texture,
         timing: FrameTiming,
     ) -> Result<(), EncodeError> {
-        if self.converter.source_size() != texture.size {
-            self.converter = Nv12Converter::new(&self.gpu, texture.size, self.size)?;
-        }
         let placement = place(texture.size, self.size);
-        match &mut self.frames {
-            FrameSource::Cpu(queue) => {
-                while let Some(frame) = queue.try_take(self.size)? {
-                    self.stream.send(&frame)?;
-                }
-                let readback = loop {
-                    if let Some(readback) = queue.free.pop() {
-                        break readback;
-                    }
-                    match queue.try_take(self.size)? {
-                        Some(frame) => self.stream.send(&frame)?,
-                        None => thread::sleep(POLL),
-                    }
-                };
-                self.converter.convert(texture, placement, &queue.converted)?;
-                queue.start(readback, timing);
+        let mut frame = match &mut self.frames {
+            FrameSource::Cpu(readback) => {
+                self.converter.convert_to_memory(texture, placement, readback, |planes| {
+                    to_frame(self.size, &planes)
+                })?
             }
-            FrameSource::Gpu(pool) => {
-                let (mut frame, target) = pool.next_frame()?;
-                self.converter.convert(texture, placement, &target)?;
-                set_timing(&mut frame, timing);
-                self.stream.send(&frame)?;
+            FrameSource::Gpu(pool, textures) => {
+                let (frame, target) = pool.next_frame()?;
+                self.converter.convert(texture, placement, textures.open(&self.gpu, &target)?)?;
+                frame
             }
-        }
-        Ok(())
+        };
+        frame.set_pts(Some(timing.pts.0));
+        frame.set_kind(if timing.keyframe { picture::Type::I } else { picture::Type::None });
+        Ok(self.stream.send(&frame)?)
     }
 
-    /// Encodes the frames still on their way and tells the encoder that no more
-    /// follow, so it releases what it holds.
+    /// Tells the encoder that no more frames follow, so it releases what it
+    /// holds.
     pub fn finish(&mut self) -> Result<(), EncodeError> {
-        if let FrameSource::Cpu(queue) = &mut self.frames {
-            while !queue.pending.is_empty() {
-                match queue.try_take(self.size)? {
-                    Some(frame) => self.stream.send(&frame)?,
-                    None => thread::sleep(POLL),
-                }
-            }
-        }
         Ok(self.stream.end()?)
     }
 
@@ -249,6 +192,20 @@ impl VideoEncoder {
     pub fn receive(&mut self) -> Result<Option<Packet>, EncodeError> {
         Ok(self.stream.receive()?)
     }
+}
+
+fn frame_source(
+    gpu: &Gpu,
+    converter: &Nv12Converter,
+    size: Size,
+    hand_off: HandOff,
+) -> Result<FrameSource, EncodeError> {
+    Ok(match hand_off {
+        HandOff::CpuCopy => FrameSource::Cpu(converter.create_readback()?),
+        HandOff::ZeroCopy => {
+            FrameSource::Gpu(HardwareFrames::new(gpu, size)?, SharedTextures::default())
+        }
+    })
 }
 
 fn open_encoder(
@@ -283,7 +240,7 @@ fn open_encoder(
         video.set_bit_rate(limit);
         video.set_max_bit_rate(limit);
     }
-    if let FrameSource::Gpu(pool) = frames {
+    if let FrameSource::Gpu(pool, _) = frames {
         pool.attach(&mut video)?;
     }
 
@@ -292,11 +249,6 @@ fn open_encoder(
         dictionary.set(key, value);
     }
     video.open_as_with(codec, dictionary)
-}
-
-fn set_timing(frame: &mut frame::Video, timing: FrameTiming) {
-    frame.set_pts(Some(timing.pts.0));
-    frame.set_kind(if timing.keyframe { picture::Type::I } else { picture::Type::None });
 }
 
 fn to_frame(size: Size, planes: &Nv12Planes) -> frame::Video {

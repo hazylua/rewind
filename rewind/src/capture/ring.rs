@@ -11,7 +11,7 @@ use rewind_core::settings::FrameRateCap;
 use rewind_core::time::Ticks;
 use rewind_core::timing::FrameRateLimiter;
 
-use crate::ffi::d3d::{Error, Gpu, Texture};
+use crate::ffi::d3d::{ComputeQueue, Error, Gpu, Texture, create_bgra_texture};
 
 /// Lets the encoder fall about 55 ms behind at 144 Hz.
 const TEXTURES: usize = 8;
@@ -33,6 +33,7 @@ pub struct CapturedFrame {
 
 pub struct FrameWriter {
     gpu: Gpu,
+    queue: ComputeQueue,
     limiter: FrameRateLimiter,
     free: Receiver<Texture>,
     filled: Sender<CapturedFrame>,
@@ -53,11 +54,12 @@ pub fn create(
     let (recycle, free) = bounded(TEXTURES);
     let (filled_sender, filled) = bounded(TEXTURES);
     for _ in 0..TEXTURES {
-        give_back(&recycle, gpu.create_bgra_texture(size)?);
+        give_back(&recycle, create_bgra_texture(gpu, size)?);
     }
     let counters = Arc::new(CaptureCounters::default());
     let writer = FrameWriter {
         gpu: gpu.clone(),
+        queue: ComputeQueue::new(gpu)?,
         limiter: FrameRateLimiter::new(cap),
         free,
         filled: filled_sender,
@@ -68,8 +70,8 @@ pub fn create(
 }
 
 impl FrameWriter {
-    /// Copies a frame into a free texture and queues it. Never waits: without a
-    /// free texture the frame is counted as lost.
+    /// Copies a frame into a free texture and queues it. Never waits for
+    /// the encoder: without a free texture the frame is counted as lost.
     pub fn store(&mut self, source: &Texture, captured_at: Ticks) -> Result<(), Error> {
         self.counters.delivered.fetch_add(1, Ordering::Relaxed);
         if !self.limiter.keep(captured_at) {
@@ -82,9 +84,9 @@ impl FrameWriter {
         };
         // The window was resized since this texture was made.
         if texture.size != source.size {
-            texture = self.gpu.create_bgra_texture(source.size)?;
+            texture = create_bgra_texture(&self.gpu, source.size)?;
         }
-        self.gpu.copy(source, &texture);
+        self.queue.copy(source, &texture)?;
         match self.filled.try_send(CapturedFrame { texture, captured_at }) {
             Ok(()) => {}
             Err(TrySendError::Full(frame)) => {

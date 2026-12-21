@@ -28,7 +28,7 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
-- `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and hands captured textures straight to the hardware encoder. It supports NVIDIA and AMD adapters.
+- `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
 ## Limits
 

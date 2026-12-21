@@ -4,10 +4,12 @@ use ffmpeg_next::codec::encoder;
 use ffmpeg_next::{Error, format, frame};
 use ffmpeg_sys_next as sys;
 use rewind_core::placement::Size;
-use windows::Win32::Graphics::Direct3D11::{D3D11_BIND_RENDER_TARGET, ID3D11Texture2D};
+use windows::Win32::Graphics::Direct3D11::{
+    D3D11_BIND_RENDER_TARGET, D3D11_RESOURCE_MISC_SHARED, ID3D11Texture2D,
+};
 use windows::core::Interface;
 
-use super::d3d::{Gpu, Texture};
+use super::d3d::Gpu;
 
 /// A pool of NV12 textures on the shared device that FFmpeg's hardware encoders
 /// read directly.
@@ -41,6 +43,9 @@ impl HardwareFrames {
             (*context).initial_pool_size = 0;
             let d3d11 = (*context).hwctx.cast::<sys::AVD3D11VAFramesContext>();
             (*d3d11).BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
+            // Lets D3D12 write to them. AMD's encoder hangs on textures shared with
+            // an NT handle, so this is the older kind.
+            (*d3d11).MiscFlags = D3D11_RESOURCE_MISC_SHARED.0 as u32;
             check(sys::av_hwframe_ctx_init(frames.0.as_ptr()))?;
 
             Ok(Self { device, frames })
@@ -65,17 +70,17 @@ impl HardwareFrames {
 
     /// Takes a free texture from the pool. It returns there when the frame and
     /// the encoder's references to it are dropped.
-    pub fn next_frame(&self) -> Result<(frame::Video, Texture), Error> {
+    pub fn next_frame(&self) -> Result<(frame::Video, ID3D11Texture2D), Error> {
         let mut frame = frame::Video::empty();
         // SAFETY: the frame is empty and the pool initialised. For D3D11 frames
-        // `data[0]` is the texture and `data[1]` its array index. The texture is
-        // borrowed and cloned, which takes a reference of its own.
+        // `data[0]` is the texture, and a pool that grows makes no texture arrays.
+        // It is borrowed and cloned, which takes a reference of its own.
         unsafe {
             let raw = frame.as_mut_ptr();
             check(sys::av_hwframe_get_buffer(self.frames.0.as_ptr(), raw, 0))?;
             let pointer = (*raw).data[0].cast();
             let texture = ID3D11Texture2D::from_raw_borrowed(&pointer).ok_or(Error::Bug)?;
-            let texture = Texture::from_raw(texture.clone(), (*raw).data[1] as usize as u32);
+            let texture = texture.clone();
             Ok((frame, texture))
         }
     }

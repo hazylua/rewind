@@ -7,7 +7,6 @@ use anyhow::{Context, bail};
 use rewind_core::settings::Settings;
 
 use crate::config;
-use crate::encode::HandOff;
 use crate::recording::{Report, Request, record};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -22,7 +21,7 @@ struct Options {
 pub fn record_from_options(
     options: impl Iterator<Item = String>,
     default_seconds: u64,
-    hand_off: HandOff,
+    require_zero_copy: bool,
 ) -> anyhow::Result<()> {
     let options = parse(options)?;
     let settings = load_settings(options.config)?;
@@ -30,7 +29,7 @@ pub fn record_from_options(
         window: options.window,
         duration: Duration::from_secs(options.seconds.unwrap_or(default_seconds)),
         output: options.output,
-        hand_off,
+        require_zero_copy,
     };
     let report = record(&settings, &request)?;
     print_report(&report, &request);
@@ -46,7 +45,7 @@ fn load_settings(path: Option<PathBuf>) -> anyhow::Result<Settings> {
 
 fn print_report(report: &Report, request: &Request) {
     println!("Saved {}", request.output.display());
-    println!("Encoder: {} ({:?})", report.encoder, request.hand_off);
+    println!("Encoder: {} ({:?})", report.encoder, report.hand_off);
     println!("Frames delivered by Windows: {}", report.delivered);
     println!("Left out by the frame-rate cap: {}", report.capped);
     println!("Lost because the encoder was behind: {}", report.lost);

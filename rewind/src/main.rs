@@ -1,7 +1,6 @@
 use std::env;
 
 use anyhow::bail;
-use rewind::encode::HandOff;
 use rewind::{capture, command_line, logging};
 
 const USAGE: &str = "\
@@ -18,7 +17,7 @@ fn main() -> anyhow::Result<()> {
             }
             Ok(())
         }
-        Some("record") => command_line::record_from_options(arguments, 60, HandOff::CpuCopy),
+        Some("record") => command_line::record_from_options(arguments, 60, false),
         _ => bail!("usage:\n{USAGE}"),
     }
 }

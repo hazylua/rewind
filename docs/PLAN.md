@@ -201,9 +201,22 @@ Measured on Windows 10 build 19045 with a Radeon RX 7700 XT and a 144 Hz monitor
   that doesn't change. A 60 fps game on a 144 Hz monitor is recorded with every
   picture two or three times. Milestone 2 has to flag these as repeats, or
   stepping shows them.
-- **A saturated GPU still loses frames.** At about 95% load both hand-offs lose
-  half of them, because conversion waits for GPU time. Raising the device's GPU
-  thread priority made no measurable difference. Milestone 8 has to solve this.
+- **D3D11 work waits for the game.** Everything D3D11 submits, its video
+  processor included, runs on the graphics queue. At about 95% load a single copy
+  waited up to 55 ms there and half the frames were lost. GPU priorities barely
+  helped: "high" did nothing and "realtime" still lost a third. A D3D12 compute
+  queue is separate hardware on AMD and isn't slowed: a copy or a conversion takes
+  under 0.2 ms at any load. `ffi::d3d` does both there. Capture and the encoders
+  still need the D3D11 device.
+- **Frames have to stay on the GPU.** Uploading frames from CPU memory waits on
+  the graphics queue too. The recorder now hands textures to NVENC and AMF, and
+  goes through the CPU only for the other encoders.
+- **AMF can't use QVBR.** It analyses each frame on the graphics queue, which held
+  the encoder to about 25 fps under load. Its quality level also runs the other
+  way from every other encoder's: 20 looked worse than 30. `vbr_peak` with `qmin`
+  gives constant quality below a maximum bitrate and doesn't wait.
+- **AMF hangs on D3D11 textures shared with an NT handle.** The older
+  `D3D11_RESOURCE_MISC_SHARED` works.
 - **The FFmpeg build has every encoder the plan needs**, including `h264_mf` and
   `hevc_mf`. The pin is a month-end build, because BtbN deletes daily ones after
   about two weeks.

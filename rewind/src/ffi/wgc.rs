@@ -23,7 +23,7 @@ use windows_capture::graphics_capture_api::{self, GraphicsCaptureApi};
 use windows_capture::settings::GraphicsCaptureItemType;
 use windows_capture::window::Window;
 
-use super::d3d::{self, Gpu, Texture};
+use super::d3d::{self, Gpu, SharedTextures, Texture};
 
 /// How many frames Windows can have waiting for us. With one, it has nowhere to
 /// put the next frame until we return the last, and on a busy GPU it silently
@@ -63,6 +63,7 @@ struct State {
     on_frame: Option<OnFrame>,
     gpu: Gpu,
     pool_size: SizeInt32,
+    surfaces: SharedTextures,
     error: Option<Error>,
 }
 
@@ -126,6 +127,7 @@ impl Capture {
             on_frame: Some(on_frame),
             gpu: gpu.clone(),
             pool_size,
+            surfaces: SharedTextures::default(),
             error: None,
         }));
         let frame_arrived = pool.FrameArrived(&TypedEventHandler::new({
@@ -165,7 +167,8 @@ impl State {
         // An empty pool returns an error, which ends the loop.
         while let Ok(frame) = pool.TryGetNextFrame() {
             let Some(on_frame) = &mut self.on_frame else { return };
-            let result = handle(&frame, pool, &self.gpu, &mut self.pool_size, on_frame);
+            let result =
+                handle(&frame, pool, &self.gpu, &mut self.pool_size, &mut self.surfaces, on_frame);
             if let Err(error) = result {
                 tracing::error!(%error, "the capture stopped");
                 self.error = Some(error);
@@ -180,6 +183,7 @@ fn handle(
     pool: &Direct3D11CaptureFramePool,
     gpu: &Gpu,
     pool_size: &mut SizeInt32,
+    surfaces: &mut SharedTextures,
     on_frame: &mut OnFrame,
 ) -> Result<(), Error> {
     let size = frame.ContentSize()?;
@@ -191,6 +195,7 @@ fn handle(
         let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
         pool.Recreate(&winrt_device(gpu)?, format, POOL_BUFFERS, size)?;
         *pool_size = size;
+        surfaces.clear();
         return Ok(());
     }
     let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
@@ -199,7 +204,7 @@ fn handle(
     let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
     // `SystemRelativeTime` is QPC time in 100 ns units.
     let captured_at = Ticks(frame.SystemRelativeTime()?.Duration);
-    on_frame(&Texture::from_raw(texture, 0), captured_at)?;
+    on_frame(surfaces.open(gpu, &texture)?, captured_at)?;
     // Returns the buffer now instead of when the last reference goes.
     Ok(frame.Close()?)
 }

@@ -22,12 +22,14 @@ pub struct Request {
     pub window: String,
     pub duration: Duration,
     pub output: PathBuf,
-    pub hand_off: HandOff,
+    /// Fail rather than pass frames through CPU memory.
+    pub require_zero_copy: bool,
 }
 
 #[derive(Debug)]
 pub struct Report {
     pub encoder: &'static str,
+    pub hand_off: HandOff,
     /// Frames Windows delivered.
     pub delivered: u64,
     /// Frames the frame-rate cap left out.
@@ -52,7 +54,8 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
 
     // The encoder opens before the capture starts. Opening can take longer than
     // the texture ring covers, and the first frames would be lost.
-    let encoder = VideoEncoder::open(&gpu, format, settings, request.hand_off)?;
+    let encoder = VideoEncoder::open(&gpu, format, settings, request.require_zero_copy)?;
+    let hand_off = encoder.hand_off;
     let encoder_name = encoder.kind.ffmpeg_name(settings.codec);
     let writer = Mp4Writer::create(&request.output, encoder.context())
         .with_context(|| format!("can't create {}", request.output.display()))?;
@@ -80,6 +83,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
 
     let report = Report {
         encoder: encoder_name,
+        hand_off,
         delivered: counters.delivered.load(Ordering::Relaxed),
         capped: counters.capped.load(Ordering::Relaxed),
         lost: counters.lost.load(Ordering::Relaxed),
