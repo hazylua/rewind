@@ -5,9 +5,9 @@ It keeps the last minutes of a game, so that you can step through a moment frame
 frame and save it as a clip.
 
 START
-  1. Unpack the whole folder. The program needs the .dll files beside it.
+  1. From the zip: unpack the whole folder. The program needs the .dll files beside it.
   2. Open the game, windowed or borderless.
-  3. Double-click rewindw.exe and choose the game.
+  3. Start rewind from the Start menu, or double-click rewindw.exe, and choose the game.
 
   Windows may warn that it doesn't know the program, because it isn't signed. "More
   info" and then "Run anyway" starts it.

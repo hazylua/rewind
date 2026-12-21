@@ -38,13 +38,17 @@ jobs:
         run: cargo test --locked --workspace
 
       - name: Pack
-        run: powershell -ExecutionPolicy Bypass -File tools\package.ps1
+        run: powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Installer
+
+      - name: Install, update and uninstall
+        run: powershell -ExecutionPolicy Bypass -File tools\installer\test.ps1
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: package
           path: |
             target/package/*.zip
+            target/package/*.exe
             target/package/*.sha256
           if-no-files-found: error
 
@@ -57,10 +61,10 @@ jobs:
       contents: write
       actions: read
     steps:
-      - name: Create a draft with the zip
+      - name: Create a draft with the installer and the zip
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name package
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "rewind ${GITHUB_REF_NAME#v}" --notes "Unpack the zip and start rewindw.exe. README.txt says more." ./*.zip ./*.sha256
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "rewind ${GITHUB_REF_NAME#v}" --notes "Run the setup program, or unpack the zip and start rewindw.exe. Windows may warn that it doesn't know them, because they aren't signed: choose More info and then Run anyway." ./*.exe ./*.zip ./*.sha256

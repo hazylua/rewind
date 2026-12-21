@@ -1,0 +1,82 @@
+# Installs, updates and uninstalls rewind with the wizard from tools\package.ps1 -Installer.
+# Only for a machine that is thrown away afterwards: it replaces what is installed.
+
+$ErrorActionPreference = 'Stop'
+if (-not $env:CI) { throw 'This would replace the rewind on this PC, so it only runs on GitHub' }
+Set-Location (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent)
+
+$setup = (Get-Item 'target\package\rewind-*-setup.exe').FullName
+$packed = (Get-Item 'target\package\rewind-*-x64').FullName
+$app = "$env:LOCALAPPDATA\Programs\rewind"
+$data = "$env:LOCALAPPDATA\rewind"
+$settings = "$env:APPDATA\rewind\config.toml"
+$startMenu = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\rewind.lnk"
+$desktop = "$([Environment]::GetFolderPath('Desktop'))\rewind.lnk"
+$startCommand = "`"$app\rewindw.exe`" --background"
+
+function Assert-That($name, $condition) {
+    if (-not $condition) { throw "Wrong: $name" }
+    Write-Output "ok: $name"
+}
+
+function Invoke-Setup([string[]]$options = @()) {
+    $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$PWD\target\package\setup.log"
+    (Start-Process $setup ($silent + $options) -Wait -PassThru).ExitCode
+}
+
+function Invoke-Uninstall([string[]]$options = @()) {
+    (Start-Process "$app\unins000.exe" (@('/VERYSILENT', '/SUPPRESSMSGBOXES') + $options) -Wait -PassThru).ExitCode
+}
+
+function Get-StartCommand {
+    (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').rewind
+}
+
+function Get-Running { @(Get-Process rewindw -ErrorAction SilentlyContinue).Count }
+
+# Install
+Assert-That 'installs' ((Invoke-Setup '/TASKS=autostart,desktop') -eq 0)
+foreach ($file in Get-ChildItem $packed -Recurse -File) {
+    $installed = $file.FullName.Replace($packed, $app)
+    if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $installed).Hash) { throw "$installed differs" }
+}
+Assert-That 'has every file of the zip' $true
+Assert-That 'is in the Start menu and on the desktop' ((Test-Path $startMenu) -and (Test-Path $desktop))
+Assert-That 'starts with Windows' ((Get-StartCommand) -eq $startCommand)
+& "$app\rewind.exe" list | Out-Null
+Assert-That 'the installed program runs' ($LASTEXITCODE -eq 0)
+
+# Update while rewind waits beside the clock
+New-Item -ItemType Directory "$data\buffer", (Split-Path $settings) -Force | Out-Null
+[IO.File]::WriteAllText("$data\last-program.txt", "no-such-game.exe`nNo such game")
+Start-Process "$app\rewindw.exe" '--background'
+Start-Sleep 5
+Assert-That 'rewind waits' ((Get-Running) -eq 1)
+Assert-That 'updates' ((Invoke-Setup) -eq 0)
+Assert-That 'ended the running rewind' ((Get-Running) -eq 0)
+Assert-That 'kept the start with Windows and the shortcut' (((Get-StartCommand) -eq $startCommand) -and (Test-Path $desktop))
+
+# A rewind that can't be ended
+$terminal = [IO.File]::Open("$app\rewind.exe", 'Open', 'Read', 'Read')
+try {
+    Assert-That 'refuses to update a program in use' ((Invoke-Setup) -ne 0)
+    Invoke-Uninstall | Out-Null
+    Assert-That 'refuses to uninstall it' (Test-Path "$app\rewindw.exe")
+} finally { $terminal.Close() }
+
+# Uninstall without and with the data
+$ours = "$data\buffer\segment-00000001.ts", "$data\buffer\segment-00000001.index", "$data\buffer\buffer.txt", $settings
+$clip = "$data\buffer\a clip.mp4"
+foreach ($file in $ours + $clip) { Set-Content -LiteralPath $file 'x' }
+Assert-That 'uninstalls' ((Invoke-Uninstall) -eq 0)
+Assert-That 'removed the program' (-not (Test-Path $app))
+Assert-That 'removed the shortcuts' (-not (Test-Path $startMenu) -and -not (Test-Path $desktop))
+Assert-That 'no longer starts with Windows' (-not (Get-StartCommand))
+Assert-That 'kept the buffer and the settings' (@($ours + $clip | Where-Object { -not (Test-Path $_) }).Count -eq 0)
+
+Assert-That 'installs again' ((Invoke-Setup) -eq 0)
+Assert-That 'starts with Windows only if asked' (-not (Get-StartCommand) -and -not (Test-Path $desktop))
+Assert-That 'uninstalls with the data' ((Invoke-Uninstall '/DELETEDATA=yes') -eq 0)
+Assert-That 'deleted the settings' (-not (Test-Path (Split-Path $settings)))
+$left = @(Get-ChildItem $data -Recurse -File | ForEach-Object FullName)
+Assert-That 'deleted everything but the clip' ($left.Count -eq 1 -and $left[0] -eq $clip)
