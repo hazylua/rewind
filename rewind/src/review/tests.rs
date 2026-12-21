@@ -8,7 +8,7 @@ use rewind_core::ring::Segment;
 use super::*;
 use crate::buffer::test_segments::{encode_video, write_segments};
 use crate::buffer::{BufferFolder, BufferView, Files, Message, Source, StreamFormats};
-use crate::encode::SilentAudio;
+use crate::encode::AudioEncoder;
 
 /// Three segments with a frame every 1/60 s. Frame `n` is a plain grey of
 /// brightness `n`, starting over at 256.
@@ -24,7 +24,7 @@ impl Recorded {
         let path = std::env::temp_dir().join(format!("rewind-{name}-{}", std::process::id()));
         let folder = Arc::new(BufferFolder::open(&path).unwrap());
         let (video, packets) = encode_video();
-        let mut audio = SilentAudio::new().unwrap();
+        let mut audio = AudioEncoder::new().unwrap();
         let formats = StreamFormats {
             video: ffmpeg_next::codec::Parameters::from(&video),
             audio: audio.parameters(),

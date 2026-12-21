@@ -123,8 +123,14 @@ pub fn run(
     // The encoder is open before the capture starts. Opening can take longer than
     // the texture ring covers, and the first frames would be lost.
     let captured = Arc::new(CaptureCounters::default());
-    let (mut follower, sources) =
-        WindowFollower::start(gpu, settings, title, window, Arc::clone(&captured))?;
+    let (mut follower, sources) = WindowFollower::start(
+        gpu,
+        settings,
+        title,
+        window,
+        Arc::clone(&captured),
+        Arc::clone(view),
+    )?;
     let keeping = thread::Builder::new().name("buffer".to_owned()).spawn(|| keeper.run())?;
     let encoding =
         thread::Builder::new().name("encode".to_owned()).spawn(move || encoder.run(&sources))?;

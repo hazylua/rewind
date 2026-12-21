@@ -12,6 +12,7 @@ pub mod ring;
 pub mod selection;
 pub mod settings;
 pub mod snap;
+pub mod sound;
 pub mod time;
 pub mod timeline;
 pub mod timing;

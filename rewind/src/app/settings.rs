@@ -12,6 +12,7 @@ use self_egui::widgets::{
 use self_egui::{theme, tokens};
 
 use super::ask_for_path;
+use crate::audio::Heard;
 use crate::{buffer, hotkeys};
 
 /// How wide the form gets.
@@ -39,6 +40,7 @@ enum Folder {
 pub struct Situation<'a> {
     pub current: &'a Settings,
     pub captured: Option<Size>,
+    pub heard: Option<Heard>,
     /// Recording ended because of an error, and can be started again.
     pub failed: bool,
 }
@@ -88,6 +90,7 @@ impl SettingsScreen {
                 ui.spacing_mut().item_spacing.y = 24.0;
                 self.show_buffer(ui, frame, situation, &settings, &problems);
                 self.show_video(ui, &problems);
+                self.show_sound(ui, situation);
                 self.show_clips(ui, frame, &problems);
             });
             apply = self.show_actions(ui, situation, &settings, problems.is_empty());
@@ -216,6 +219,17 @@ impl SettingsScreen {
                 let adapter = draft.rest.capture_adapter.get_or_insert_default();
                 text_input(ui, "Graphics adapter", adapter, TEXT, false);
             });
+        });
+    }
+
+    fn show_sound(&mut self, ui: &mut Ui, situation: &Situation) {
+        fieldset(ui, "Sound", "Changing this starts a new buffer.", |ui| {
+            checkbox(ui, &mut self.draft.rest.audio, "Record the game's sound");
+            if situation.heard == Some(Heard::Everything) {
+                let text = "This version of Windows can't record the game alone, so the sound of \
+                            all programs is recorded.";
+                ui.label(RichText::new(text).color(theme::colors(ui).text_muted));
+            }
         });
     }
 

@@ -24,6 +24,7 @@ toml = "1.2.3"
 tracing = "0.1.45"
 tracing-appender = "0.2.6"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+wasapi = "0.28.0"
 windows-capture = "2.0.1"
 
 # The same minor version as windows-capture and wasapi, so D3D11 types are one

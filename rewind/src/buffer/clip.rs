@@ -248,7 +248,7 @@ mod tests {
 
     use super::*;
     use crate::buffer::test_segments::{encode_video, write_segments};
-    use crate::encode::SilentAudio;
+    use crate::encode::AudioEncoder;
 
     /// The times of the video and the audio packets in a file, in seconds.
     fn times(path: &Path) -> (Vec<f64>, Vec<f64>) {
@@ -269,7 +269,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("rewind-clip-{}", std::process::id()));
         fs::create_dir_all(&folder).unwrap();
         let (video, packets) = encode_video();
-        let mut audio = SilentAudio::new().unwrap();
+        let mut audio = AudioEncoder::new().unwrap();
         let formats = StreamFormats { video: Parameters::from(&video), audio: audio.parameters() };
         let segments = write_segments(&folder, &video, &mut audio, packets);
         assert_eq!(segments.len(), 3);

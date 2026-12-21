@@ -340,3 +340,35 @@ key press to the picture on screen.
 - **Saving the settings file replaces it**, through a second file and a rename.
   Comments in it are lost.
 - **There is no sound setting yet**, because there is no sound until milestone 7.
+
+## Milestone 7 decisions
+
+- **Process loopback works on Windows 10 build 19045**, although it's only documented
+  from 20348. If opening it fails, the default device's loopback takes over, and the
+  window says so. Once the game's own sound has worked, an error never switches to
+  recording everything.
+- **The game's sound is moved 17 ms earlier.** Process loopback dates sound 13 to
+  22 ms later than the device does, depending on when it was started. Measured over
+  eight starts with the same clicks in both. That leaves an error of about 5 ms.
+- **The first block after a start or a pause is placed exactly.** Later blocks follow
+  the clock by one sample per block at most, so that a sound device that runs fast or
+  slow never adds up to an offset. The plan was to correct 21 ms at once, which is
+  more than a frame and can be heard.
+- **A finished segment waits for its sound while the next one takes pictures.** Sound
+  comes up to 60 ms after its picture, and waiting would lose frames. After 200 ms
+  the rest is filled with silence.
+- **Pictures set the pace for playback.** The sound for each moment is chosen by when
+  the device will play it, and jumps only if it's more than 20 ms off.
+- **Live is silent.** The game itself can be heard then.
+
+Measured with `framecounter --click`, sound against picture:
+
+| What | Offset |
+|---|---|
+| 45 s in the buffer | -9.1 to +7.5 ms |
+| Exported clip of 25 s | first click -3.9 ms, last +6.4 ms |
+| Sound of all programs instead | -6.3 to +5.7 ms |
+| Playing that clip | 1.6 ms early |
+
+Most of the spread is `framecounter`'s own: its frames reach the monitor 16 to 26 ms
+after they are due. Beside Path of Exile 2 at 1080p, 3,846 frames in 30 s, none lost.

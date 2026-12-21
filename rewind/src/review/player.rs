@@ -13,6 +13,7 @@ use rewind_core::timeline::{self, Place, Span};
 use super::frames::Frames;
 use super::reader::{Decoded, PictureMaker, SegmentReader};
 use super::{Command, Picture, Playback, Screen, SharedScreen};
+use crate::audio::{Cue, Speaker};
 use crate::buffer::{BufferView, Segments};
 
 /// Enough for a second of 1080p at 144 frames in about 0.1 s.
@@ -50,6 +51,8 @@ pub struct Player {
     /// Only there while single frames are shown, or played backwards.
     frames: Option<Frames>,
     pictures: PictureMaker,
+    /// Only there once something has been played.
+    speaker: Option<Speaker>,
     visible: bool,
     room: Size,
     position: Ticks,
@@ -142,6 +145,7 @@ impl Player {
             decoding: None,
             frames: None,
             pictures: PictureMaker::default(),
+            speaker: None,
             visible: false,
             room: Size { width: 1280, height: 720 },
             position: Ticks(0),
@@ -175,9 +179,26 @@ impl Player {
                 }
             }
             wait = if self.visible { self.work() } else { Duration::MAX };
+            self.play_sound();
             if self.playing.is_none() && self.wanted.is_none() && self.prepare_steps(None) {
                 self.close_clip();
             }
+        }
+    }
+
+    /// Live is silent, because the game itself can be heard then. Other speeds are too.
+    fn play_sound(&mut self) {
+        let playing = self.playing.filter(|playing| {
+            self.visible && self.wanted.is_none() && !playing.live && playing.speed == 1.0
+        });
+        let cue = playing.map(|playing| Cue { from: playing.from, started: playing.started });
+        if self.speaker.is_none() && cue.is_some() {
+            self.speaker = Speaker::start(Arc::clone(&self.view))
+                .inspect_err(|error| tracing::error!(%error, "can't play sound"))
+                .ok();
+        }
+        if let Some(speaker) = &mut self.speaker {
+            speaker.follow(cue);
         }
     }
 
