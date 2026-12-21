@@ -581,6 +581,7 @@ impl Player {
         }
         if now <= recorded.start {
             self.playing = None;
+            self.position = recorded.start;
             self.wanted = Some((recorded.start, true));
             return Ok(Duration::ZERO);
         }

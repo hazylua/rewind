@@ -1,0 +1,63 @@
+name: Checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# A newer push to the same pull request makes the older run useless.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  checks:
+    name: Format, lint and test
+    # This one has Visual Studio 2022, which the README asks for.
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      CARGO_INCREMENTAL: 0
+      # Nobody debugs here, and the files are much smaller without.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml says which version.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Format
+        run: cargo fmt --all --check
+
+      - name: Restore FFmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-${{ hashFiles('tools/fetch-ffmpeg.ps1') }}
+
+      - name: Get FFmpeg
+        run: powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1
+
+      - name: Restore dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/fetch-ffmpeg.ps1') }}
+          restore-keys: cargo-
+
+      - name: Lint
+        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked --workspace

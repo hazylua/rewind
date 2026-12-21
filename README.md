@@ -59,6 +59,8 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 ## Test tools
 
+Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml). The tools below need a window, a graphics card or a game, so they only run on a PC:
+
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
 - `check_sound clip.mp4` compares the clicks in a recording of `framecounter --click` with the frames they belong to, and fails if any is more than one frame off. The clicks are too quiet to hear. If `framecounter` stutters, for example while another window opens over it, its own clicks are off too.
