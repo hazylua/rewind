@@ -1,5 +1,6 @@
 //! What the timeline shows and which recorded frame belongs to a point on it.
 
+use std::ops::Range;
 use std::sync::Arc;
 
 use crate::ring::Segment;
@@ -163,6 +164,60 @@ pub fn keyframe_before(segments: &[Arc<Segment>], place: Place) -> Place {
     Place { frame, ..place }
 }
 
+/// The frames that decode from one keyframe, the group that `place` is in.
+pub fn group_around(segments: &[Arc<Segment>], place: Place) -> Range<usize> {
+    let frames = &segments[place.segment].index.frames;
+    let next = frames[place.frame + 1..].iter().position(|frame| frame.keyframe);
+    let end = next.map_or(frames.len(), |after| place.frame + 1 + after);
+    keyframe_before(segments, place).frame..end
+}
+
+/// Where the picture that `place` shows was new. A repeat shows an earlier one,
+/// which may not be in the buffer any more: then this is `place` itself.
+pub fn picture_at(segments: &[Arc<Segment>], place: Place) -> Place {
+    let entry = &segments[place.segment].index.frames[place.frame];
+    if !entry.repeat {
+        return place;
+    }
+    let original = previous_picture(segments, place);
+    let is_same =
+        |found: &Place| segments[found.segment].index.frames[found.frame].number == entry.number;
+    original.filter(is_same).unwrap_or(place)
+}
+
+/// The next new picture after `place`, or the one before the picture it shows.
+/// Repeats are skipped. `None` at the end of the buffer.
+pub fn step(segments: &[Arc<Segment>], place: Place, forward: bool) -> Option<Place> {
+    if forward {
+        next_picture(segments, place)
+    } else {
+        previous_picture(segments, picture_at(segments, place))
+    }
+}
+
+fn next_picture(segments: &[Arc<Segment>], after: Place) -> Option<Place> {
+    let mut from = after.frame + 1;
+    for (segment, entry) in segments.iter().enumerate().skip(after.segment) {
+        if let Some(found) = entry.index.frames[from..].iter().position(|frame| !frame.repeat) {
+            return Some(Place { segment, frame: from + found });
+        }
+        from = 0;
+    }
+    None
+}
+
+fn previous_picture(segments: &[Arc<Segment>], before: Place) -> Option<Place> {
+    let mut until = before.frame;
+    for segment in (0..=before.segment).rev() {
+        let frames = &segments[segment].index.frames;
+        if let Some(frame) = frames[..until].iter().rposition(|frame| !frame.repeat) {
+            return Some(Place { segment, frame });
+        }
+        until = segment.checked_sub(1).map_or(0, |before| segments[before].index.frames.len());
+    }
+    None
+}
+
 /// Hours, minutes, seconds and milliseconds, such as `0:04:09.250`.
 pub fn timecode(time: Ticks) -> String {
     let millis = time.0.max(0) / Ticks::from_millis(1).0;
@@ -269,6 +324,63 @@ mod tests {
         assert_eq!(nearest_keyframe(&segments, Ticks::from_seconds(9)), Some(place(2, 0)));
         assert_eq!(keyframe_before(&segments, place(1, 19)), place(1, 10));
         assert_eq!(keyframe_before(&segments, place(1, 9)), place(1, 0));
+    }
+
+    /// Segments whose frames are 100 ms apart. A keyframe is `K`, or `k` if it's a
+    /// repeat. Other frames are `n`, or `r` if they are a repeat.
+    fn with_repeats(segments: &[&str]) -> Vec<Arc<Segment>> {
+        let (mut at, mut number) = (Ticks(0), 0);
+        let segment = |(id, kinds): (usize, &&str)| {
+            let start = at;
+            let frame = |kind: char| {
+                let repeat = matches!(kind, 'k' | 'r');
+                number += u64::from(!repeat);
+                let entry = FrameEntry { at, number, keyframe: matches!(kind, 'K' | 'k'), repeat };
+                at = at + Ticks::from_millis(100);
+                entry
+            };
+            let frames = kinds.chars().map(frame).collect();
+            let index = SegmentIndex { start, end: at, frames, audio: None };
+            Arc::new(Segment { id: id as u64, index, bytes: 0 })
+        };
+        segments.iter().enumerate().map(segment).collect()
+    }
+
+    fn walk(segments: &[Arc<Segment>], from: Place, forward: bool) -> Vec<(usize, usize)> {
+        let places = std::iter::successors(Some(from), |place| step(segments, *place, forward));
+        places.map(|place| (place.segment, place.frame)).collect()
+    }
+
+    #[test]
+    fn steps_visit_every_new_picture_once_in_both_directions() {
+        // The middle segment has nothing new in it.
+        let segments = with_repeats(&["KnrnKr", "krrk", "krnK"]);
+        let mut pictures = vec![(0, 0), (0, 1), (0, 3), (0, 4), (2, 2), (2, 3)];
+        assert_eq!(walk(&segments, Place { segment: 0, frame: 0 }, true), pictures);
+        pictures.reverse();
+        assert_eq!(walk(&segments, Place { segment: 2, frame: 3 }, false), pictures);
+    }
+
+    #[test]
+    fn a_step_back_from_a_repeat_leaves_the_picture_on_screen() {
+        let segments = with_repeats(&["Knrr", "kr"]);
+        let repeat = Place { segment: 1, frame: 1 };
+        assert_eq!(picture_at(&segments, repeat), Place { segment: 0, frame: 1 });
+        assert_eq!(step(&segments, repeat, false), Some(Place { segment: 0, frame: 0 }));
+        assert_eq!(step(&segments, repeat, true), None);
+        // The picture it repeats has been deleted.
+        let rest = &segments[1..];
+        let repeat = Place { segment: 0, frame: 1 };
+        assert_eq!(picture_at(rest, repeat), repeat);
+        assert_eq!(step(rest, repeat, false), None);
+    }
+
+    #[test]
+    fn finds_the_group_of_a_frame() {
+        let segments = with_repeats(&["KnnKn"]);
+        let group = |frame| group_around(&segments, Place { segment: 0, frame });
+        assert_eq!((group(0), group(2)), (0..3, 0..3));
+        assert_eq!((group(3), group(4)), (3..5, 3..5));
     }
 
     #[test]

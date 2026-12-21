@@ -262,11 +262,37 @@ as repeats. In a `framecounter` recording the flags match the numbers exactly.
   bring a hidden one back.
 - **The sidebar comes with the clip list** (milestone 5). Until then it would have a
   single entry.
-- **Backwards and above 2x only keyframes are shown.** The cache of decoded frames
-  that smooth reverse playback needs is part of milestone 4.
+- **Above 2x only keyframes are shown.** So was reverse playback, until milestone 4
+  added the cache of decoded frames it needs.
 - **swscale scales and converts pictures** for the window, through `ffmpeg-next`'s
   `software-scaling` feature. The FFmpeg build already had it.
 
 Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor for 45 s: 6,455
 frames, none lost. Of all cores, rewind used about 9% while playing live, 0.8% with
 playback paused and 1% minimised.
+
+## Milestone 4 decisions
+
+- **The cache holds frames as YUV 4:2:0 in the size of the preview**, about 1 MB
+  each in a window of usual size, and at most 256 MB. When it's full, the frames
+  farthest from the playhead go. It only exists while the window is open and
+  playback is paused or going backwards.
+- **While paused, the whole group around the playhead is loaded**, then the one
+  before it in the first third, or the one after it in the last third. Loading
+  stops as soon as there is a command.
+- **Every step is carried out**, also when the key repeats faster than pictures can
+  be decoded. Drags still skip to the newest position.
+- **A click on a repeat shows the picture it repeats**, with that picture's number
+  and time. The playhead stays where it was put.
+- **Reverse playback up to 2x reads from the same cache**, so it's no longer limited
+  to keyframes.
+- **`check_stepping` is the acceptance test.** It uses the recorder and the review
+  thread as the window does, and reads the numbers from the pictures.
+
+Measured: 60 s of `framecounter` on a 144 Hz monitor beside Path of Exile 2 gave
+3,600 numbers, each shown once and in order in both directions, and 100 jumps
+showed the right picture. In the window, with 1080p game footage at up to 144 new
+frames per second, 400 steps with the key held took 11.6 ms (median) and 15.4 ms
+(p95) from the key press to the picture on screen, and at most 40 ms. Decoding a
+whole group of 144 frames takes about 140 ms. A step pressed while a click is
+still loading its own group has to wait for that first, and took up to 212 ms.

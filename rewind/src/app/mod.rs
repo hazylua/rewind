@@ -5,7 +5,7 @@ mod viewer;
 
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
 use crossbeam_channel::{Receiver, Sender};
@@ -218,6 +218,14 @@ impl App {
         }
         if pressed(Key::K) {
             self.review.send(Command::Pause);
+        }
+        for (key, forward) in [(Key::Period, true), (Key::Comma, false)] {
+            // A key that is held can repeat more than once per frame of the window.
+            let steps =
+                ui.input_mut(|input| input.count_and_consume_key(egui::Modifiers::NONE, key));
+            for _ in 0..steps {
+                self.review.send(Command::Step { forward, pressed: Instant::now() });
+            }
         }
         if pressed(Key::L) {
             self.review.send(Command::Play { speed: shuttle(speed, 1.0) });

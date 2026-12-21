@@ -1,5 +1,6 @@
 //! The review thread: finds, decodes and times the pictures for the window.
 
+use std::collections::VecDeque;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -7,19 +8,22 @@ use crossbeam_channel::{Receiver, RecvTimeoutError};
 use rewind_core::placement::Size;
 use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::time::Ticks;
-use rewind_core::timeline::{self, Span};
+use rewind_core::timeline::{self, Place, Span};
 
+use super::frames::Frames;
 use super::reader::{Decoded, PictureMaker, SegmentReader};
-use super::{Command, Playback, Screen, SharedScreen};
+use super::{Command, Picture, Playback, Screen, SharedScreen};
 use crate::buffer::{BufferView, Segments};
 
 /// Enough for a second of 1080p at 144 frames in about 0.1 s.
 const THREADS: usize = 4;
+/// More for single frames, which someone waits for. They only work for a moment.
+const STEP_THREADS: usize = 6;
 /// Kept from being deleted on either side of the playhead.
 const HELD: Ticks = Ticks::from_seconds(30);
 /// How far the playhead moves before the held range follows.
 const HOLD_STEP: Ticks = Ticks::from_seconds(5);
-/// Faster than this, and backwards, only keyframes are shown.
+/// Faster than this only keyframes are shown.
 const FASTEST_FULL: f64 = 2.0;
 /// Playback that falls further behind than this skips ahead.
 const LATEST: Ticks = Ticks::from_millis(700);
@@ -29,27 +33,36 @@ const LIVE_LAG: Ticks = Ticks::from_seconds(7);
 const BUSY: Duration = Duration::from_millis(30);
 /// How often to look for new frames at the live edge.
 const LOOK_AGAIN: Duration = Duration::from_millis(15);
+/// How long to load frames before the next look at the clock, playing backwards.
+const LOAD: Duration = Duration::from_millis(5);
 /// How long to wait before trying again what didn't work.
 const RETRY: Duration = Duration::from_millis(300);
 
 pub struct Player {
     view: Arc<BufferView>,
     commands: Receiver<Command>,
+    /// Received, but not carried out yet.
+    queue: VecDeque<Command>,
     screen: SharedScreen,
     changed: Box<dyn Fn() + Send>,
     /// Only there while the window is visible.
     decoding: Option<Decoding>,
+    /// Only there while single frames are shown, or played backwards.
+    frames: Option<Frames>,
     pictures: PictureMaker,
     visible: bool,
     room: Size,
     position: Ticks,
     /// The moment to show next, and whether it has to be the exact frame.
     wanted: Option<(Ticks, bool)>,
+    /// When the key was pressed, if it's a step that is wanted.
+    asked: Option<Instant>,
     playing: Option<Playing>,
     /// The middle of the range of segments that is held.
     held: Option<Ticks>,
     /// The frame on screen.
     shown: Option<Shown>,
+    since_previous: Option<Ticks>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -74,6 +87,15 @@ struct Playing {
     started: Instant,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Decodes one frame after the other.
+    Forwards,
+    /// Loads frames in groups before they are due.
+    Backwards,
+    Keyframes,
+}
+
 impl Playing {
     fn now(&self) -> Ticks {
         let elapsed = self.started.elapsed().as_secs_f64() * self.speed;
@@ -85,8 +107,14 @@ impl Playing {
         self.started = Instant::now();
     }
 
-    fn only_keyframes(&self) -> bool {
-        self.speed < 0.0 || self.speed > FASTEST_FULL
+    fn mode(&self) -> Mode {
+        if self.speed.abs() > FASTEST_FULL {
+            Mode::Keyframes
+        } else if self.speed < 0.0 {
+            Mode::Backwards
+        } else {
+            Mode::Forwards
+        }
     }
 }
 
@@ -100,42 +128,64 @@ impl Player {
         Self {
             view,
             commands,
+            queue: VecDeque::new(),
             screen,
             changed,
             decoding: None,
+            frames: None,
             pictures: PictureMaker::default(),
             visible: false,
             room: Size { width: 1280, height: 720 },
             position: Ticks(0),
             wanted: None,
+            asked: None,
             playing: None,
             held: None,
             shown: None,
+            since_previous: None,
         }
     }
 
     pub fn run(mut self) {
         let mut wait = Duration::MAX;
         loop {
-            match self.commands.recv_timeout(wait) {
-                Ok(command) => self.take(command),
-                Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+            if self.queue.is_empty() {
+                match self.commands.recv_timeout(wait) {
+                    Ok(command) => self.queue.push_back(command),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return,
+                }
             }
-            // A drag sends more positions than there is time to show.
-            while let Ok(command) = self.commands.try_recv() {
+            self.queue.extend(self.commands.try_iter());
+            // A drag sends more positions than there is time to show. Every step is
+            // shown, though.
+            while let Some(command) = self.queue.pop_front() {
                 self.take(command);
+                if matches!(command, Command::Step { .. }) {
+                    break;
+                }
             }
             wait = if self.visible { self.work() } else { Duration::MAX };
+            if self.playing.is_none() && self.wanted.is_none() {
+                self.prepare_steps(None);
+            }
         }
+    }
+
+    /// Whether to give up on a picture because something else is wanted by now.
+    fn is_interrupted(commands: &Receiver<Command>, queue: &mut VecDeque<Command>) -> bool {
+        queue.extend(commands.try_iter());
+        queue.iter().any(|command| !matches!(command, Command::Step { .. }))
     }
 
     fn take(&mut self, command: Command) {
         match command {
             Command::Show { time, exact } => {
                 self.playing = None;
+                self.asked = None;
                 self.wanted = Some((time, exact));
             }
+            Command::Step { forward, pressed } => self.step(forward, pressed),
             Command::Play { speed } => self.play(speed),
             Command::Pause => {
                 self.playing = None;
@@ -144,6 +194,9 @@ impl Player {
             Command::Live => self.go_live(),
             Command::Resize(room) => {
                 self.room = room;
+                if let Some(frames) = &mut self.frames {
+                    frames.clear();
+                }
                 if self.playing.is_none() && self.wanted.is_none() {
                     self.wanted = Some((self.position, true));
                 }
@@ -158,6 +211,7 @@ impl Player {
             Command::SetVisible(false) => {
                 self.visible = false;
                 self.decoding = None;
+                self.frames = None;
                 self.shown = None;
                 if self.held.take().is_some() && !self.view.hold(None) {
                     tracing::warn!("the buffer thread is busy, so it goes on holding segments");
@@ -170,11 +224,61 @@ impl Player {
         let before = self.playing;
         let playing = Playing { speed, live: false, from: self.position, started: Instant::now() };
         self.playing = Some(playing);
-        // The decoder is only at the right frame if every frame was being shown.
-        let continues = before.is_some_and(|before| !before.only_keyframes());
-        if !continues || playing.only_keyframes() {
+        if playing.mode() == Mode::Forwards {
+            self.frames = None;
+        }
+        // Only then is the decoder at the right frame.
+        let continues = before.is_some_and(|before| before.mode() == Mode::Forwards);
+        if !continues || playing.mode() != Mode::Forwards {
             self.wanted = Some((self.position, true));
         }
+    }
+
+    fn step(&mut self, forward: bool, pressed: Instant) {
+        self.playing = None;
+        let segments = self.view.segments();
+        let from = match self.wanted {
+            Some((time, _)) => timeline::frame_at(&segments, time),
+            None => self.shown_place(&segments),
+        };
+        let to = from.and_then(|from| timeline::step(&segments, from, forward));
+        if let Some(to) = to {
+            self.wanted = Some((segments[to.segment].index.frames[to.frame].at, true));
+            self.asked = Some(pressed);
+        }
+    }
+
+    /// The frame on screen, or the one that should be.
+    fn shown_place(&self, segments: &Segments) -> Option<Place> {
+        let on_screen = self.shown.and_then(|shown| {
+            let segment = segments.binary_search_by_key(&shown.segment, |segment| segment.id);
+            segment.ok().map(|segment| Place { segment, frame: shown.frame })
+        });
+        on_screen.or_else(|| timeline::frame_at(segments, self.position))
+    }
+
+    /// Loads the frames around the playhead until a command arrives or it's `until`.
+    /// Returns whether there is nothing left to load.
+    fn prepare_steps(&mut self, until: Option<Instant>) -> bool {
+        let segments = self.view.segments();
+        let place = self.shown_place(&segments);
+        let (Some(place), Some(frames)) = (place, &mut self.frames) else { return true };
+        while self.queue.is_empty()
+            && self.commands.is_empty()
+            && until.is_none_or(|until| Instant::now() < until)
+        {
+            match frames.prepare(&segments, place, self.room) {
+                Ok(true) => {}
+                Ok(false) => return true,
+                Err(error) => {
+                    // The step itself tries again, and says so if that fails too.
+                    tracing::debug!(%error, "can't prepare the frames around the playhead");
+                    frames.clear();
+                    return true;
+                }
+            }
+        }
+        false
     }
 
     /// Starts with the newest segment. By the time it has been shown, the next one
@@ -183,6 +287,7 @@ impl Player {
         let newest = self.view.segments().last().map(|segment| segment.index.start);
         let from = newest.unwrap_or(self.position);
         self.playing = Some(Playing { speed: 1.0, live: true, from, started: Instant::now() });
+        self.frames = None;
         self.wanted = Some((from, true));
     }
 
@@ -197,6 +302,7 @@ impl Player {
                 tracing::warn!(%error, position = ?self.position, "can't show the frame");
                 self.wanted = Some((self.position, true));
                 self.shown = None;
+                self.frames = None;
                 if let Some(decoding) = &mut self.decoding {
                     decoding.upcoming = None;
                     decoding.reader.close();
@@ -227,6 +333,7 @@ impl Player {
                 return Ok(Duration::ZERO);
             }
             self.wanted = None;
+            self.asked = None;
             if let Some(playing) = &mut self.playing {
                 playing.restart_at(time);
             }
@@ -236,10 +343,9 @@ impl Player {
             self.go_live();
             return Ok(Duration::ZERO);
         }
-        if playing.only_keyframes() {
-            self.play_keyframes(segments, recorded, playing)
-        } else {
-            self.play_frames(segments, playing)
+        match playing.mode() {
+            Mode::Forwards => self.play_frames(segments, playing),
+            Mode::Backwards | Mode::Keyframes => self.shuttle(segments, recorded, playing),
         }
     }
 
@@ -255,11 +361,15 @@ impl Player {
         } else {
             timeline::nearest_keyframe(segments, time)
         };
-        let (Some(place), Some(decoding)) = (place, &mut self.decoding) else { return Ok(true) };
+        let Some(place) = place else { return Ok(true) };
+        // Playing every frame needs the decoder to be there too.
+        let only_a_picture = self.playing.is_none_or(|playing| playing.mode() != Mode::Forwards);
+        if exact && only_a_picture {
+            return self.show_picture(segments, timeline::picture_at(segments, place));
+        }
+        let Some(decoding) = &mut self.decoding else { return Ok(true) };
         let segment = &segments[place.segment];
         let shown = Shown { segment: segment.id, frame: place.frame, room: self.room };
-        // Playing every frame needs the decoder to be there too.
-        let only_a_picture = self.playing.is_none_or(|playing| playing.only_keyframes());
         if self.shown == Some(shown) && only_a_picture {
             return Ok(true);
         }
@@ -279,18 +389,53 @@ impl Player {
                 self.present(segment.id, decoded)?;
                 return Ok(true);
             }
-            if !self.commands.is_empty() {
+            if Self::is_interrupted(&self.commands, &mut self.queue) {
                 return Ok(false);
             }
         }
     }
 
+    /// Shows a picture and keeps those decoded on the way, for steps from here.
+    fn show_picture(
+        &mut self,
+        segments: &Segments,
+        place: Place,
+    ) -> Result<bool, ffmpeg_next::Error> {
+        let segment = segments[place.segment].id;
+        let shown = Shown { segment, frame: place.frame, room: self.room };
+        if self.shown == Some(shown) && self.frames.is_some() {
+            return Ok(true);
+        }
+        let frames = match &mut self.frames {
+            Some(frames) => frames,
+            none => {
+                let source = self.view.source().ok_or(ffmpeg_next::Error::DecoderNotFound)?;
+                none.insert(Frames::new(SegmentReader::new(source, STEP_THREADS)?))
+            }
+        };
+        let interrupted = || Self::is_interrupted(&self.commands, &mut self.queue);
+        let Some(mut picture) = frames.show(segments, place, self.room, interrupted)? else {
+            return Ok(false);
+        };
+        picture.asked = self.asked;
+        self.since_previous = timeline::step(segments, place, false)
+            .map(|before| picture.at - segments[before.segment].index.frames[before.frame].at);
+        self.put_on_screen(shown, picture);
+        Ok(true)
+    }
+
     fn present(&mut self, segment: SegmentId, decoded: Decoded) -> Result<(), ffmpeg_next::Error> {
         let shown = Shown { segment, frame: decoded.position, room: self.room };
-        let picture = Arc::new(self.pictures.make(decoded, self.room)?);
-        self.shown = Some(shown);
-        self.screen.lock().unwrap_or_else(PoisonError::into_inner).picture = Some(picture);
+        let picture = self.pictures.make(decoded, self.room)?;
+        self.since_previous = None;
+        self.put_on_screen(shown, picture);
         Ok(())
+    }
+
+    fn put_on_screen(&mut self, shown: Shown, picture: Picture) {
+        self.shown = Some(shown);
+        let picture = Some(Arc::new(picture));
+        self.screen.lock().unwrap_or_else(PoisonError::into_inner).picture = picture;
     }
 
     fn play_frames(
@@ -343,7 +488,8 @@ impl Player {
         Ok(wait)
     }
 
-    fn play_keyframes(
+    /// Plays backwards, or so fast that only keyframes are shown.
+    fn shuttle(
         &mut self,
         segments: &Segments,
         recorded: Span,
@@ -366,8 +512,21 @@ impl Player {
             return Ok(Duration::ZERO);
         }
         self.position = now;
-        self.show(segments, now, false)?;
-        Ok(LOOK_AGAIN)
+        if playing.mode() == Mode::Keyframes {
+            self.show(segments, now, false)?;
+            return Ok(LOOK_AGAIN);
+        }
+        let began = Instant::now();
+        if !self.show(segments, now, true)? {
+            return Ok(Duration::ZERO);
+        }
+        if began.elapsed() > BUSY {
+            // This group wasn't loaded in time. Goes on from here, to skip nothing.
+            playing.restart_at(now);
+            self.playing = Some(playing);
+        }
+        let all_loaded = self.prepare_steps(Some(Instant::now() + LOAD));
+        Ok(if all_loaded { LOAD } else { Duration::ZERO })
     }
 
     /// Asks to keep what is around the playhead. Returns false if that has to be
@@ -392,7 +551,13 @@ impl Player {
         };
         let mut screen = self.screen.lock().unwrap_or_else(PoisonError::into_inner);
         let picture = screen.picture.take();
-        *screen = Screen { picture, position: self.position, playback, error };
+        *screen = Screen {
+            picture,
+            position: self.position,
+            playback,
+            since_previous: self.since_previous,
+            error,
+        };
         drop(screen);
         (self.changed)();
     }

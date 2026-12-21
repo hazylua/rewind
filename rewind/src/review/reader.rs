@@ -7,9 +7,10 @@ use rewind_core::index::FrameEntry;
 use rewind_core::placement::Size;
 use rewind_core::ring::{Segment, SegmentId};
 
+use super::frames::Small;
 use super::{Picture, fitted};
 use crate::buffer::Source;
-use crate::ffi::ffmpeg::{Scaler, open_known};
+use crate::ffi::ffmpeg::{Scaler, open_known, pixels};
 
 pub struct SegmentReader {
     source: Source,
@@ -137,22 +138,57 @@ impl Open {
     }
 }
 
+/// On one thread, shrinking a frame takes longer than decoding it.
+const SHRINK_THREADS: u32 = 4;
+
 /// Turns decoded frames into pictures.
 #[derive(Default)]
 pub struct PictureMaker {
-    scaler: Option<Scaler>,
+    direct: Option<Scaler>,
+    shrinking: Option<Scaler>,
+    coloring: Option<Scaler>,
 }
 
 impl PictureMaker {
     pub fn make(&mut self, decoded: Decoded, room: Size) -> Result<Picture, ffmpeg_next::Error> {
-        let frame = decoded.frame;
-        let size = fitted(Size { width: frame.width(), height: frame.height() }, room);
-        let mut scaler = match self.scaler.take() {
-            Some(scaler) if scaler.fits(&frame, size) => scaler,
-            _ => Scaler::new(&frame, size)?,
-        };
-        let rgba = scaler.run(&frame)?;
-        self.scaler = Some(scaler);
-        Ok(Picture { size, rgba, at: decoded.entry.at, number: decoded.entry.number })
+        let Decoded { entry, frame, .. } = decoded;
+        let size = fitted(size_of(&frame), room);
+        let rgba = fitting(&mut self.direct, &frame, size, Scaler::to_rgba)?.run(&frame)?;
+        let rgba = pixels(&rgba);
+        Ok(Picture { size, rgba, at: entry.at, number: entry.number, asked: None })
     }
+
+    /// The first half of `make`, for a frame that may be shown later.
+    pub fn shrink(&mut self, decoded: Decoded, room: Size) -> Result<Small, ffmpeg_next::Error> {
+        let Decoded { entry, frame, .. } = decoded;
+        let size = fitted(size_of(&frame), room);
+        let to_planes = |from: &_, to| Scaler::to_planes(from, to, SHRINK_THREADS);
+        let small = fitting(&mut self.shrinking, &frame, size, to_planes)?.run(&frame)?;
+        Ok(Small { frame: small, at: entry.at, number: entry.number })
+    }
+
+    /// The second half.
+    pub fn color(&mut self, small: &Small) -> Result<Picture, ffmpeg_next::Error> {
+        let Small { frame, at, number } = small;
+        let size = size_of(frame);
+        let rgba = fitting(&mut self.coloring, frame, size, Scaler::to_rgba)?.run(frame)?;
+        let rgba = pixels(&rgba);
+        Ok(Picture { size, rgba, at: *at, number: *number, asked: None })
+    }
+}
+
+fn size_of(frame: &frame::Video) -> Size {
+    Size { width: frame.width(), height: frame.height() }
+}
+
+/// The scaler used last, or a new one if the sizes have changed.
+fn fitting<'a>(
+    scaler: &'a mut Option<Scaler>,
+    from: &frame::Video,
+    to: Size,
+    make: fn(&frame::Video, Size) -> Result<Scaler, ffmpeg_next::Error>,
+) -> Result<&'a mut Scaler, ffmpeg_next::Error> {
+    let last = scaler.take().filter(|scaler| scaler.fits(from, to));
+    let fitting = last.map_or_else(|| make(from, to), Ok)?;
+    Ok(scaler.insert(fitting))
 }

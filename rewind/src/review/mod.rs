@@ -1,11 +1,13 @@
 //! Shows any moment of the buffer. It decodes on threads of its own and never makes
 //! the recorder wait.
 
+mod frames;
 mod player;
 mod reader;
 mod thumbnails;
 
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 use std::{io, thread};
 
 use crossbeam_channel::{Sender, unbounded};
@@ -25,6 +27,8 @@ pub struct Picture {
     pub at: Ticks,
     /// Its number among the new pictures since the start of the buffer.
     pub number: u64,
+    /// When the key was pressed that asked for it, to measure how long steps take.
+    pub asked: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -40,6 +44,12 @@ pub enum Command {
         speed: f64,
     },
     Pause,
+    /// Stops at the next new picture, or the one before. Every step is shown, even if
+    /// more are waiting.
+    Step {
+        forward: bool,
+        pressed: Instant,
+    },
     /// Plays the newest frames as they are recorded.
     Live,
     /// The most pixels the window has room for.
@@ -62,6 +72,8 @@ pub struct Screen {
     pub picture: Option<Arc<Picture>>,
     pub position: Ticks,
     pub playback: Playback,
+    /// How long after the picture before it this one appeared.
+    pub since_previous: Option<Ticks>,
     /// Why there is no picture for the position.
     pub error: Option<String>,
 }

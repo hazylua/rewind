@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Direct3D11::{
 };
 use windows::core::Interface;
 
-pub use decode::{Scaler, open_known};
+pub use decode::{Scaler, open_known, pixels};
 
 use super::d3d::Gpu;
 

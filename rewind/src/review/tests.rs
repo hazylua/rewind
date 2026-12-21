@@ -162,3 +162,86 @@ fn makes_a_thumbnail_for_every_segment_and_forgets_deleted_ones() {
         thread::sleep(Duration::from_millis(5));
     }
 }
+
+fn step_to(review: &Review, number: u64, forward: bool) -> Arc<Picture> {
+    review.send(Command::Step { forward, pressed: Instant::now() });
+    let screen = wait_for(review, &format!("a step to {number}"), |screen| {
+        screen.picture.as_ref().is_some_and(|picture| picture.number == number)
+    });
+    assert_eq!(screen.playback, Playback::Paused);
+    screen.picture.unwrap()
+}
+
+#[test]
+fn steps_show_every_frame_in_both_directions() {
+    let recorded = Recorded::new("steps");
+    let review = Review::start(&recorded.view, || {}).unwrap();
+    review.send(Command::SetVisible(true));
+    review.send(Command::Show { time: recorded.time_of(20), exact: true });
+    wait_for(&review, "the start", |screen| screen.picture.is_some());
+    // Over the ends of groups and of the first segment.
+    for (numbers, forward) in
+        [((21..=130).collect::<Vec<_>>(), true), ((15..130).rev().collect(), false)]
+    {
+        for number in numbers {
+            let picture = step_to(&review, number, forward);
+            assert_eq!(picture.at, recorded.time_of(number));
+            let expected = (number as i32).clamp(16, 235);
+            let found = brightness(&picture);
+            assert!((found - expected).abs() <= 2, "frame {number}: {found}");
+        }
+    }
+    let gap = review.screen().since_previous;
+    assert_eq!(gap, Some(recorded.time_of(15) - recorded.time_of(14)));
+}
+
+#[test]
+fn steps_count_even_when_they_come_faster_than_pictures() {
+    let recorded = Recorded::new("burst");
+    let review = Review::start(&recorded.view, || {}).unwrap();
+    review.send(Command::SetVisible(true));
+    review.send(Command::Show { time: recorded.time_of(100), exact: true });
+    for forward in [false; 40].into_iter().chain([true; 5]) {
+        review.send(Command::Step { forward, pressed: Instant::now() });
+    }
+    let at = recorded.time_of(65);
+    wait_for(&review, "35 steps back", |screen| {
+        screen.position == at && screen.picture.as_ref().is_some_and(|picture| picture.at == at)
+    });
+}
+
+#[test]
+fn stepping_stops_at_the_ends_of_the_buffer() {
+    let recorded = Recorded::new("ends");
+    let review = Review::start(&recorded.view, || {}).unwrap();
+    review.send(Command::SetVisible(true));
+    for (number, forward, back) in [(0, false, 1), (299, true, 298)] {
+        review.send(Command::Show { time: recorded.time_of(number), exact: true });
+        // The first step goes nowhere, so the second one leaves the end.
+        review.send(Command::Step { forward, pressed: Instant::now() });
+        step_to(&review, back, !forward);
+    }
+}
+
+#[test]
+fn slow_reverse_shows_more_than_keyframes() {
+    let recorded = Recorded::new("reverse");
+    let review = Review::start(&recorded.view, || {}).unwrap();
+    review.send(Command::SetVisible(true));
+    review.send(Command::Show { time: recorded.time_of(150), exact: true });
+    wait_for(&review, "the start", |screen| screen.picture.is_some());
+    review.send(Command::Play { speed: -1.0 });
+    let numbers = Mutex::new(vec![150]);
+    wait_for(&review, "a second of reverse", |screen| {
+        let number = screen.picture.as_ref().unwrap().number;
+        let mut numbers = numbers.lock().unwrap();
+        if numbers.last() != Some(&number) {
+            numbers.push(number);
+        }
+        number <= 90
+    });
+    let numbers = numbers.into_inner().unwrap();
+    assert!(numbers.is_sorted_by(|before, after| before > after), "{numbers:?}");
+    // Most of the 60 frames, even on a busy computer.
+    assert!(numbers.len() > 30, "{numbers:?}");
+}
