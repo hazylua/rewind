@@ -1,4 +1,7 @@
-//! Checks a recording of `framecounter`: every number once, in order.
+//! Checks a recording of `framecounter` for lost frames: every number has to be
+//! there, in order. Repeats are counted but aren't an error. Some Windows
+//! versions deliver a frame on every monitor refresh, changed or not, so a
+//! 144 Hz monitor shows each number two or three times.
 
 use std::env;
 use std::path::PathBuf;
@@ -17,14 +20,16 @@ fn main() -> anyhow::Result<()> {
     if numbers.iter().all(Option::is_none) {
         bail!("no frame numbers found: is this a recording of framecounter?");
     }
-    let faults = faults(&numbers);
-    for fault in &faults {
+    let (repeats, losses): (Vec<_>, Vec<_>) =
+        faults(&numbers).into_iter().partition(|fault| matches!(fault, Fault::Repeated(_)));
+    println!("Repeats: {}", repeats.len());
+    for fault in &losses {
         println!("{}", describe(*fault));
     }
-    if !faults.is_empty() {
-        bail!("{} faults", faults.len());
+    if !losses.is_empty() {
+        bail!("{} faults", losses.len());
     }
-    println!("Every number appears once, in order.");
+    println!("No number is missing, unreadable or out of order.");
     Ok(())
 }
 
