@@ -11,7 +11,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
 - `theme` loads the fonts and sets egui's own styles. egui follows the system's choice of light or dark.
-- `widgets` has the workbench frame (`header`, `main_area`, `footer`), `Button`, `dot`, `notice` and `work_area`. More are added when an app needs them.
+- `widgets` has the workbench frame (`header`, `sidebar`, `main_area`, `footer`), `Button`, `NavItem`, `dot`, `notice` and `work_area`. More are added when an app needs them.
 
 ## Update to a new SELF version
 
@@ -23,7 +23,7 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files.
 
 ## Differences from SELF
 
-- The Room (header and footer) is opaque. egui can't blur what is behind it.
+- The Room (header, sidebar and footer) is opaque. egui can't blur what is behind it.
 - The wordmark is set in IBM Plex Sans, not in Ubuntu 500, which isn't bundled.
 - egui places text by its own baseline rules.
 

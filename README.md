@@ -35,8 +35,10 @@ In the window:
 - The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
 - Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Above 2x only keyframes are shown.
 - `,` and `.` step one frame back and forward. Frames that only repeat the picture before them are skipped. Next to the frame's number and time is how long after the frame before it appeared.
+- I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose, without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked.
 - **Live** follows the newest frames, about two to four seconds behind the game.
-- What you are looking at, and 30 seconds on either side, isn't deleted until you move on or minimise the window.
+- **Clips** lists the MP4 files in the clips folder, also those from before. Choose one to play it and step through it with the same keys. A paused clip can be renamed, moved or deleted in Explorer while it's open.
+- What you are looking at, and 30 seconds on either side, isn't deleted until you move on, switch to the clips or minimise the window. If a part is marked, that part is kept instead.
 - Closing the window minimises it, and recording goes on. Minimised, it uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
 
 `--no-window` records without the window.

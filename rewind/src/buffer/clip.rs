@@ -5,15 +5,18 @@ use std::ops::Range;
 use std::path::{Path, PathBuf};
 
 use ffmpeg_next::codec::Parameters;
-use ffmpeg_next::{Packet, Rational, format, media};
+use ffmpeg_next::{Dictionary, Packet, Rational, format, media};
 use rewind_core::audio_map::{PACKET_SAMPLES, SAMPLE_RATE, sample_at, sample_time};
 use rewind_core::index::SegmentIndex;
+use rewind_core::repeats;
 use rewind_core::time::Ticks;
 use windows::Globalization::Calendar;
 use windows::core::h;
 
 use crate::encode::TIME_BASE;
 
+/// Where the file's metadata says which frames are repeats.
+pub const REPEATS_TAG: &str = "rewind_repeats";
 const VIDEO: usize = 0;
 const AUDIO: usize = 1;
 
@@ -111,7 +114,15 @@ impl ClipWriter {
             stream.set_parameters(parameters.clone());
             stream.set_time_base(time_base);
         }
-        output.write_header()?;
+        let frames = clip.parts.iter().flat_map(|part| &part.index.frames[part.frames.clone()]);
+        let repeats: Vec<bool> = frames.map(|frame| frame.repeat).collect();
+        let mut metadata = Dictionary::new();
+        metadata.set(REPEATS_TAG, &repeats::to_text(&repeats));
+        output.set_metadata(metadata);
+        // MP4 only has room for well-known tags otherwise.
+        let mut options = Dictionary::new();
+        options.set("movflags", "use_metadata_tags");
+        output.write_header_with(options)?;
         let time_base = |index| {
             let stream = output.stream(index).ok_or(ffmpeg_next::Error::StreamNotFound)?;
             Ok::<_, ffmpeg_next::Error>(stream.time_base())

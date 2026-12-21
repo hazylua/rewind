@@ -27,14 +27,14 @@ use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
 #[cfg(test)]
-pub use clip::StreamFormats;
-pub use clip::name as clip_name;
+pub use clip::{Clip, Part, save as save_clip};
+pub use clip::{REPEATS_TAG, StreamFormats, name as clip_name};
 use encoding::{EncodeCounters, Links, SegmentEncoder};
 pub use folder::BufferFolder;
 use follower::WindowFollower;
 pub(crate) use keeper::Message;
 use keeper::{Keeper, Kept};
-pub use view::{BufferView, Recording, Segments, Source, Status};
+pub use view::{BufferView, ClipFile, Files, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
 const CHECK: Duration = Duration::from_millis(250);
@@ -90,7 +90,7 @@ pub fn run(
     };
     let encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
     let formats = encoder.stream_formats();
-    let source = Source { folder: Arc::clone(&folder), formats: formats.clone() };
+    let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
     let video_size = encoded_size(format.size, settings.output_scale);
     let keeper = Keeper {

@@ -1,15 +1,17 @@
 //! What the buffer shows the window: its segments and how the recording goes.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::Sender;
+use ffmpeg_next::{Rational, Rescale};
 use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::time::Ticks;
 
 use super::clip::StreamFormats;
 use super::folder::BufferFolder;
 use super::keeper::Message;
+use crate::encode::TIME_BASE;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Recording {
@@ -25,10 +27,39 @@ pub enum Recording {
     Failed,
 }
 
+/// Where the frames of the segments are.
+#[derive(Clone)]
+pub enum Files {
+    /// Every segment is a file.
+    Buffer(Arc<BufferFolder>),
+    /// The segments are parts of one file.
+    Clip(ClipFile),
+}
+
+#[derive(Clone)]
+pub struct ClipFile {
+    pub path: Arc<Path>,
+    /// The time of the first frame, in `time_base`.
+    pub first: i64,
+    pub time_base: Rational,
+}
+
+impl ClipFile {
+    /// How long after the first frame a `time` in the file is.
+    pub fn at(&self, time: i64) -> Ticks {
+        Ticks((time - self.first).rescale(self.time_base, TIME_BASE))
+    }
+
+    /// The opposite of `at`.
+    pub fn time(&self, at: Ticks) -> i64 {
+        at.0.rescale(TIME_BASE, self.time_base) + self.first
+    }
+}
+
 /// What a decoder needs to read the segments.
 #[derive(Clone)]
 pub struct Source {
-    pub folder: Arc<BufferFolder>,
+    pub files: Files,
     pub formats: StreamFormats,
 }
 
@@ -64,6 +95,24 @@ impl BufferView {
     /// `changed` is called after every change, from the thread that made it.
     pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Self {
         Self { state: Mutex::default(), changed: Box::new(changed) }
+    }
+
+    /// A clip has the same segments as long as it's open.
+    pub fn of_clip(
+        changed: impl Fn() + Send + Sync + 'static,
+        title: String,
+        source: Source,
+        segments: Vec<Segment>,
+    ) -> Self {
+        let status = Status { title, recording: Recording::Stopped, ..Status::default() };
+        let segments = Arc::new(segments.into_iter().map(Arc::new).collect());
+        let state = State { segments, status, source: Some(source), requests: None };
+        Self { state: Mutex::new(state), changed: Box::new(changed) }
+    }
+
+    /// Whether more segments may come.
+    pub fn is_growing(&self) -> bool {
+        !matches!(self.state().status.recording, Recording::Stopped | Recording::Failed)
     }
 
     /// Finished segments, oldest first.
@@ -110,7 +159,8 @@ impl BufferView {
     /// Keeps the segments in `range` while they are being looked at, instead of the
     /// range before. Returns whether the buffer thread could take the request.
     pub fn hold(&self, range: Option<(Ticks, Ticks)>) -> bool {
-        self.request(Message::Hold(range))
+        // Nothing is deleted once nothing is recorded.
+        !self.is_growing() || self.request(Message::Hold(range))
     }
 
     fn request(&self, message: Message) -> bool {

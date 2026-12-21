@@ -7,7 +7,7 @@ use rewind_core::ring::Segment;
 
 use super::*;
 use crate::buffer::test_segments::{encode_video, write_segments};
-use crate::buffer::{BufferFolder, BufferView, Message, Source, StreamFormats};
+use crate::buffer::{BufferFolder, BufferView, Files, Message, Source, StreamFormats};
 use crate::encode::SilentAudio;
 
 /// Three segments with a frame every 1/60 s. Frame `n` is a plain grey of
@@ -32,7 +32,7 @@ impl Recorded {
         let segments = write_segments(&path, &video, &mut audio, packets);
         let view = Arc::new(BufferView::new(|| {}));
         let (sender, requests) = unbounded();
-        view.start("test".to_owned(), Source { folder, formats }, sender);
+        view.start("test".to_owned(), Source { files: Files::Buffer(folder), formats }, sender);
         let segments: Vec<_> = segments.into_iter().map(Arc::new).collect();
         for segment in &segments {
             view.add_segment(Arc::clone(segment));

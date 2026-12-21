@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::thread;
 
 use crossbeam_channel::{Receiver, bounded};
-use eframe::egui::{Key, Modifiers, RichText, Ui};
+use eframe::egui::{Key, Label, Modifiers, RichText, Ui};
 use rewind_core::selection::Selection;
 use rewind_core::snap::snap_outward;
 use rewind_core::time::Ticks;
@@ -12,6 +12,7 @@ use rewind_core::timeline::{self, Span, timecode};
 use self_egui::theme;
 use self_egui::widgets::{Button, Variant};
 
+use super::viewer::row;
 use crate::buffer::{BufferView, Segments, clip_name};
 use crate::review::{Command, Review, Screen};
 
@@ -44,9 +45,8 @@ impl Marks {
         self.selection.limit_to(segments);
         let pressed = |key| ui.input_mut(|input| input.consume_key(Modifiers::NONE, key));
         let (mut first, mut last) = (pressed(Key::I), pressed(Key::O));
-        self.finish_asking(view);
 
-        ui.horizontal(|ui| {
+        row(ui, |ui| {
             ui.add_enabled_ui(!segments.is_empty(), |ui| {
                 let start = Button::new(Variant::Secondary, "Mark start");
                 first |= ui.add(start).on_hover_text("The first frame of a clip ( I )").clicked();
@@ -83,10 +83,10 @@ impl Marks {
                 (_, Some(last)) => format!("Until {}. Now mark the start.", timecode(last)),
                 _ => "Mark the start and the end of a clip to export it.".to_owned(),
             };
-            ui.label(quiet(hint));
             if !self.selection.is_empty() {
                 self.clear_button(ui);
             }
+            ui.add(Label::new(quiet(hint)).truncate());
             return;
         };
         let export = Button::new(Variant::Secondary, "Export");
@@ -105,7 +105,8 @@ impl Marks {
         if let Some(copied) = copied {
             let copied = Span { start: copied.start, end: copied.end };
             let (start, end) = (timecode(copied.start), timecode(copied.end));
-            ui.label(quiet(format!("The file has {}: {start} to {end}", seconds(copied))))
+            let text = format!("The file has {}: {start} to {end}", seconds(copied));
+            ui.add(Label::new(quiet(text)).truncate())
                 .on_hover_text("Starts and ends at keyframes, so it can be a little longer");
         }
     }
@@ -140,7 +141,8 @@ impl Marks {
         }
     }
 
-    fn finish_asking(&mut self, view: &BufferView) {
+    /// Exports once the dialog has been answered, whatever the window shows by then.
+    pub fn finish_asking(&mut self, view: &BufferView) {
         let Some(asking) = &self.asking else { return };
         let Ok(answer) = asking.answer.try_recv() else { return };
         let range = asking.range;

@@ -1,5 +1,6 @@
-//! The window: shows the buffer and plays it back.
+//! The window: shows the buffer and the clips, and plays them back.
 
+mod clips;
 mod selection;
 mod timeline;
 mod viewer;
@@ -17,14 +18,17 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use rewind_core::timeline::recorded;
 use self_egui::theme;
-use self_egui::widgets::{Button, Tone, Variant, dot, footer, header, main_area, notice};
+use self_egui::widgets::{
+    Button, NavItem, Tone, Variant, dot, footer, has_sidebar, header, main_area, notice, sidebar,
+};
 
 use crate::buffer::{self, BufferView, Recording, Report, Segments, Status};
 use crate::capture;
-use crate::review::{Command, Playback, Review, Screen};
+use crate::review::{Command, Playback, Review};
+use clips::Clips;
 use selection::Marks;
 use timeline::Timeline;
-use viewer::Viewer;
+use viewer::{Showing, Viewer};
 
 /// How often a window with nothing going on looks whether it is still visible.
 const LOOK: Duration = Duration::from_millis(500);
@@ -80,6 +84,9 @@ pub fn run(
                 recorder: Some(recorder),
                 stop,
                 save_label,
+                page: Page::Buffer,
+                menu_open: false,
+                clips: Clips::new(ctx, clips_folder.clone())?,
                 visible: false,
                 viewer: Viewer::default(),
                 timeline: Timeline::default(),
@@ -122,13 +129,24 @@ impl Recorder {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Page {
+    Buffer,
+    Clips,
+}
+
 struct App {
+    page: Page,
+    /// The sidebar of a narrow window lies over the content.
+    menu_open: bool,
+    clips: Clips,
     view: Arc<BufferView>,
     review: Review,
     /// `None` once the window is closing.
     recorder: Option<Recorder>,
     stop: Sender<()>,
     save_label: String,
+    /// Whether the buffer is on screen.
     visible: bool,
     viewer: Viewer,
     timeline: Timeline,
@@ -151,7 +169,12 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
         }
-        let visible = minimized != Some(true);
+        let on_screen = minimized != Some(true);
+        if on_screen {
+            self.clips.update();
+        }
+        self.clips.set_visible(on_screen && self.page == Page::Clips);
+        let visible = on_screen && self.page == Page::Buffer;
         if visible != self.visible {
             self.visible = visible;
             self.review.send(Command::SetVisible(visible));
@@ -161,29 +184,30 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let (status, segments) = (self.view.status(), self.view.segments());
-        let screen = self.review.screen();
-        self.review.thumbnails.update();
-        self.handle_keys(ui, &screen);
-
-        let title = if status.title.is_empty() { "Buffer" } else { &status.title };
+        self.marks.finish_asking(&self.view);
+        let title = match self.page {
+            Page::Clips => "Clips",
+            Page::Buffer if status.title.is_empty() => "Buffer",
+            Page::Buffer => &status.title,
+        };
         header(ui, "rewind", title, |ui| self.actions(ui, &status));
         footer(ui, |ui| show_status(ui, &status, &segments));
+        self.show_sidebar(ui, &status);
         main_area(ui, |ui| {
             for (index, problem) in status.problems.iter().enumerate() {
                 if notice(ui, Tone::Danger, problem) {
                     self.view.close_problem(index);
                 }
             }
-            let span = recorded(&segments);
-            // The timeline takes what it needs at the bottom, the picture the rest.
-            ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                let (folder, view) = (&self.clips_folder, &self.view);
-                self.marks.show(ui, frame, &segments, &screen, folder, view);
-                self.marks.keep(&segments, &self.review);
-                let selection = Some(&mut self.marks.selection);
-                self.timeline.show(ui, &segments, &screen, &self.review, selection);
-                self.viewer.show(ui, &screen, &self.review, span, status.recording);
-            });
+            match self.page {
+                Page::Buffer => self.show_buffer(ui, frame, &status, &segments),
+                Page::Clips => {
+                    if let Some(review) = self.clips.review() {
+                        handle_keys(ui, review);
+                    }
+                    self.clips.show(ui);
+                }
+            }
         });
     }
 
@@ -199,7 +223,57 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn actions(&self, ui: &mut egui::Ui, status: &Status) {
+    fn show_buffer(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &eframe::Frame,
+        status: &Status,
+        segments: &Segments,
+    ) {
+        handle_keys(ui, &self.review);
+        let screen = self.review.screen();
+        self.review.thumbnails.update();
+        let span = recorded(segments);
+        // The timeline takes what it needs at the bottom, the picture the rest.
+        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+            self.marks.show(ui, frame, segments, &screen, &self.clips_folder, &self.view);
+            self.marks.keep(segments, &self.review);
+            let selection = Some(&mut self.marks.selection);
+            self.timeline.show(ui, segments, &screen, &self.review, selection);
+            let showing = Showing::Buffer(status.recording);
+            self.viewer.show(ui, &screen, &self.review, span, showing);
+        });
+    }
+
+    fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status) {
+        let game = if status.title.is_empty() { "Starting" } else { &status.title };
+        let clips = match self.clips.count() {
+            1 => "1 clip".to_owned(),
+            count => format!("{count} clips"),
+        };
+        let mut chosen = None;
+        sidebar(ui, &mut self.menu_open, |ui| {
+            for (page, name, meta) in
+                [(Page::Buffer, "Buffer", game), (Page::Clips, "Clips", &clips)]
+            {
+                let item = NavItem::new(name).meta(meta).selected(self.page == page);
+                if ui.add(item).clicked() {
+                    chosen = Some(page);
+                }
+            }
+        });
+        if let Some(page) = chosen {
+            self.page = page;
+            self.menu_open = false;
+            // `logic` tells the review threads who is on screen now.
+            ui.ctx().request_repaint();
+        }
+    }
+
+    fn actions(&mut self, ui: &mut egui::Ui, status: &Status) {
+        if !has_sidebar(ui) && ui.add(Button::new(Variant::Ghost, "Menu")).clicked() {
+            self.menu_open = true;
+        }
         if ui.add(Button::new(Variant::Ghost, "Stop and quit")).clicked() {
             // Full means that it was pressed before.
             let _delivered = self.stop.try_send(());
@@ -216,35 +290,35 @@ impl App {
             self.view.add_problem("The clip wasn't saved: the buffer is busy. Try again.".into());
         }
     }
+}
 
-    fn handle_keys(&self, ui: &egui::Ui, screen: &Screen) {
-        let pressed = |key| ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
-        let speed = match screen.playback {
-            Playback::Paused => 0.0,
-            Playback::Playing(speed) => speed,
-            Playback::Live => 1.0,
-        };
-        if pressed(Key::Space) {
-            let play = Command::Play { speed: 1.0 };
-            self.review.send(if speed == 0.0 { play } else { Command::Pause });
+/// The keys for playing, for the buffer or a clip.
+fn handle_keys(ui: &egui::Ui, review: &Review) {
+    let pressed = |key| ui.input_mut(|input| input.consume_key(egui::Modifiers::NONE, key));
+    let speed = match review.screen().playback {
+        Playback::Paused => 0.0,
+        Playback::Playing(speed) => speed,
+        Playback::Live => 1.0,
+    };
+    if pressed(Key::Space) {
+        let play = Command::Play { speed: 1.0 };
+        review.send(if speed == 0.0 { play } else { Command::Pause });
+    }
+    if pressed(Key::K) {
+        review.send(Command::Pause);
+    }
+    for (key, forward) in [(Key::Period, true), (Key::Comma, false)] {
+        // A key that is held can repeat more than once per frame of the window.
+        let steps = ui.input_mut(|input| input.count_and_consume_key(egui::Modifiers::NONE, key));
+        for _ in 0..steps {
+            review.send(Command::Step { forward, pressed: Instant::now() });
         }
-        if pressed(Key::K) {
-            self.review.send(Command::Pause);
-        }
-        for (key, forward) in [(Key::Period, true), (Key::Comma, false)] {
-            // A key that is held can repeat more than once per frame of the window.
-            let steps =
-                ui.input_mut(|input| input.count_and_consume_key(egui::Modifiers::NONE, key));
-            for _ in 0..steps {
-                self.review.send(Command::Step { forward, pressed: Instant::now() });
-            }
-        }
-        if pressed(Key::L) {
-            self.review.send(Command::Play { speed: shuttle(speed, 1.0) });
-        }
-        if pressed(Key::J) {
-            self.review.send(Command::Play { speed: shuttle(speed, -1.0) });
-        }
+    }
+    if pressed(Key::L) {
+        review.send(Command::Play { speed: shuttle(speed, 1.0) });
+    }
+    if pressed(Key::J) {
+        review.send(Command::Play { speed: shuttle(speed, -1.0) });
     }
 }
 

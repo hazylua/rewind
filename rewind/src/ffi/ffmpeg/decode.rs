@@ -23,6 +23,52 @@ pub fn open_known(path: &Path) -> Result<format::context::Input, Error> {
     }
 }
 
+/// A frame as the file's own index lists it.
+#[derive(Clone, Copy, Debug)]
+pub struct IndexEntry {
+    /// In the stream's time base.
+    pub time: i64,
+    pub keyframe: bool,
+}
+
+/// Every frame of a stream, without reading the frames. Empty for formats without
+/// an index.
+pub fn index_entries(stream: &format::stream::Stream) -> Vec<IndexEntry> {
+    // SAFETY: the stream is live for the whole function. The functions only read
+    // from it, although one of them asks for a mutable pointer. Each entry is copied
+    // before the next call.
+    unsafe {
+        let stream = stream.as_ptr();
+        let count = sys::avformat_index_get_entries_count(stream);
+        let entry = |position| sys::avformat_index_get_entry(stream.cast_mut(), position).as_ref();
+        let copy = |entry: &sys::AVIndexEntry| IndexEntry {
+            time: entry.timestamp,
+            keyframe: entry.flags() & sys::AVINDEX_KEYFRAME != 0,
+        };
+        (0..count).filter_map(entry).map(copy).collect()
+    }
+}
+
+/// Whether frames are stored in another order than they are shown in.
+pub fn is_reordered(stream: &format::stream::Stream) -> bool {
+    // SAFETY: a live stream always has parameters.
+    unsafe { (*(*stream.as_ptr()).codecpar).video_delay > 0 }
+}
+
+/// Continues reading at the keyframe of `stream` that is at `time`, or the one
+/// before it.
+pub fn seek_to_keyframe(
+    input: &mut format::context::Input,
+    stream: usize,
+    time: i64,
+) -> Result<(), Error> {
+    let stream = i32::try_from(stream).map_err(|_| Error::StreamNotFound)?;
+    // SAFETY: the input is live, and FFmpeg checks the stream's number.
+    check(unsafe {
+        sys::av_seek_frame(input.as_mut_ptr(), stream, time, sys::AVSEEK_FLAG_BACKWARD)
+    })
+}
+
 /// Scales frames and converts them to another format.
 pub struct Scaler {
     context: NonNull<sys::SwsContext>,

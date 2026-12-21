@@ -175,9 +175,23 @@ impl Player {
                 }
             }
             wait = if self.visible { self.work() } else { Duration::MAX };
-            if self.playing.is_none() && self.wanted.is_none() {
-                self.prepare_steps(None);
+            if self.playing.is_none() && self.wanted.is_none() && self.prepare_steps(None) {
+                self.close_clip();
             }
+        }
+    }
+
+    /// While a clip only shows a picture, Explorer can rename or delete the file.
+    fn close_clip(&mut self) {
+        if self.view.is_growing() {
+            return;
+        }
+        if let Some(frames) = &mut self.frames {
+            frames.close_file();
+        }
+        if let Some(decoding) = &mut self.decoding {
+            decoding.upcoming = None;
+            decoding.reader.close();
         }
     }
 
@@ -231,6 +245,15 @@ impl Player {
     }
 
     fn play(&mut self, speed: f64) {
+        let segments = self.view.segments();
+        let last = segments.last().and_then(|segment| segment.index.frames.last());
+        if speed > 0.0
+            && !self.view.is_growing()
+            && last.is_some_and(|last| self.position >= last.at)
+        {
+            // From the end of a clip there is only the beginning to go to.
+            self.position = segments[0].index.start;
+        }
         let before = self.playing;
         let playing = Playing { speed, live: false, from: self.position, started: Instant::now() };
         self.playing = Some(playing);
@@ -461,6 +484,10 @@ impl Player {
                 decoding.upcoming = decoding.decode_next(segments)?;
             }
             let Some((segment, next)) = &decoding.upcoming else {
+                if !self.view.is_growing() {
+                    self.stop_at_end(segments);
+                    break Duration::ZERO;
+                }
                 // Everything recorded has been shown, and more is coming.
                 playing.live = true;
                 playing.speed = 1.0;
@@ -487,8 +514,10 @@ impl Player {
                 break Duration::ZERO;
             }
         };
-        self.position = playing.now();
-        self.playing = Some(playing);
+        if self.playing.is_some() {
+            self.position = playing.now();
+            self.playing = Some(playing);
+        }
         // A repeat looks the same as what is on screen.
         if let Some((segment, decoded)) = due
             && !(decoded.entry.repeat && self.shown.is_some())
@@ -496,6 +525,15 @@ impl Player {
             self.present(segment, decoded)?;
         }
         Ok(wait)
+    }
+
+    fn stop_at_end(&mut self, segments: &Segments) {
+        self.playing = None;
+        let last = segments.last().and_then(|segment| segment.index.frames.last());
+        if let Some(last) = last {
+            self.position = last.at;
+            self.wanted = Some((last.at, true));
+        }
     }
 
     /// Plays backwards, or so fast that only keyframes are shown.
@@ -513,7 +551,11 @@ impl Player {
         let now = playing.now();
         self.playing = Some(playing);
         if now >= recorded.end {
-            self.go_live();
+            if self.view.is_growing() {
+                self.go_live();
+            } else {
+                self.stop_at_end(segments);
+            }
             return Ok(Duration::ZERO);
         }
         if now <= recorded.start {

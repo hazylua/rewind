@@ -260,8 +260,6 @@ as repeats. In a `framecounter` recording the flags match the numbers exactly.
   eframe needs the main thread. The hotkey doesn't depend on the window.
 - **Closing the window minimises it** until there is a tray icon (milestone 9) to
   bring a hidden one back.
-- **The sidebar comes with the clip list** (milestone 5). Until then it would have a
-  single entry.
 - **Above 2x only keyframes are shown.** So was reverse playback, until milestone 4
   added the cache of decoded frames it needs.
 - **swscale scales and converts pictures** for the window, through `ffmpeg-next`'s
@@ -296,3 +294,31 @@ frames per second, 400 steps with the key held took 11.6 ms (median) and 15.4 ms
 (p95) from the key press to the picture on screen, and at most 40 ms. Decoding a
 whole group of 144 frames takes about 140 ms. A step pressed while a click is
 still loading its own group has to wait for that first, and took up to 212 ms.
+
+## Milestone 5 decisions
+
+- **Both marked frames are in the clip.** A mark on the wrong side of the other one
+  starts a new selection, and a handle stops at the other handle.
+- **The selection is held instead of what is around the playhead**, while the buffer
+  is on screen or the save dialog is open over it. If part of it is gone by the time
+  of the export, the export fails and says so.
+- **The window shows the range the file will have** before the export, since copying
+  goes from keyframe to keyframe. Exact cuts are milestone 9.
+- **The clips folder is the list.** Nothing else is stored, so clips that were
+  renamed, moved or deleted elsewhere are right at once. The folder is read once a
+  second while the window is visible, and only new or changed files are opened.
+- **A clip looks like a buffer that doesn't grow.** Its index comes from the MP4
+  header, split at keyframes into parts of about two seconds, so the timeline, the
+  player and the cache are the same code. The file is only open while it's read.
+- **Clips say which frames are repeats** in a metadata tag, `rewind_repeats`, with one
+  hexadecimal digit for four frames. MP4 has no field for it. In files without the
+  tag every frame counts as new.
+- **Files with reordered frames (B-frames) are refused** with a message. rewind never
+  writes them, and stepping relies on frames being stored in the order they are shown.
+- **Below 1024 points the sidebar is a drawer** behind a Menu button, as in SELF.
+  Settings joins it in milestone 6.
+
+Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor for 45 s: 5,551 frames,
+none lost. Playing a clip while recording took 6% of all cores. 120 steps in the clip
+with the key held took 18.1 ms (median), 21.6 ms (p95) and at most 42.5 ms from the
+key press to the picture on screen.
