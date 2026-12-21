@@ -456,3 +456,22 @@ Measured on the Radeon RX 7700 XT:
 **Windows' software encoder doesn't open for 240 frames per second.** On such a monitor
 without a hardware encoder nothing would have been recorded. The rate is only a hint,
 so it's now at most 120 there. A test for the exact cut found this.
+
+## Easier start
+
+- **The program is chosen from the open windows on screen.** Minimised ones aren't
+  listed, since the size of the video comes from the window. It's remembered by the
+  name of its file and its title in `%LOCALAPPDATA%\rewind\last-program.txt`.
+- **`rewindw.exe` is rewind without a terminal.** One program can't be both: Windows
+  decides from the file whether to open a terminal, and `rewind run` prints results.
+- **Starting with Windows waits without a window.** eframe shows every window for one
+  frame, which could take the focus from a game that starts, and a window takes memory
+  all day. Once the game has kept its size for five seconds, the window opens outside
+  of the monitors, without the focus, and is hidden after that frame.
+- **Windows' own list of programs says whether that's on** (the `Run` key of the user),
+  so there is no second setting that could disagree. It's changed with `reg.exe`, which
+  needs neither `unsafe` nor another crate.
+- **Only one rewind is opened this way at a time.** Another start leaves a file that
+  the first one looks for, and ends. With a title in the terminal there can be more.
+- **Choosing something else keeps the buffer** until another program is recorded, so
+  choosing the same one again goes on with it.

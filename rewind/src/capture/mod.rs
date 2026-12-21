@@ -11,10 +11,10 @@ use rewind_core::time::Ticks;
 use windows_capture::window::Window;
 
 pub use crate::ffi::wgc::{
-    Capture, Error, handle_messages, is_open, is_showing, now, visible_size,
+    Capture, Error, handle_messages, is_cloaked, is_open, is_showing, now, visible_size,
 };
 pub use ring::{CaptureCounters, CapturedFrame, FrameReceiver, Received};
-pub use target::{Target, TargetError, find_window, list_windows};
+pub use target::{Choice, Target, TargetError, Wanted, choices, find_window, list_windows};
 
 use crate::ffi::d3d::{Gpu, Texture};
 

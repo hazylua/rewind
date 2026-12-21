@@ -13,7 +13,9 @@ use windows::Graphics::DirectX::DirectXPixelFormat;
 use windows::Graphics::SizeInt32;
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
-use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dwm::{
+    DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
+};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
@@ -102,6 +104,23 @@ pub fn is_open(window: Window) -> bool {
 pub fn is_showing(window: Window) -> bool {
     // SAFETY: any handle value may be passed, valid or not.
     is_open(window) && !unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
+}
+
+/// Whether Windows hides the window although it counts as visible, as it does with apps
+/// that are suspended or on another desktop.
+pub fn is_cloaked(window: Window) -> bool {
+    let mut cloaked = 0u32;
+    // SAFETY: this attribute is a `u32`, and the pointer and size describe a live local
+    // of that type.
+    let read = unsafe {
+        DwmGetWindowAttribute(
+            HWND(window.as_raw_hwnd()),
+            DWMWA_CLOAKED,
+            (&raw mut cloaked).cast(),
+            size_of::<u32>() as u32,
+        )
+    };
+    read.is_ok() && cloaked != 0
 }
 
 /// The current time on the clock that frames are stamped with.

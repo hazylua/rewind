@@ -1,6 +1,8 @@
 //! The window: shows the buffer and the clips, and plays them back.
 
+mod chooser;
 mod clips;
+mod instance;
 mod selection;
 mod session;
 mod settings;
@@ -8,12 +10,12 @@ mod timeline;
 mod tray;
 mod viewer;
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError, Weak};
-use std::thread;
 use std::time::{Duration, Instant};
+use std::{env, thread};
 
-use anyhow::{anyhow, bail};
+use anyhow::{Context, anyhow};
 use crossbeam_channel::{Receiver, bounded};
 use eframe::egui::{self, Key, ViewportCommand};
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
@@ -27,9 +29,12 @@ use self_egui::widgets::{
 
 use crate::audio::Heard;
 use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
+use crate::capture::{self, Wanted};
+use crate::config;
 use crate::review::{Command, Playback, Review};
-use crate::{capture, config};
+use chooser::{Chooser, Settling};
 use clips::Clips;
+use instance::Instance;
 use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
 use tray::Requests;
@@ -38,17 +43,64 @@ use tray_icon::TrayIcon;
 /// How often a window with nothing going on looks whether it is still visible.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// Records `window` until something arrives on `stop`, and shows the buffer in a
-/// window of its own meanwhile. Changed settings are saved to `config`.
-pub fn run(
-    settings: Settings,
-    config: Option<PathBuf>,
-    window: &str,
-    duration: Option<Duration>,
-    stop: Receiver<()>,
-) -> anyhow::Result<Report> {
-    // Said right away in the terminal, instead of in a window without content.
-    capture::find_window(window)?;
+/// How often to look for the program while waiting for it.
+const SEARCH: Duration = Duration::from_secs(2);
+
+/// What the app is started with.
+pub struct Launch {
+    pub settings: Settings,
+    /// Changed settings are saved here.
+    pub config: Option<PathBuf>,
+    /// Ends the app from outside of the window.
+    pub stop: Receiver<()>,
+    pub first: First,
+}
+
+/// What the app does first.
+pub enum First {
+    /// Records the window with this in its title, for as long as given.
+    Record(String, Option<Duration>),
+    Choose,
+    /// Only shows the icon until the program chosen last time has a window.
+    Wait,
+}
+
+/// Records until something arrives on `stop` or the user quits, and shows the buffer
+/// in a window of its own meanwhile. Returns `None` if nothing was recorded.
+pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
+    let Launch { settings, config, stop, first } = launch;
+    let folder = state_folder()?;
+    let requests = Arc::new(Requests::default());
+    let (mut wanted, mut duration, mut hidden, mut instance) = (None, None, false, None);
+    if let First::Record(title, length) = &first {
+        // Said right away in the terminal, instead of in a window without content.
+        capture::find_window(title)?;
+        wanted = Some(Wanted::Title(title.clone()));
+        duration = *length;
+    } else {
+        instance = Instance::first(&folder)?;
+        if instance.is_none() {
+            if matches!(first, First::Choose) {
+                instance::call_first(&folder)?;
+            }
+            return Ok(None);
+        }
+    }
+    let tray = tray::show(&requests)
+        .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
+        .ok();
+    let chooser = Chooser::new(&folder);
+    // Without the icon nobody would know that it waits.
+    if let (First::Wait, Some(tray), Some(instance)) = (&first, &tray, &instance) {
+        match wait(&chooser, tray, &requests, instance, &stop) {
+            Waited::Found => {
+                wanted = chooser.last().cloned().map(Wanted::Program);
+                hidden = true;
+            }
+            Waited::Open => {}
+            Waited::Quit => return Ok(None),
+        }
+    }
 
     let mut gpu = WgpuSetupCreateNew::without_display_handle();
     gpu.instance_descriptor.backends = wgpu::Backends::DX12;
@@ -60,9 +112,14 @@ pub fn run(
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);
+    if hidden {
+        // eframe shows every window for one frame. This keeps that out of sight, and
+        // the focus in the game.
+        options.viewport = options.viewport.with_active(false).with_position(OUT_OF_SIGHT);
+    }
 
     let outcome = Outcome::default();
-    let (window, result) = (window.to_owned(), Arc::clone(&outcome));
+    let result = Arc::clone(&outcome);
     eframe::run_native(
         "rewind",
         options,
@@ -70,14 +127,16 @@ pub fn run(
             let ctx = &creation.egui_ctx;
             theme::install(ctx);
             let clips_folder = buffer::clips_folder(&settings)?;
-            let requests = Arc::new(Requests::default());
-            let tray = tray::show(ctx, &requests)
-                .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
-                .ok();
+            requests.set_window(ctx);
             let mut app = App {
                 tray,
                 requests,
-                hidden: false,
+                instance,
+                hidden,
+                out_of_sight: hidden,
+                hide_in: if hidden { 2 } else { 0 },
+                quitting: false,
+                chooser,
                 page: Page::Buffer,
                 menu_open: false,
                 clips: Clips::new(ctx, clips_folder.clone())?,
@@ -87,12 +146,14 @@ pub fn run(
                 settings,
                 config,
                 clips_folder,
-                window,
+                wanted,
                 end: duration.map(|duration| Instant::now() + duration),
                 stop,
                 outcome: result,
             };
-            app.start_session(ctx, Earlier::Continue)?;
+            if app.wanted.is_some() {
+                app.start_session(ctx, Earlier::Continue)?;
+            }
             Ok(Box::new(app))
         }),
     )
@@ -100,10 +161,67 @@ pub fn run(
     .map_err(|error| anyhow!("can't show the window: {error}"))?;
 
     let outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
-    match outcome {
-        Some(outcome) => outcome,
-        None => bail!("the recorder crashed"),
+    outcome.transpose()
+}
+
+/// Where rewind keeps what it remembers between two starts.
+fn state_folder() -> anyhow::Result<PathBuf> {
+    let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
+    Ok(Path::new(&local).join("rewind"))
+}
+
+/// Outside of every monitor.
+const OUT_OF_SIGHT: [f32; 2] = [-20_000.0, -20_000.0];
+const IN_SIGHT: egui::Pos2 = egui::pos2(80.0, 80.0);
+
+enum Waited {
+    Found,
+    /// The user wants the window.
+    Open,
+    Quit,
+}
+
+/// Waits without a window, which would take memory and, for a moment, the focus.
+fn wait(
+    chooser: &Chooser,
+    tray: &TrayIcon,
+    requests: &Requests,
+    instance: &Instance,
+    stop: &Receiver<()>,
+) -> Waited {
+    let text = match chooser.last() {
+        Some(last) => format!("rewind waits for {}", last.title),
+        None => "rewind: click to choose what to record".to_owned(),
+    };
+    if let Err(error) = tray.set_tooltip(Some(&text)) {
+        tracing::warn!(%error, "the icon can't say what rewind waits for");
     }
+    tracing::info!("{text}");
+    let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
+    let waited = loop {
+        // The icon needs this thread's messages.
+        capture::handle_messages(Duration::from_millis(250));
+        if requests.quit() || stop.try_recv().is_ok() {
+            break Waited::Quit;
+        }
+        if requests.take_open() || instance.take_call() {
+            break Waited::Open;
+        }
+        if searched.is_some_and(|searched| searched.elapsed() < SEARCH) {
+            continue;
+        }
+        searched = Some(Instant::now());
+        let found = chooser.last().and_then(|last| last.find()).and_then(|(_, window)| {
+            Some((window.as_raw_hwnd() as usize, capture::visible_size(window).ok()?))
+        });
+        if settling.has_settled(found, Instant::now()) {
+            break Waited::Found;
+        }
+    };
+    if let Err(error) = tray.set_tooltip(Some("rewind")) {
+        tracing::warn!(%error, "the icon still says that rewind waits");
+    }
+    waited
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -117,14 +235,24 @@ struct App {
     /// `None` if Windows couldn't show it. Closing the window minimises it then.
     tray: Option<TrayIcon>,
     requests: Arc<Requests>,
+    /// `None` if a title was given in the terminal, and then there can be several.
+    instance: Option<Instance>,
     /// Closed, but still recording.
     hidden: bool,
+    /// Never shown so far, and outside of the monitors.
+    out_of_sight: bool,
+    /// How many more frames until a window that starts hidden can be hidden.
+    hide_in: u8,
+    /// The user wants to quit.
+    quitting: bool,
+    chooser: Chooser,
     page: Page,
     /// The sidebar of a narrow window lies over the content.
     menu_open: bool,
     clips: Clips,
     screen: SettingsScreen,
-    /// `None` between two buffers, and once the window is closing.
+    /// `None` while the user chooses what to record, between two buffers, and once the
+    /// window is closing.
     session: Option<Session>,
     renewal: Option<Renewal>,
 
@@ -132,17 +260,25 @@ struct App {
     settings: Settings,
     config: Option<PathBuf>,
     clips_folder: PathBuf,
-    /// The title of the window to record, or a part of it.
-    window: String,
+    /// `None` until the user has chosen.
+    wanted: Option<Wanted>,
     end: Option<Instant>,
     stop: Receiver<()>,
     outcome: Outcome,
 }
 
-/// On the way to a new buffer with other settings.
+/// On the way to a new buffer.
 struct Renewal {
-    settings: Settings,
+    next: Next,
     step: Step,
+}
+
+/// What comes after the current buffer.
+enum Next {
+    /// The same program with these settings.
+    Settings(Settings),
+    /// The user chooses what to record.
+    Choose,
 }
 
 enum Step {
@@ -172,10 +308,17 @@ impl eframe::App for App {
         }
         let (minimized, closing) =
             ctx.input(|input| (input.viewport().minimized, input.viewport().close_requested()));
-        if self.requests.quit() && ended {
+        if self.session.is_none() && self.stop.try_recv().is_ok() {
+            self.quitting = true;
+        }
+        let called = self.instance.as_ref().is_some_and(Instance::take_call);
+        if (self.requests.quit() || self.quitting) && ended {
             ctx.send_viewport_cmd(ViewportCommand::Close);
-        } else if self.requests.take_open() {
+        } else if self.requests.take_open() || called {
             self.hidden = false;
+            if std::mem::take(&mut self.out_of_sight) {
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(IN_SIGHT));
+            }
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -188,6 +331,14 @@ impl eframe::App for App {
             } else {
                 ViewportCommand::Minimized(true)
             });
+        }
+        // eframe shows the window after its first frame, whatever was asked for.
+        if self.hidden && self.hide_in > 0 {
+            self.hide_in -= 1;
+            if self.hide_in == 0 {
+                ctx.send_viewport_cmd(ViewportCommand::Visible(false));
+            }
+            ctx.request_repaint();
         }
         let on_screen = minimized != Some(true) && !self.hidden;
         if on_screen {
@@ -215,8 +366,14 @@ impl eframe::App for App {
             Page::Buffer => &status.title,
         };
         header(ui, "rewind", title, |ui| self.actions(ui, &status));
-        footer(ui, |ui| show_status(ui, &status, &segments));
-        self.show_sidebar(ui, &status);
+        footer(ui, |ui| {
+            if self.is_choosing() {
+                dot(ui, Tone::Neutral, "Not recording");
+            } else {
+                show_status(ui, &status, &segments);
+            }
+        });
+        self.show_sidebar(ui, &status, &segments);
         main_area(ui, |ui| {
             for (index, problem) in status.problems.iter().enumerate() {
                 if notice(ui, Tone::Danger, problem)
@@ -229,6 +386,14 @@ impl eframe::App for App {
                 (Page::Buffer, Some(session)) => {
                     handle_keys(ui, &session.review);
                     session.show(ui, frame, &self.clips_folder);
+                }
+                (Page::Buffer, None) if self.renewal.is_none() => {
+                    if let Some(target) = self.chooser.show(ui) {
+                        self.wanted = Some(Wanted::Program(target));
+                        if let Err(error) = self.start_session(ui.ctx(), Earlier::Continue) {
+                            self.chooser.say(format!("Recording can't start: {error}"));
+                        }
+                    }
                 }
                 (Page::Buffer, None) => {
                     work_area(ui, ui.available_rect_before_wrap(), "A new buffer is starting.");
@@ -269,10 +434,16 @@ impl eframe::App for App {
 }
 
 impl App {
+    fn is_choosing(&self) -> bool {
+        self.session.is_none() && self.renewal.is_none()
+    }
+
+    /// Starts recording what the user wants.
     fn start_session(&mut self, ctx: &egui::Context, earlier: Earlier) -> std::io::Result<()> {
+        let Some(wanted) = self.wanted.clone() else { return Ok(()) };
         let start = Start {
             settings: self.settings.clone(),
-            window: self.window.clone(),
+            wanted,
             earlier,
             duration: self.end.map(|end| end.saturating_duration_since(Instant::now())),
             stop: self.stop.clone(),
@@ -291,16 +462,24 @@ impl App {
         status: &Status,
         segments: &Segments,
     ) {
+        if self.session.is_none() {
+            self.use_settings(ctx, settings);
+            return;
+        }
         let failed = status.recording == Recording::Failed;
         if failed || self.settings.needs_new_buffer(&settings) {
-            let step = if segments.is_empty() { Step::Stopping } else { Step::Asking };
-            self.renewal = Some(Renewal { settings, step });
+            self.start_renewal(Next::Settings(settings), segments);
         } else {
             self.use_settings(ctx, settings.clone());
             if let Some(session) = &self.session {
                 session.change(Change::Settings(Box::new(settings)));
             }
         }
+    }
+
+    fn start_renewal(&mut self, next: Next, segments: &Segments) {
+        let step = if segments.is_empty() { Step::Stopping } else { Step::Asking };
+        self.renewal = Some(Renewal { next, step });
     }
 
     /// Makes `settings` the current ones and saves them.
@@ -353,15 +532,23 @@ impl App {
             },
             (Step::Stopping, Some(session)) => {
                 let title = session.view.status().title;
-                if !title.is_empty() {
+                match &mut self.wanted {
                     // More exact than what the user typed.
-                    self.window = title;
+                    Some(Wanted::Title(wanted)) if !title.is_empty() => *wanted = title,
+                    _ => {}
                 }
-                let settings = renewal.settings.clone();
+                let settings = match &renewal.next {
+                    Next::Settings(settings) => Some(settings.clone()),
+                    Next::Choose => None,
+                };
+                self.requests.clear_recorder();
                 if let Some(session) = self.session.take() {
                     renewal.step = Step::Emptying(session.end());
                 }
-                self.use_settings(ctx, settings);
+                match settings {
+                    Some(settings) => self.use_settings(ctx, settings),
+                    None => self.wanted = None,
+                }
                 ctx.request_repaint();
             }
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
@@ -378,13 +565,25 @@ impl App {
     fn ask_about_buffer(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
         let can_save = status.recording == Recording::Running;
         // Without a picture of the game a new buffer can't start.
-        let can_start = can_save || status.recording == Recording::Failed;
+        let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
+        let can_start = can_save || status.recording == Recording::Failed || is_choice;
+        let (title, go_on) = if is_choice {
+            ("Record something else?", "Stop recording")
+        } else {
+            ("Start a new buffer?", "Discard")
+        };
         let decision = dialog(
             ui,
-            "Start a new buffer?",
+            title,
             |ui| {
                 let length = duration_text(recorded_seconds(segments));
-                ui.label(if can_save {
+                ui.label(if is_choice {
+                    let what = &status.title;
+                    format!(
+                        "Recording stops, and you choose what comes next. The buffer has \
+                         {length} of {what}. It's deleted if you choose another program."
+                    )
+                } else if can_save {
                     format!(
                         "The new settings need a new buffer. The current one has {length}, \
                          which is deleted unless you save it as a clip first."
@@ -411,7 +610,7 @@ impl App {
                     offer(Variant::Primary, "Save current buffer", Decision::Save);
                 }
                 if can_start {
-                    offer(Variant::Danger, "Discard", Decision::Discard);
+                    offer(Variant::Danger, go_on, Decision::Discard);
                 }
                 offer(Variant::Secondary, "Cancel", Decision::Keep);
                 decision
@@ -436,8 +635,9 @@ impl App {
         ui.ctx().request_repaint();
     }
 
-    fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status) {
+    fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         let game = match status.recording {
+            _ if self.is_choosing() => "Not recording",
             Recording::Failed => "Not recording",
             _ if status.title.is_empty() => "Starting",
             _ => &status.title,
@@ -446,7 +646,8 @@ impl App {
             1 => "1 clip".to_owned(),
             count => format!("{count} clips"),
         };
-        let mut chosen = None;
+        let can_change = self.session.is_some() && self.renewal.is_none();
+        let (mut chosen, mut change) = (None, false);
         sidebar(ui, &mut self.menu_open, |ui| {
             for (page, name, meta) in [
                 (Page::Buffer, "Buffer", Some(game)),
@@ -461,7 +662,16 @@ impl App {
                     chosen = Some(page);
                 }
             }
+            if can_change {
+                ui.add_space(12.0);
+                change = ui.add(NavItem::new("Record something else")).clicked();
+            }
         });
+        if change {
+            self.start_renewal(Next::Choose, segments);
+            self.menu_open = false;
+            chosen = Some(Page::Buffer);
+        }
         if let Some(page) = chosen {
             self.page = page;
             self.menu_open = false;
@@ -480,7 +690,7 @@ impl App {
                 Some(session) if status.recording != Recording::Failed => {
                     session.change(Change::Stop);
                 }
-                _ => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
+                _ => self.quitting = true,
             }
         }
         let can_save = matches!(

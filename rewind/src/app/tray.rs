@@ -2,7 +2,7 @@
 //! back after it was closed.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crossbeam_channel::Sender;
 use eframe::egui::Context;
@@ -22,6 +22,8 @@ pub struct Requests {
     open: AtomicBool,
     quit: AtomicBool,
     recorder: Mutex<Option<(Arc<BufferView>, Sender<Change>)>>,
+    /// The window, once there is one.
+    window: OnceLock<Context>,
 }
 
 impl Requests {
@@ -38,6 +40,17 @@ impl Requests {
     pub fn set_recorder(&self, view: &Arc<BufferView>, changes: &Sender<Change>) {
         let recorder = Some((Arc::clone(view), changes.clone()));
         *self.recorder.lock().unwrap_or_else(PoisonError::into_inner) = recorder;
+    }
+
+    /// Nothing is recorded from now on.
+    pub fn clear_recorder(&self) {
+        *self.recorder.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    }
+
+    /// Whose `App::logic` runs after the icon was used, also while it's hidden.
+    pub fn set_window(&self, ctx: &Context) {
+        // There is only one window per run.
+        let _first = self.window.set(ctx.clone());
     }
 
     fn handle(&self, chosen: &str) {
@@ -58,11 +71,16 @@ impl Requests {
             }
             _ => {}
         }
+        drop(recorder);
+        if let Some(ctx) = self.window.get() {
+            ctx.request_repaint();
+        }
     }
 }
 
-/// Shows the icon until it's dropped. Has to run on the window's thread.
-pub fn show(ctx: &Context, requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
+/// Shows the icon until it's dropped. Has to run on the window's thread, and works once
+/// per run, because its events only ever go to the first `requests`.
+pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     let menu = Menu::with_items(&[
         &MenuItem::with_id(OPEN, "Open rewind", true, None),
         &MenuItem::with_id(SAVE, "Save clip", true, None),
@@ -76,16 +94,11 @@ pub fn show(ctx: &Context, requests: &Arc<Requests>) -> anyhow::Result<TrayIcon>
         .with_menu_on_left_click(false)
         .build()?;
 
-    let handle = {
-        let (ctx, requests) = (ctx.clone(), Arc::clone(requests));
-        move |chosen: &str| {
-            requests.handle(chosen);
-            // Runs `App::logic`, also while the window is hidden.
-            ctx.request_repaint();
-        }
-    };
-    let on_menu = handle.clone();
-    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| on_menu(&event.id().0))));
+    let on_menu = Arc::clone(requests);
+    MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+        on_menu.handle(&event.id().0);
+    })));
+    let on_click = Arc::clone(requests);
     TrayIconEvent::set_event_handler(Some(move |event| {
         let is_click = matches!(
             event,
@@ -96,7 +109,7 @@ pub fn show(ctx: &Context, requests: &Arc<Requests>) -> anyhow::Result<TrayIcon>
             }
         );
         if is_click {
-            handle(OPEN);
+            on_click.handle(OPEN);
         }
     }));
     Ok(icon)

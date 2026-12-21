@@ -9,7 +9,9 @@ use anyhow::{Context, bail, ensure};
 use crossbeam_channel::{Receiver, bounded, never};
 use rewind_core::settings::Settings;
 
+use crate::app::{First, Launch};
 use crate::buffer::{BufferView, Controls, Earlier};
+use crate::capture::Wanted;
 use crate::recording::{Report, Request, record};
 use crate::{app, buffer, config};
 
@@ -52,11 +54,31 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
     let report = if options.no_window {
         let view = Arc::new(BufferView::new(|| {}));
         let controls = Controls { stop: stopped, changes: never() };
-        buffer::run(&settings, &options.window, Earlier::Continue, duration, &controls, &view)?
+        let wanted = Wanted::Title(options.window);
+        buffer::run(&settings, &wanted, Earlier::Continue, duration, &controls, &view)?
     } else {
-        app::run(settings, config, &options.window, duration, stopped)?
+        let first = First::Record(options.window, duration);
+        match app::run(Launch { settings, config, stop: stopped, first })? {
+            Some(report) => report,
+            None => bail!("the recorder crashed"),
+        }
     };
     print_buffer_report(&report);
+    Ok(())
+}
+
+/// Opens the window, where the user chooses what to record. With `--background` only
+/// the icon beside the clock shows, until the program chosen last time opens.
+pub fn open(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
+    let mut first = First::Choose;
+    for option in options {
+        ensure!(option == "--background", "unknown option {option}");
+        first = First::Wait;
+    }
+    let (settings, config) = load_settings(None)?;
+    if let Some(report) = app::run(Launch { settings, config, stop: enter_pressed()?, first })? {
+        print_buffer_report(&report);
+    }
     Ok(())
 }
 
