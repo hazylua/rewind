@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use ffmpeg_next::Packet;
@@ -19,6 +19,7 @@ use windows_capture::window::Window;
 use super::clip::StreamFormats;
 use super::folder::BufferFolder;
 use super::keeper::Message;
+use super::view::EncoderInUse;
 use crate::audio::Block;
 use crate::capture::{self, CapturedFrame, FrameReceiver, Received};
 use crate::encode::{AudioEncoder, EncodeError, SegmentWriter, VideoEncoder, VideoFormat};
@@ -32,6 +33,9 @@ const QUIET_WAIT: Duration = Duration::from_millis(50);
 const SOUND_WAIT: Ticks = Ticks::from_millis(200);
 /// How often to look for sound when only that is missing.
 const SOUND_CHECK: Duration = Duration::from_millis(5);
+
+/// A step that takes longer than this is worth knowing about.
+const SLOW: Duration = Duration::from_millis(20);
 
 /// Encoders may round times to 1/90000 s. A larger difference means a packet
 /// belongs to another frame.
@@ -80,8 +84,6 @@ pub struct Links {
 }
 
 pub struct SegmentEncoder {
-    gpu: Gpu,
-    format: VideoFormat,
     settings: Settings,
     links: Links,
 
@@ -121,6 +123,17 @@ struct Sent {
     cut: bool,
 }
 
+/// Logs a step that takes so long that frames may get lost.
+fn timed<T>(step: &'static str, run: impl FnOnce() -> T) -> T {
+    let start = Instant::now();
+    let result = run();
+    let took = start.elapsed();
+    if took > SLOW {
+        tracing::warn!(step, ?took, "recording was held up");
+    }
+    result
+}
+
 impl SegmentEncoder {
     pub fn new(
         gpu: &Gpu,
@@ -129,8 +142,6 @@ impl SegmentEncoder {
         links: Links,
     ) -> Result<Self, BufferError> {
         Ok(Self {
-            gpu: gpu.clone(),
-            format,
             settings: settings.clone(),
             links,
             video: VideoEncoder::open(gpu, format, settings, false)?,
@@ -147,6 +158,11 @@ impl SegmentEncoder {
             closing: None,
             segment: 0,
         })
+    }
+
+    pub fn encoder(&self) -> EncoderInUse {
+        let name = self.video.kind.ffmpeg_name(self.settings.codec);
+        EncoderInUse { kind: self.video.kind, hand_off: self.video.hand_off, name }
     }
 
     pub fn stream_formats(&self) -> StreamFormats {
@@ -193,7 +209,7 @@ impl SegmentEncoder {
         frames: &FrameReceiver,
     ) -> Result<(), BufferError> {
         let repeat = match &self.last {
-            Some(last) => self.comparer.same(&last.texture, &frame.texture)?,
+            Some(last) => timed("compare", || self.comparer.same(&last.texture, &frame.texture))?,
             None => false,
         };
         self.encode(&frame, frame.captured_at, repeat)?;
@@ -226,7 +242,7 @@ impl SegmentEncoder {
         if timing.keyframe {
             self.last_keyframe = at;
         }
-        self.video.send(&frame.texture, timing)?;
+        timed("encode", || self.video.send(&frame.texture, timing))?;
         self.encoding.push_back(Sent { at: timing.pts, repeat, cut });
         let counters = &self.links.counters;
         let counter = if repeat { &counters.repeats } else { &counters.pictures };
@@ -270,7 +286,7 @@ impl SegmentEncoder {
                 self.close_with_sound()?;
                 thread::sleep(SOUND_CHECK);
             }
-            self.video = VideoEncoder::open(&self.gpu, self.format, &self.settings, false)?;
+            self.video.reopen()?;
         }
         self.answer_cut_without_frames()
     }
@@ -314,7 +330,8 @@ impl SegmentEncoder {
         if self.writer.is_none() {
             let path = self.links.folder.unfinished(self.segment);
             let (video, audio) = (self.video.context(), self.audio.context());
-            self.writer = Some(SegmentWriter::create(&path, video, audio)?);
+            let writer = timed("create a file", || SegmentWriter::create(&path, video, audio))?;
+            self.writer = Some(writer);
         }
         self.close_with_sound()?;
         if let Some(writer) = &mut self.writer {
@@ -326,7 +343,7 @@ impl SegmentEncoder {
             }
             packet.set_pts(Some(sent.at.0));
             packet.set_dts(Some(sent.at.0));
-            writer.write_video(packet)?;
+            timed("write", || writer.write_video(packet))?;
         }
         Ok(())
     }
@@ -357,7 +374,7 @@ impl SegmentEncoder {
             return Ok(());
         }
         if let Some(Closing { writer, mut index, segment, cut }) = self.closing.take() {
-            index.audio = writer.finish()?;
+            index.audio = timed("close a file", || writer.finish())?;
             self.send(Message::Closed(segment, index))?;
             if cut {
                 self.send(Message::UpToDate)?;
@@ -383,6 +400,7 @@ impl SegmentEncoder {
     }
 
     fn send(&self, message: Message) -> Result<(), BufferError> {
-        self.links.messages.send(message).map_err(|_| BufferError::KeeperStopped)
+        timed("hand over", || self.links.messages.send(message))
+            .map_err(|_| BufferError::KeeperStopped)
     }
 }

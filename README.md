@@ -62,6 +62,7 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
 - `check_sound clip.mp4` compares the clicks in a recording of `framecounter --click` with the frames they belong to, and fails if any is more than one frame off. The clicks are too quiet to hear. If `framecounter` stutters, for example while another window opens over it, its own clicks are off too.
+- `check_encoders` tries every video encoder on this PC in the order rewind does, and prints how long each takes per frame. rewind uses the first one that works, and Settings shows which.
 - `check_stepping 60` records a running `framecounter` for 60 seconds, steps through all of it in both directions, jumps around in it, and fails if any number is missing, repeated or wrong. It prints how long the steps took.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 

@@ -372,3 +372,36 @@ Measured with `framecounter --click`, sound against picture:
 
 Most of the spread is `framecounter`'s own: its frames reach the monitor 16 to 26 ms
 after they are due. Beside Path of Exile 2 at 1080p, 3,846 frames in 30 s, none lost.
+
+## Milestone 8 decisions
+
+- **An encoder has to encode a frame before it's used.** Some open without an error
+  and fail at the first frame. Then the next one gets its turn.
+- **After a pause the same encoder opens again.** What another one encodes can't be
+  joined to what is in the buffer.
+- **When only software is left, the window says so**, because that can slow the game.
+- **The ring grows when the encoder is held up**, from 9 textures to at most 27, about
+  180 ms at 144 Hz. In one of the runs below a single stall of about 140 ms lost 12
+  frames. It didn't come back, not even with a busy disk or a compile, so its cause is
+  unknown. Steps over 20 ms are now logged with their name.
+
+`check_encoders` on the Radeon RX 7700 XT, 1080p, time per frame:
+
+| Encoder | Hand-off | H.264 | HEVC |
+|---|---|---|---|
+| AMF | texture | 1.6 ms | 1.6 ms |
+| AMF | main memory | 9.9 ms | 9.9 ms |
+| Media Foundation | main memory | 5.9 ms | doesn't work |
+
+NVENC and QSV fail here as they should, and the next encoder takes over.
+
+Budget, hidden beside Path of Exile 2 at 1080p on a 144 Hz monitor:
+
+| Target | Result |
+|---|---|
+| Under 3% of all cores over 5 minutes | 1.05% over 5 minutes, 0.84% over 9 |
+| No lost frames | 12 of 46,728 in one stall, 0 of 81,256 in the longer run. Both before the ring could grow; forced stalls of 140 ms lose none now |
+| Textures without a CPU copy | yes |
+| Steps under 16 ms, 150 ms at worst | median 1.4 ms, longest 25 ms |
+| Game frame times within 1 ms | not measured, needs PresentMon |
+| 1440p | not measured, no such monitor here |
