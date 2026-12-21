@@ -103,23 +103,46 @@ impl Default for Settings {
 
 impl Settings {
     pub fn validate(&self) -> Result<(), InvalidSetting> {
-        in_range("buffer_seconds", 30, 1800, self.buffer_seconds)?;
-        in_range("keyframe_interval_ms", 500, 2000, self.keyframe_interval_ms)?;
-        in_range("hotkey_save_seconds", 1, 1800, self.hotkey_save_seconds)?;
-        if let Some(value) = self.custom_bitrate_mbps {
-            in_range("custom_bitrate_mbps", 1, 500, value)?;
-        }
-        if let Some(value) = self.max_disk_gb {
-            in_range("max_disk_gb", 1, 10_000, value)?;
-        }
-        if self.save_hotkey.trim().is_empty() {
-            return Err(InvalidSetting::Empty { name: "save_hotkey" });
-        }
-        // An empty name would match every adapter.
-        if self.capture_adapter.as_deref().is_some_and(|name| name.trim().is_empty()) {
-            return Err(InvalidSetting::Empty { name: "capture_adapter" });
-        }
-        Ok(())
+        self.problems().into_iter().next().map_or(Ok(()), Err)
+    }
+
+    /// Everything that is wrong, at most once per setting.
+    pub fn problems(&self) -> Vec<InvalidSetting> {
+        let ranges = [
+            ("buffer_seconds", 30, 1800, Some(self.buffer_seconds)),
+            ("keyframe_interval_ms", 500, 2000, Some(self.keyframe_interval_ms)),
+            ("hotkey_save_seconds", 1, 1800, Some(self.hotkey_save_seconds)),
+            ("custom_bitrate_mbps", 1, 500, self.custom_bitrate_mbps),
+            ("max_disk_gb", 1, 10_000, self.max_disk_gb),
+        ];
+        let out_of_range = ranges.into_iter().filter_map(|(name, min, max, value)| {
+            let value = value.filter(|value| !(min..=max).contains(value))?;
+            Some(InvalidSetting::OutOfRange { name, min, max, value })
+        });
+        let texts = [
+            ("save_hotkey", Some(&self.save_hotkey)),
+            // An empty name would match every adapter.
+            ("capture_adapter", self.capture_adapter.as_ref()),
+        ];
+        let empty = texts.into_iter().filter_map(|(name, text)| {
+            text.filter(|text| text.trim().is_empty()).map(|_| InvalidSetting::Empty { name })
+        });
+        out_of_range.chain(empty).collect()
+    }
+
+    /// Whether changing to `new` starts a new buffer. The segments of one buffer all
+    /// have the same format, and are in one folder. The other settings apply while
+    /// recording goes on.
+    pub fn needs_new_buffer(&self, new: &Self) -> bool {
+        let applied = Self {
+            buffer_seconds: new.buffer_seconds,
+            max_disk_gb: new.max_disk_gb,
+            clips_folder: new.clips_folder.clone(),
+            hotkey_save_seconds: new.hotkey_save_seconds,
+            save_hotkey: new.save_hotkey.clone(),
+            ..self.clone()
+        };
+        applied != *new
     }
 
     pub fn keyframe_interval(&self) -> Ticks {
@@ -180,11 +203,12 @@ impl OutputScale {
     }
 }
 
-fn in_range(name: &'static str, min: u32, max: u32, value: u32) -> Result<(), InvalidSetting> {
-    if (min..=max).contains(&value) {
-        Ok(())
-    } else {
-        Err(InvalidSetting::OutOfRange { name, min, max, value })
+impl InvalidSetting {
+    /// The setting's name in the file.
+    pub fn name(&self) -> &'static str {
+        match self {
+            Self::OutOfRange { name, .. } | Self::Empty { name } => name,
+        }
     }
 }
 
@@ -253,5 +277,43 @@ mod tests {
     fn custom_bitrate_replaces_the_preset_limit() {
         let settings = Settings { custom_bitrate_mbps: Some(50), ..Settings::default() };
         assert_eq!(settings.max_bitrate(FULL_HD), 50_000_000);
+    }
+
+    #[test]
+    fn lists_every_problem() {
+        let settings = Settings {
+            buffer_seconds: 5,
+            max_disk_gb: Some(0),
+            save_hotkey: String::new(),
+            ..Settings::default()
+        };
+        let names: Vec<_> = settings.problems().iter().map(InvalidSetting::name).collect();
+        assert_eq!(names, ["buffer_seconds", "max_disk_gb", "save_hotkey"]);
+    }
+
+    #[test]
+    fn only_what_changes_the_video_or_its_folder_needs_a_new_buffer() {
+        let now = Settings::default();
+        let live = Settings {
+            buffer_seconds: 60,
+            max_disk_gb: Some(3),
+            clips_folder: Some("clips".into()),
+            hotkey_save_seconds: 10,
+            save_hotkey: "F9".to_owned(),
+            ..now.clone()
+        };
+        assert!(!now.needs_new_buffer(&live));
+        let restarting = [
+            Settings { quality: Quality::Low, ..live.clone() },
+            Settings { custom_bitrate_mbps: Some(9), ..live.clone() },
+            Settings { codec: Codec::Hevc, ..live.clone() },
+            Settings { output_scale: OutputScale::Half, ..live.clone() },
+            Settings { keyframe_interval_ms: 500, ..live.clone() },
+            Settings { frame_rate_cap: FrameRateCap::Fps60, ..live.clone() },
+            Settings { buffer_folder: Some("buffer".into()), ..live.clone() },
+            Settings { capture_cursor: true, ..live.clone() },
+            Settings { capture_adapter: Some("Arc".to_owned()), ..live },
+        ];
+        assert!(restarting.iter().all(|new| now.needs_new_buffer(new)));
     }
 }

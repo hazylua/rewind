@@ -316,9 +316,27 @@ still loading its own group has to wait for that first, and took up to 212 ms.
 - **Files with reordered frames (B-frames) are refused** with a message. rewind never
   writes them, and stepping relies on frames being stored in the order they are shown.
 - **Below 1024 points the sidebar is a drawer** behind a Menu button, as in SELF.
-  Settings joins it in milestone 6.
+  Settings joined it in milestone 6.
 
 Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor for 45 s: 5,551 frames,
 none lost. Playing a clip while recording took 6% of all cores. 120 steps in the clip
 with the key held took 18.1 ms (median), 21.6 ms (p95) and at most 42.5 ms from the
 key press to the picture on screen.
+
+## Milestone 6 decisions
+
+- **Settings apply together**, with Apply, so that several changes ask once. What is
+  wrong is said beside each field while typing, and nothing applies until it's right.
+- **Length, disk limit, clips folder, hotkey and what it saves apply live.** All
+  others change the format of the video or where it is, and start a new buffer.
+- **A new buffer is a new session**: recorder, review threads, timeline and marks are
+  all replaced, because segments are numbered from zero again. The new one starts
+  once nothing has the old one's files open.
+- **"Save current buffer" comes before everything else.** If saving fails, the buffer
+  and the settings stay as they were. While the game isn't on screen, the dialog only
+  says so, since a new buffer couldn't start.
+- **After an error, recording can start again** from the settings, with or without
+  changes. That way a wrong adapter name can be corrected in the window.
+- **Saving the settings file replaces it**, through a second file and a rename.
+  Comments in it are lost.
+- **There is no sound setting yet**, because there is no sound until milestone 7.

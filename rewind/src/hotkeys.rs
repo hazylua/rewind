@@ -15,6 +15,11 @@ pub struct Hotkey {
     _manager: GlobalHotKeyManager,
 }
 
+/// Whether `keys` is a hotkey, without trying whether it's free.
+pub fn is_valid(keys: &str) -> bool {
+    keys.parse::<HotKey>().is_ok()
+}
+
 /// Calls `on_press` whenever `keys` is pressed, whichever window has the focus.
 /// This thread has to handle its window messages for that. There can be only one
 /// hotkey at a time.
@@ -44,7 +49,8 @@ mod tests {
     #[test]
     fn understands_the_default_and_names_a_bad_hotkey() {
         let default = rewind_core::settings::Settings::default().save_hotkey;
-        assert!(default.parse::<HotKey>().is_ok());
+        assert!(is_valid(&default));
+        assert!(!is_valid("Ctrl+Nonsense"));
         let error = register("Ctrl+Nonsense", || {}).err().unwrap();
         assert!(error.to_string().contains("Ctrl+Nonsense"), "{error}");
     }

@@ -24,12 +24,29 @@ pub enum Message {
     /// Everything recorded before the last request to cut is in closed segments.
     UpToDate,
     SaveClip,
+    /// Save everything that is in the buffer. `Status::saved_buffer` answers it.
+    SaveBuffer,
+    Limit(Limits),
     /// Save what was recorded in a range to a file.
     Export((Ticks, Ticks), PathBuf),
     /// Keep what is being looked at, instead of the range before.
     Hold(Option<(Ticks, Ticks)>),
-    ClipFinished(Lease, Result<PathBuf, ClipError>),
+    ClipFinished {
+        lease: Lease,
+        whole: bool,
+        result: Result<PathBuf, ClipError>,
+    },
     Stop,
+}
+
+/// The settings that apply while recording goes on.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub length: Ticks,
+    pub max_bytes: u64,
+    pub clips_folder: PathBuf,
+    /// How much the hotkey saves.
+    pub clip_length: Ticks,
 }
 
 /// How often to try again to delete files that were open.
@@ -44,8 +61,7 @@ pub struct Keeper {
     pub ring: Ring,
     pub folder: Arc<BufferFolder>,
     pub formats: StreamFormats,
-    pub clips_folder: PathBuf,
-    pub clip_length: Ticks,
+    pub limits: Limits,
     /// Names the clips.
     pub title: String,
     pub cut_requested: Arc<AtomicBool>,
@@ -68,6 +84,8 @@ pub struct Kept {
 struct Work {
     /// When to save even without the newest frames.
     save_by: Option<Instant>,
+    /// Whether that is the whole buffer.
+    save_all: bool,
     saving: usize,
     /// On what the window shows.
     held: Option<Lease>,
@@ -90,10 +108,15 @@ impl Keeper {
                 Ok(Message::Closed(id, index)) => self.add(id, index, &mut work)?,
                 Ok(Message::UpToDate) => self.save_requested_clip(&mut work)?,
                 Ok(Message::SaveClip) => self.request_clip(&mut work),
+                Ok(Message::SaveBuffer) => {
+                    work.save_all = true;
+                    self.request_clip(&mut work);
+                }
+                Ok(Message::Limit(limits)) => self.limit(limits, &mut work),
                 Ok(Message::Export(range, path)) => self.export(range, path, &mut work)?,
                 Ok(Message::Hold(range)) => self.hold(range, &mut work),
-                Ok(Message::ClipFinished(lease, result)) => {
-                    self.finish_clip(lease, result, &mut work);
+                Ok(Message::ClipFinished { lease, whole, result }) => {
+                    self.finish_clip(lease, whole, result, &mut work);
                 }
                 Ok(Message::Stop) => {
                     stopping = true;
@@ -129,6 +152,15 @@ impl Keeper {
         let evicted = self.ring.push(segment);
         self.delete(evicted, work);
         Ok(())
+    }
+
+    fn limit(&mut self, limits: Limits, work: &mut Work) {
+        tracing::info!(?limits, "the settings changed");
+        let evicted = self.ring.set_length(limits.length);
+        self.delete(evicted, work);
+        let evicted = self.ring.set_max_bytes(limits.max_bytes);
+        self.delete(evicted, work);
+        self.limits = limits;
     }
 
     fn delete(&mut self, evicted: Evicted, work: &mut Work) {
@@ -191,19 +223,22 @@ impl Keeper {
         }
     }
 
-    /// Saves the last `clip_length`.
+    /// Saves the last `clip_length`, or everything.
     fn save_requested_clip(&mut self, work: &mut Work) -> io::Result<()> {
         if work.save_by.take().is_none() {
             return Ok(());
         }
+        let whole = std::mem::take(&mut work.save_all);
         let to = self.ring.segments().next_back().map_or(Ticks(0), |newest| newest.index.end);
-        let Some(range) = snap_outward(self.ring.segments(), to - self.clip_length, to) else {
+        let oldest = self.ring.segments().next().map_or(Ticks(0), |oldest| oldest.index.start);
+        let from = if whole { oldest } else { to - self.limits.clip_length };
+        let Some(range) = snap_outward(self.ring.segments(), from, to) else {
             tracing::warn!("there is nothing to save yet");
-            self.view.set_clip(Err("there is nothing to save yet".to_owned()));
+            self.view.set_clip(whole, Err("there is nothing to save yet".to_owned()));
             return Ok(());
         };
-        let (folder, title) = (self.clips_folder.clone(), self.title.clone());
-        self.save(range, work, move |clip| clip::save(clip, &folder, &title))
+        let (folder, title) = (self.limits.clips_folder.clone(), self.title.clone());
+        self.save(range, whole, work, move |clip| clip::save(clip, &folder, &title))
     }
 
     fn export(
@@ -216,10 +251,10 @@ impl Keeper {
         let Some(range) = range.filter(|range| range.start <= from && range.end >= to) else {
             let error = "part of the selection isn't in the buffer any more";
             tracing::warn!("{error}");
-            self.view.set_clip(Err(error.to_owned()));
+            self.view.set_clip(false, Err(error.to_owned()));
             return Ok(());
         };
-        self.save(range, work, move |clip| clip::save_as(clip, &path).map(|()| path))
+        self.save(range, false, work, move |clip| clip::save_as(clip, &path).map(|()| path))
     }
 
     /// Runs `write` on a thread of its own, since copying a long clip takes longer
@@ -227,6 +262,7 @@ impl Keeper {
     fn save(
         &mut self,
         range: ClipRange,
+        whole: bool,
         work: &mut Work,
         write: impl FnOnce(&Clip) -> Result<PathBuf, ClipError> + Send + 'static,
     ) -> io::Result<()> {
@@ -246,23 +282,29 @@ impl Keeper {
         thread::Builder::new().name("save clip".to_owned()).spawn(move || {
             let result = write(&clip);
             // This thread waits for every clip, so it only fails after an error.
-            let _delivered = sender.send(Message::ClipFinished(lease, result));
+            let _delivered = sender.send(Message::ClipFinished { lease, whole, result });
         })?;
         work.saving += 1;
         Ok(())
     }
 
-    fn finish_clip(&mut self, lease: Lease, result: Result<PathBuf, ClipError>, work: &mut Work) {
+    fn finish_clip(
+        &mut self,
+        lease: Lease,
+        whole: bool,
+        result: Result<PathBuf, ClipError>,
+        work: &mut Work,
+    ) {
         work.saving -= 1;
         match result {
             Ok(path) => {
                 tracing::info!(path = %path.display(), "saved a clip");
-                self.view.set_clip(Ok(path.clone()));
+                self.view.set_clip(whole, Ok(path.clone()));
                 work.clips.push(path);
             }
             Err(error) => {
                 tracing::error!(%error, "couldn't save the clip");
-                self.view.set_clip(Err(error.to_string()));
+                self.view.set_clip(whole, Err(error.to_string()));
             }
         }
         let evicted = self.ring.release(lease);
@@ -279,6 +321,15 @@ mod tests {
     use super::*;
     use crate::buffer::test_segments::{encode_video, write_segments};
     use crate::encode::SilentAudio;
+
+    fn limits(path: &Path, seconds: i64) -> Limits {
+        Limits {
+            length: Ticks::from_seconds(seconds),
+            max_bytes: u64::MAX,
+            clips_folder: path.join("clips"),
+            clip_length: Ticks::from_seconds(1),
+        }
+    }
 
     /// Runs a keeper that has five seconds recorded until it has carried out
     /// `requests`, and returns what it kept and what it says about the last clip.
@@ -307,8 +358,7 @@ mod tests {
             ring,
             folder,
             formats,
-            clips_folder: path.join("clips"),
-            clip_length: Ticks::from_seconds(1),
+            limits: limits(path, 60),
             title: "test".to_owned(),
             cut_requested: Arc::default(),
             view: Arc::clone(&view),
@@ -351,6 +401,32 @@ mod tests {
         let (_, kept, clip) = carry_out(&path, vec![Message::Export(range, file.clone())]);
         assert!(clip.unwrap().unwrap_err().contains("selection"));
         assert!(kept.clips.is_empty() && !file.exists());
+        fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn a_shorter_length_applies_at_once_and_deletes_the_files() {
+        let path = std::env::temp_dir().join(format!("rewind-limit-{}", std::process::id()));
+        let (segments, kept, _) = carry_out(&path, vec![Message::Limit(limits(&path, 2))]);
+        assert!(kept.segments < segments.len(), "{} of {}", kept.segments, segments.len());
+        let is_segment = |name: &str| name.ends_with(".ts");
+        let files = fs::read_dir(&path).unwrap();
+        let left =
+            files.filter(|file| is_segment(file.as_ref().unwrap().file_name().to_str().unwrap()));
+        assert_eq!(left.count(), kept.segments);
+        fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn saves_the_whole_buffer() {
+        let path = std::env::temp_dir().join(format!("rewind-whole-{}", std::process::id()));
+        // Nobody encodes here, so stopping is what carries out the request.
+        let (segments, kept, clip) = carry_out(&path, vec![Message::SaveBuffer]);
+        let file = clip.unwrap().unwrap();
+        assert_eq!(kept.clips, std::slice::from_ref(&file));
+        let frames = crate::frame_check::read_frames(&file).unwrap();
+        let recorded: usize = segments.iter().map(|segment| segment.index.frames.len()).sum();
+        assert_eq!(frames.len(), recorded);
         fs::remove_dir_all(&path).unwrap();
     }
 }

@@ -1,22 +1,28 @@
 //! SELF's components as egui widgets.
 
 mod button;
+mod dialog;
 mod dot;
+mod form;
 mod frame;
 mod nav_item;
 mod notice;
+mod segmented;
 mod sidebar;
 mod work_area;
 
 pub use button::{Button, Variant};
+pub use dialog::dialog;
 pub use dot::dot;
+pub use form::{checkbox, field, fieldset, text_input};
 pub use frame::{footer, header, main_area};
 pub use nav_item::NavItem;
 pub use notice::notice;
+pub use segmented::segmented;
 pub use sidebar::{has_sidebar, sidebar};
 pub use work_area::{hatch, work_area};
 
-use egui::Color32;
+use egui::{Color32, Response};
 
 use crate::tokens::Colors;
 
@@ -27,6 +33,13 @@ pub enum Tone {
     Success,
     Warning,
     Danger,
+}
+
+/// Scrolls to a widget that was reached with the Tab key.
+fn reveal(response: &Response) {
+    if response.gained_focus() {
+        response.scroll_to_me(None);
+    }
 }
 
 impl Tone {

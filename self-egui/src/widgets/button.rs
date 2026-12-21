@@ -9,6 +9,8 @@ pub enum Variant {
     /// The main action of a region: one at most.
     Primary,
     Secondary,
+    /// Destroys something, after a confirmation.
+    Danger,
     /// A quiet action in a band.
     Ghost,
 }
@@ -43,6 +45,7 @@ impl Widget for Button<'_> {
             WidgetInfo::selected(Role::Button, ui.is_enabled(), self.selected, self.label)
         });
 
+        super::reveal(&response);
         let hovered = response.hovered();
         let (fill, border, text) = match self.variant {
             Variant::Primary => {
@@ -53,6 +56,11 @@ impl Widget for Button<'_> {
                 let strong = hovered || response.has_focus();
                 let border = if strong { colors.border_strong } else { colors.border };
                 (colors.surface_2, border, colors.text)
+            }
+            Variant::Danger => {
+                let hover = theme::mix(colors.danger, colors.text, 0.12);
+                let fill = if hovered { hover } else { colors.danger };
+                (fill, Color32::TRANSPARENT, colors.surface)
             }
             Variant::Ghost => {
                 let fill = if hovered { colors.surface_2 } else { Color32::TRANSPARENT };

@@ -45,6 +45,10 @@ In the window:
 
 These settings are for the buffer: `buffer_seconds`, `hotkey_save_seconds`, `save_hotkey`, `buffer_folder`, `clips_folder` and `max_disk_gb`. See below for the settings file.
 
+### Settings
+
+Settings in the sidebar changes everything in the settings file except `audio`, which has no effect until sound is recorded. It shows how much disk space the buffer takes at most. The length, the disk limit, the clips folder and the hotkey apply without stopping. The other settings start a new buffer, and rewind asks first whether to save the current one as a clip. Applying rewrites the settings file, without the comments that were in it.
+
 ## Record a window to one file
 
 ```powershell

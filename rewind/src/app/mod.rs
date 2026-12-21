@@ -2,47 +2,46 @@
 
 mod clips;
 mod selection;
+mod session;
+mod settings;
 mod timeline;
 mod viewer;
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, PoisonError};
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, PoisonError, Weak};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail};
-use crossbeam_channel::{Receiver, Sender};
+use crossbeam_channel::{Receiver, bounded};
 use eframe::egui::{self, Key, ViewportCommand};
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
 use rewind_core::settings::Settings;
-use rewind_core::timeline::recorded;
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dot, footer, has_sidebar, header, main_area, notice, sidebar,
+    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, notice,
+    sidebar, work_area,
 };
 
-use crate::buffer::{self, BufferView, Recording, Report, Segments, Status};
-use crate::capture;
+use crate::buffer::{self, BufferFolder, Change, Recording, Report, Segments, Status};
 use crate::review::{Command, Playback, Review};
+use crate::{capture, config};
 use clips::Clips;
-use selection::Marks;
-use timeline::Timeline;
-use viewer::{Showing, Viewer};
+use session::{Outcome, Session, Start};
+use settings::{SettingsScreen, Situation};
 
 /// How often a window with nothing going on looks whether it is still visible.
 const LOOK: Duration = Duration::from_millis(500);
 
-/// What the recorder returns in the end. `None` until then.
-type Outcome = Arc<Mutex<Option<anyhow::Result<Report>>>>;
-
 /// Records `window` until something arrives on `stop`, and shows the buffer in a
-/// window of its own meanwhile.
+/// window of its own meanwhile. Changed settings are saved to `config`.
 pub fn run(
-    settings: &Settings,
+    settings: Settings,
+    config: Option<PathBuf>,
     window: &str,
     duration: Option<Duration>,
-    stop: (Sender<()>, Receiver<()>),
+    stop: Receiver<()>,
 ) -> anyhow::Result<Report> {
     // Said right away in the terminal, instead of in a window without content.
     capture::find_window(window)?;
@@ -59,40 +58,31 @@ pub fn run(
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);
 
     let outcome = Outcome::default();
-    let (settings, window) = (settings.clone(), window.to_owned());
-    let result = Arc::clone(&outcome);
-    let (stop, stopped) = stop;
+    let (window, result) = (window.to_owned(), Arc::clone(&outcome));
     eframe::run_native(
         "rewind",
         options,
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
             theme::install(ctx);
-            let repaint = {
-                let ctx = ctx.clone();
-                move || ctx.request_repaint()
-            };
-            let view = Arc::new(BufferView::new(repaint.clone()));
-            let review = Review::start(&view, repaint)?;
-            review.send(Command::Live);
             let clips_folder = buffer::clips_folder(&settings)?;
-            let save_label = format!("Save last {} s", settings.hotkey_save_seconds);
-            let recorder = Recorder::start(settings, window, duration, stopped, &view, result)?;
-            Ok(Box::new(App {
-                view,
-                review,
-                recorder: Some(recorder),
-                stop,
-                save_label,
+            let mut app = App {
                 page: Page::Buffer,
                 menu_open: false,
                 clips: Clips::new(ctx, clips_folder.clone())?,
-                visible: false,
-                viewer: Viewer::default(),
-                timeline: Timeline::default(),
-                marks: Marks::default(),
+                screen: SettingsScreen::new(&settings),
+                session: None,
+                renewal: None,
+                settings,
+                config,
                 clips_folder,
-            }))
+                window,
+                end: duration.map(|duration| Instant::now() + duration),
+                stop,
+                outcome: result,
+            };
+            app.start_session(ctx)?;
+            Ok(Box::new(app))
         }),
     )
     // The error isn't `Send`, which `anyhow` needs.
@@ -105,34 +95,11 @@ pub fn run(
     }
 }
 
-/// The recorder needs a thread with a message loop of its own. The hotkey then
-/// works whatever the window is doing.
-struct Recorder(JoinHandle<()>);
-
-impl Recorder {
-    fn start(
-        settings: Settings,
-        window: String,
-        duration: Option<Duration>,
-        stop: Receiver<()>,
-        view: &Arc<BufferView>,
-        outcome: Outcome,
-    ) -> std::io::Result<Self> {
-        let view = Arc::clone(view);
-        let record = move || {
-            let result = buffer::run(&settings, &window, duration, &stop, &view);
-            let error = result.as_ref().err().map(|error| format!("Recording stopped: {error:#}"));
-            *outcome.lock().unwrap_or_else(PoisonError::into_inner) = Some(result);
-            view.finish(error);
-        };
-        thread::Builder::new().name("recorder".to_owned()).spawn(record).map(Self)
-    }
-}
-
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Page {
     Buffer,
     Clips,
+    Settings,
 }
 
 struct App {
@@ -140,30 +107,55 @@ struct App {
     /// The sidebar of a narrow window lies over the content.
     menu_open: bool,
     clips: Clips,
-    view: Arc<BufferView>,
-    review: Review,
-    /// `None` once the window is closing.
-    recorder: Option<Recorder>,
-    stop: Sender<()>,
-    save_label: String,
-    /// Whether the buffer is on screen.
-    visible: bool,
-    viewer: Viewer,
-    timeline: Timeline,
-    marks: Marks,
+    screen: SettingsScreen,
+    /// `None` between two buffers, and once the window is closing.
+    session: Option<Session>,
+    renewal: Option<Renewal>,
+
+    /// The settings in use.
+    settings: Settings,
+    config: Option<PathBuf>,
     clips_folder: PathBuf,
+    /// The title of the window to record, or a part of it.
+    window: String,
+    end: Option<Instant>,
+    stop: Receiver<()>,
+    outcome: Outcome,
+}
+
+/// On the way to a new buffer with other settings.
+struct Renewal {
+    settings: Settings,
+    step: Step,
+}
+
+enum Step {
+    /// The user decides what happens to the current buffer.
+    Asking,
+    Saving,
+    Stopping,
+    /// Until nothing has the old buffer's files open.
+    Emptying(Weak<BufferFolder>),
+}
+
+/// What happens to the current buffer.
+enum Decision {
+    Keep,
+    Discard,
+    Save,
 }
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        let status = self.view.status();
+        self.renew(ctx);
+        let recording = self.session.as_ref().map(|session| session.view.status().recording);
+        let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));
         // After an error the window stays, to say what went wrong.
-        if status.recording == Recording::Stopped {
+        if recording == Some(Recording::Stopped) && self.renewal.is_none() {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         let (minimized, closing) =
             ctx.input(|input| (input.viewport().minimized, input.viewport().close_requested()));
-        let ended = matches!(status.recording, Recording::Stopped | Recording::Failed);
         if closing && !ended {
             // There is no tray icon to bring a hidden window back with yet.
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
@@ -174,19 +166,23 @@ impl eframe::App for App {
             self.clips.update();
         }
         self.clips.set_visible(on_screen && self.page == Page::Clips);
-        let visible = on_screen && self.page == Page::Buffer;
-        if visible != self.visible {
-            self.visible = visible;
-            self.review.send(Command::SetVisible(visible));
+        if let Some(session) = &mut self.session {
+            session.set_visible(on_screen && self.page == Page::Buffer);
         }
         ctx.request_repaint_after(LOOK);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
-        let (status, segments) = (self.view.status(), self.view.segments());
-        self.marks.finish_asking(&self.view);
+        let (status, segments) = match &mut self.session {
+            Some(session) => {
+                session.marks.finish_asking(&session.view);
+                (session.view.status(), session.view.segments())
+            }
+            None => Default::default(),
+        };
         let title = match self.page {
             Page::Clips => "Clips",
+            Page::Settings => "Settings",
             Page::Buffer if status.title.is_empty() => "Buffer",
             Page::Buffer => &status.title,
         };
@@ -195,68 +191,239 @@ impl eframe::App for App {
         self.show_sidebar(ui, &status);
         main_area(ui, |ui| {
             for (index, problem) in status.problems.iter().enumerate() {
-                if notice(ui, Tone::Danger, problem) {
-                    self.view.close_problem(index);
+                if notice(ui, Tone::Danger, problem)
+                    && let Some(session) = &self.session
+                {
+                    session.view.close_problem(index);
                 }
             }
-            match self.page {
-                Page::Buffer => self.show_buffer(ui, frame, &status, &segments),
-                Page::Clips => {
+            match (self.page, &mut self.session) {
+                (Page::Buffer, Some(session)) => {
+                    handle_keys(ui, &session.review);
+                    session.show(ui, frame, &self.clips_folder);
+                }
+                (Page::Buffer, None) => {
+                    work_area(ui, ui.available_rect_before_wrap(), "A new buffer is starting.");
+                }
+                (Page::Clips, _) => {
                     if let Some(review) = self.clips.review() {
                         handle_keys(ui, review);
                     }
                     self.clips.show(ui);
                 }
+                (Page::Settings, _) => {
+                    let situation = Situation {
+                        current: &self.settings,
+                        captured: status.captured,
+                        failed: status.recording == Recording::Failed,
+                    };
+                    // While a new buffer starts, there is nothing to apply them to.
+                    let enabled = self.renewal.is_none();
+                    let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation);
+                    if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
+                        self.apply(ui.ctx(), settings, &status, &segments);
+                    }
+                }
             }
         });
+        if matches!(&self.renewal, Some(Renewal { step: Step::Asking, .. })) {
+            self.ask_about_buffer(ui, &status, &segments);
+        }
     }
 
     fn on_exit(&mut self) {
-        // Fails if the recorder has ended by itself.
-        let _delivered = self.stop.try_send(());
-        if let Some(Recorder(thread)) = self.recorder.take()
-            && thread.join().is_err()
-        {
-            tracing::error!("the recorder crashed");
+        if let Some(session) = self.session.take() {
+            session.end();
         }
     }
 }
 
 impl App {
-    fn show_buffer(
+    fn start_session(&mut self, ctx: &egui::Context) -> std::io::Result<()> {
+        let start = Start {
+            settings: self.settings.clone(),
+            window: self.window.clone(),
+            duration: self.end.map(|end| end.saturating_duration_since(Instant::now())),
+            stop: self.stop.clone(),
+            outcome: Arc::clone(&self.outcome),
+        };
+        self.session = Some(Session::start(ctx, start)?);
+        Ok(())
+    }
+
+    fn apply(
         &mut self,
-        ui: &mut egui::Ui,
-        frame: &eframe::Frame,
+        ctx: &egui::Context,
+        settings: Settings,
         status: &Status,
         segments: &Segments,
     ) {
-        handle_keys(ui, &self.review);
-        let screen = self.review.screen();
-        self.review.thumbnails.update();
-        let span = recorded(segments);
-        // The timeline takes what it needs at the bottom, the picture the rest.
-        ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-            self.marks.show(ui, frame, segments, &screen, &self.clips_folder, &self.view);
-            self.marks.keep(segments, &self.review);
-            let selection = Some(&mut self.marks.selection);
-            self.timeline.show(ui, segments, &screen, &self.review, selection);
-            let showing = Showing::Buffer(status.recording);
-            self.viewer.show(ui, &screen, &self.review, span, showing);
-        });
+        let failed = status.recording == Recording::Failed;
+        if failed || self.settings.needs_new_buffer(&settings) {
+            let step = if segments.is_empty() { Step::Stopping } else { Step::Asking };
+            self.renewal = Some(Renewal { settings, step });
+        } else {
+            self.use_settings(ctx, settings.clone());
+            if let Some(session) = &self.session {
+                session.change(Change::Settings(Box::new(settings)));
+            }
+        }
+    }
+
+    /// Makes `settings` the current ones and saves them.
+    fn use_settings(&mut self, ctx: &egui::Context, settings: Settings) {
+        let saved = match &self.config {
+            Some(path) => config::save(path, &settings).map_err(|error| error.to_string()),
+            None => Err("there is no folder for the settings file".to_owned()),
+        };
+        self.screen = SettingsScreen::new(&settings);
+        if let Err(error) = saved {
+            tracing::error!(error, "can't save the settings");
+            self.screen.problem = Some(format!(
+                "The settings are in use, but the next start won't have them: {error}"
+            ));
+        }
+        if let Err(error) = self.follow_clips_folder(ctx, &settings) {
+            tracing::error!(%error, "can't list the clips");
+            self.screen.problem = Some(format!("The new clips folder can't be listed: {error}"));
+        }
+        self.settings = settings;
+    }
+
+    fn follow_clips_folder(
+        &mut self,
+        ctx: &egui::Context,
+        settings: &Settings,
+    ) -> anyhow::Result<()> {
+        let folder = buffer::clips_folder(settings)?;
+        if folder != self.clips_folder {
+            // An open clip was from the old folder.
+            self.clips = Clips::new(ctx, folder.clone())?;
+            self.clips_folder = folder;
+        }
+        Ok(())
+    }
+
+    /// Takes the next step towards a new buffer once the one before is done.
+    fn renew(&mut self, ctx: &egui::Context) {
+        let Some(renewal) = &mut self.renewal else { return };
+        match (&renewal.step, &self.session) {
+            (Step::Saving, Some(session)) => match session.view.status().saved_buffer {
+                Some(Ok(_)) => renewal.step = Step::Stopping,
+                Some(Err(error)) => {
+                    self.screen.problem = Some(format!(
+                        "The buffer couldn't be saved, so nothing was changed: {error}"
+                    ));
+                    self.renewal = None;
+                }
+                None => {}
+            },
+            (Step::Stopping, Some(session)) => {
+                let title = session.view.status().title;
+                if !title.is_empty() {
+                    // More exact than what the user typed.
+                    self.window = title;
+                }
+                let settings = renewal.settings.clone();
+                if let Some(session) = self.session.take() {
+                    renewal.step = Step::Emptying(session.end());
+                }
+                self.use_settings(ctx, settings);
+                ctx.request_repaint();
+            }
+            (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
+                self.renewal = None;
+                if let Err(error) = self.start_session(ctx) {
+                    self.screen.problem = Some(format!("Recording can't start: {error}"));
+                }
+            }
+            (Step::Emptying(_), _) => ctx.request_repaint_after(Duration::from_millis(10)),
+            _ => {}
+        }
+    }
+
+    fn ask_about_buffer(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
+        let can_save = status.recording == Recording::Running;
+        // Without a picture of the game a new buffer can't start.
+        let can_start = can_save || status.recording == Recording::Failed;
+        let decision = dialog(
+            ui,
+            "Start a new buffer?",
+            |ui| {
+                let length = duration_text(recorded_seconds(segments));
+                ui.label(if can_save {
+                    format!(
+                        "The new settings need a new buffer. The current one has {length}, \
+                         which is deleted unless you save it as a clip first."
+                    )
+                } else if can_start {
+                    format!(
+                        "Recording starts again with a new buffer. The current one has \
+                         {length}, which is deleted."
+                    )
+                } else {
+                    "The new settings need a new buffer, and that needs the game's window on \
+                     screen. Open the game, then apply the settings again."
+                        .to_owned()
+                });
+            },
+            |ui| {
+                let mut decision = None;
+                let mut offer = |variant, label, choice| {
+                    if ui.add(Button::new(variant, label)).clicked() {
+                        decision = Some(choice);
+                    }
+                };
+                if can_save {
+                    offer(Variant::Primary, "Save current buffer", Decision::Save);
+                }
+                if can_start {
+                    offer(Variant::Danger, "Discard", Decision::Discard);
+                }
+                offer(Variant::Secondary, "Cancel", Decision::Keep);
+                decision
+            },
+        );
+        let Some(renewal) = &mut self.renewal else { return };
+        match decision {
+            // Left with Escape.
+            None | Some(Some(Decision::Keep)) => self.renewal = None,
+            Some(Some(Decision::Discard)) => renewal.step = Step::Stopping,
+            Some(Some(Decision::Save)) => {
+                if self.session.as_ref().is_some_and(|session| session.view.save_buffer()) {
+                    renewal.step = Step::Saving;
+                } else {
+                    self.renewal = None;
+                    let busy = "Nothing was changed: the buffer is busy. Try again.";
+                    self.screen.problem = Some(busy.to_owned());
+                }
+            }
+            Some(None) => {}
+        }
+        ui.ctx().request_repaint();
     }
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status) {
-        let game = if status.title.is_empty() { "Starting" } else { &status.title };
+        let game = match status.recording {
+            Recording::Failed => "Not recording",
+            _ if status.title.is_empty() => "Starting",
+            _ => &status.title,
+        };
         let clips = match self.clips.count() {
             1 => "1 clip".to_owned(),
             count => format!("{count} clips"),
         };
         let mut chosen = None;
         sidebar(ui, &mut self.menu_open, |ui| {
-            for (page, name, meta) in
-                [(Page::Buffer, "Buffer", game), (Page::Clips, "Clips", &clips)]
-            {
-                let item = NavItem::new(name).meta(meta).selected(self.page == page);
+            for (page, name, meta) in [
+                (Page::Buffer, "Buffer", Some(game)),
+                (Page::Clips, "Clips", Some(&*clips)),
+                (Page::Settings, "Settings", None),
+            ] {
+                let mut item = NavItem::new(name).selected(self.page == page);
+                if let Some(meta) = meta {
+                    item = item.meta(meta);
+                }
                 if ui.add(item).clicked() {
                     chosen = Some(page);
                 }
@@ -275,21 +442,45 @@ impl App {
             self.menu_open = true;
         }
         if ui.add(Button::new(Variant::Ghost, "Stop and quit")).clicked() {
-            // Full means that it was pressed before.
-            let _delivered = self.stop.try_send(());
-            if status.recording == Recording::Failed {
-                ui.ctx().send_viewport_cmd(ViewportCommand::Close);
+            self.renewal = None;
+            match &self.session {
+                Some(session) if status.recording != Recording::Failed => {
+                    session.change(Change::Stop);
+                }
+                _ => ui.ctx().send_viewport_cmd(ViewportCommand::Close),
             }
         }
         let can_save = matches!(
             status.recording,
             Recording::Running | Recording::Paused | Recording::TargetLost
         );
-        let save = Button::new(Variant::Primary, &self.save_label);
-        if ui.add_enabled(can_save, save).clicked() && !self.view.save_clip() {
-            self.view.add_problem("The clip wasn't saved: the buffer is busy. Try again.".into());
+        let label = format!("Save last {} s", self.settings.hotkey_save_seconds);
+        let save = Button::new(Variant::Primary, &label);
+        if ui.add_enabled(can_save, save).clicked()
+            && let Some(session) = &self.session
+            && !session.view.save_clip()
+        {
+            let busy = "The clip wasn't saved: the buffer is busy. Try again.";
+            session.view.add_problem(busy.to_owned());
         }
     }
+}
+
+/// Opens a file dialog on a thread of its own, so that the window goes on. The
+/// answer is nothing if the dialog is cancelled.
+fn ask_for_path(
+    ctx: &egui::Context,
+    ask: impl FnOnce() -> Option<PathBuf> + Send + 'static,
+) -> std::io::Result<Receiver<Option<PathBuf>>> {
+    let (sender, answer) = bounded(1);
+    let ctx = ctx.clone();
+    let ask = move || {
+        // Fails if the window has closed in the meantime.
+        let _delivered = sender.send(ask());
+        ctx.request_repaint();
+    };
+    thread::Builder::new().name("file dialog".to_owned()).spawn(ask)?;
+    Ok(answer)
 }
 
 /// The keys for playing, for the buffer or a clip.
@@ -339,16 +530,9 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Recording::Failed => (Tone::Danger, "Recording failed"),
     };
     dot(ui, tone, word);
-    let seconds: f64 =
-        segments.iter().map(|segment| segment.index.duration().as_millis_f64() / 1000.0).sum();
     let bytes: u64 = segments.iter().map(|segment| segment.bytes).sum();
-    let whole = seconds as u64;
-    ui.label(format!(
-        "{}:{:02} in the buffer, {:.0} MB",
-        whole / 60,
-        whole % 60,
-        bytes as f64 / 1e6
-    ));
+    let length = duration_text(recorded_seconds(segments));
+    ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
     match &status.clip {
         Some(Ok(path)) => {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
@@ -360,6 +544,16 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         }
         None => {}
     }
+}
+
+fn recorded_seconds(segments: &Segments) -> u64 {
+    let milliseconds: f64 =
+        segments.iter().map(|segment| segment.index.duration().as_millis_f64()).sum();
+    (milliseconds / 1000.0) as u64
+}
+
+fn duration_text(seconds: u64) -> String {
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 #[cfg(test)]
