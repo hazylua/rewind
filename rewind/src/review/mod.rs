@@ -13,6 +13,7 @@ use std::{io, thread};
 use crossbeam_channel::{Sender, unbounded};
 use rewind_core::placement::Size;
 use rewind_core::time::Ticks;
+use rewind_core::timeline::Span;
 
 use crate::buffer::BufferView;
 use player::Player;
@@ -54,6 +55,8 @@ pub enum Command {
     Live,
     /// The most pixels the window has room for.
     Resize(Size),
+    /// Keeps this part of the buffer instead of what is around the playhead.
+    Keep(Option<Span>),
     /// Hidden, the window needs no pictures and holds on to no segments.
     SetVisible(bool),
 }

@@ -11,6 +11,8 @@ use rewind::frame_check::{RecordedFrame, read_frames};
 use rewind_core::frame_sequence::{Fault, faults};
 
 fn main() -> anyhow::Result<()> {
+    // Its errors have no text otherwise.
+    ffmpeg_next::init()?;
     let path =
         env::args_os().nth(1).map(PathBuf::from).context("usage: check_frames <file or folder>")?;
     let mut frames = Vec::new();

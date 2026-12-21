@@ -97,6 +97,11 @@ impl Frames {
         self.reader.close();
     }
 
+    /// Lets go of the file, but keeps the pictures.
+    pub fn close_file(&mut self) {
+        self.reader.close();
+    }
+
     /// Continues where the reader is if that is in `frames`, and otherwise at their
     /// start, which is a keyframe.
     fn go_into(&mut self, segment: &Arc<Segment>, frames: Range<usize>) -> Result<(), Error> {

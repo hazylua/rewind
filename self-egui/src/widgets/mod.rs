@@ -3,13 +3,17 @@
 mod button;
 mod dot;
 mod frame;
+mod nav_item;
 mod notice;
+mod sidebar;
 mod work_area;
 
 pub use button::{Button, Variant};
 pub use dot::dot;
 pub use frame::{footer, header, main_area};
+pub use nav_item::NavItem;
 pub use notice::notice;
+pub use sidebar::{has_sidebar, sidebar};
 pub use work_area::{hatch, work_area};
 
 use egui::Color32;

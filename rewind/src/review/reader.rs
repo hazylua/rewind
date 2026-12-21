@@ -9,8 +9,8 @@ use rewind_core::ring::{Segment, SegmentId};
 
 use super::frames::Small;
 use super::{Picture, fitted};
-use crate::buffer::Source;
-use crate::ffi::ffmpeg::{Scaler, open_known, pixels};
+use crate::buffer::{Files, Source};
+use crate::ffi::ffmpeg::{Scaler, open_known, pixels, seek_to_keyframe};
 
 pub struct SegmentReader {
     source: Source,
@@ -66,13 +66,7 @@ impl SegmentReader {
             .filter(|open| open.segment.id == segment.id && open.read <= keyframe && !open.at_end);
         let mut open = match reusable {
             Some(open) => open,
-            None => Open {
-                segment: Arc::clone(segment),
-                input: open_known(&self.source.folder.segment(segment.id))?,
-                read: 0,
-                next: 0,
-                at_end: false,
-            },
+            None => self.open_at(segment, keyframe)?,
         };
         while open.read < keyframe {
             open.next_packet()?.ok_or(ffmpeg_next::Error::InvalidData)?;
@@ -80,6 +74,23 @@ impl SegmentReader {
         open.next = keyframe;
         self.open = Some(open);
         Ok(())
+    }
+
+    fn open_at(&self, segment: &Arc<Segment>, keyframe: usize) -> Result<Open, ffmpeg_next::Error> {
+        let (input, read) = match &self.source.files {
+            Files::Buffer(folder) => (open_known(&folder.segment(segment.id))?, 0),
+            // The segment may be far into the file.
+            Files::Clip(file) => {
+                let mut input = open_known(&file.path)?;
+                let video = input.streams().best(media::Type::Video);
+                let video = video.ok_or(ffmpeg_next::Error::StreamNotFound)?.index();
+                let entry = segment.index.frames.get(keyframe);
+                let at = entry.ok_or(ffmpeg_next::Error::InvalidData)?.at;
+                seek_to_keyframe(&mut input, video, file.time(at))?;
+                (input, keyframe)
+            }
+        };
+        Ok(Open { segment: Arc::clone(segment), input, read, next: read, at_end: false })
     }
 
     /// The next frame of the segment, or `None` after its last one.
@@ -120,6 +131,10 @@ impl Open {
     /// The next video packet, with its position as its time. The decoder passes that
     /// on unchanged, while the times in the file are rounded.
     fn next_packet(&mut self) -> Result<Option<Packet>, ffmpeg_next::Error> {
+        // A clip goes on with the next segment.
+        if self.read >= self.segment.index.frames.len() {
+            return Ok(None);
+        }
         let mut packet = Packet::empty();
         loop {
             match packet.read(&mut self.input) {

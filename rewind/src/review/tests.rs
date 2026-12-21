@@ -2,12 +2,12 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use std::{fs, thread};
 
-use crossbeam_channel::unbounded;
+use crossbeam_channel::{Receiver, unbounded};
 use rewind_core::ring::Segment;
 
 use super::*;
 use crate::buffer::test_segments::{encode_video, write_segments};
-use crate::buffer::{BufferFolder, BufferView, Source, StreamFormats};
+use crate::buffer::{BufferFolder, BufferView, Files, Message, Source, StreamFormats};
 use crate::encode::SilentAudio;
 
 /// Three segments with a frame every 1/60 s. Frame `n` is a plain grey of
@@ -15,6 +15,7 @@ use crate::encode::SilentAudio;
 struct Recorded {
     path: PathBuf,
     view: Arc<BufferView>,
+    requests: Receiver<Message>,
     segments: Vec<Arc<Segment>>,
 }
 
@@ -30,12 +31,13 @@ impl Recorded {
         };
         let segments = write_segments(&path, &video, &mut audio, packets);
         let view = Arc::new(BufferView::new(|| {}));
-        view.start("test".to_owned(), Source { folder, formats }, unbounded().0);
+        let (sender, requests) = unbounded();
+        view.start("test".to_owned(), Source { files: Files::Buffer(folder), formats }, sender);
         let segments: Vec<_> = segments.into_iter().map(Arc::new).collect();
         for segment in &segments {
             view.add_segment(Arc::clone(segment));
         }
-        Self { path, view, segments }
+        Self { path, view, requests, segments }
     }
 
     fn time_of(&self, number: u64) -> Ticks {
@@ -244,4 +246,29 @@ fn slow_reverse_shows_more_than_keyframes() {
     assert!(numbers.is_sorted_by(|before, after| before > after), "{numbers:?}");
     // Most of the 60 frames, even on a busy computer.
     assert!(numbers.len() > 30, "{numbers:?}");
+}
+
+#[test]
+fn keeps_the_selection_instead_of_the_playhead_until_it_is_hidden() {
+    let recorded = Recorded::new("keep");
+    let review = Review::start(&recorded.view, || {}).unwrap();
+    let next = || match recorded.requests.recv_timeout(Duration::from_secs(10)).unwrap() {
+        Message::Hold(range) => range,
+        _ => panic!("the review thread only holds segments"),
+    };
+    review.send(Command::SetVisible(true));
+    let around = Ticks::from_seconds(30);
+    assert_eq!(next(), Some((Ticks(0) - around, around)));
+    let (start, end) = (Ticks::from_seconds(1), Ticks::from_seconds(2));
+    review.send(Command::Keep(Some(Span { start, end })));
+    assert_eq!(next(), Some((start, end)));
+    // The playhead doesn't matter now.
+    review.send(Command::Show { time: recorded.time_of(299), exact: true });
+    review.send(Command::Keep(None));
+    let at = recorded.time_of(299);
+    assert_eq!(next(), Some((at - around, at + around)));
+    review.send(Command::Keep(Some(Span { start, end })));
+    assert_eq!(next(), Some((start, end)));
+    review.send(Command::SetVisible(false));
+    assert_eq!(next(), None);
 }
