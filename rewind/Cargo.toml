@@ -12,10 +12,12 @@ publish.workspace = true
 [dependencies]
 anyhow = { workspace = true }
 crossbeam-channel = { workspace = true }
+eframe = { workspace = true }
 ffmpeg-next = { workspace = true }
 ffmpeg-sys-next = { workspace = true }
 global-hotkey = { workspace = true }
 rewind-core = { path = "../rewind-core" }
+self-egui = { path = "../self-egui" }
 thiserror = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }

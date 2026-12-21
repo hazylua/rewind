@@ -1,0 +1,17 @@
+[package]
+name = "self-egui-gen"
+description = "Writes self-egui's tokens from SELF's token files"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "PolyForm-Noncommercial-1.0.0"
+publish = false
+
+[dependencies]
+serde_json = "1"
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"

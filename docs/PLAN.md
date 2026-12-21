@@ -244,3 +244,29 @@ Measured on Windows 10 build 19045 with a Radeon RX 7700 XT and a 144 Hz monitor
 Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor: 5,748 frames in
 40 s, none lost, at about 0.9% of all cores. The comparison flagged 1,220 of them
 as repeats. In a `framecounter` recording the flags match the numbers exactly.
+
+## Milestone 3 decisions
+
+- **Review decodes on the CPU**, with four threads, instead of on its own D3D11
+  device. Beside Path of Exile 2 the GPU decoded quickly, but copying a picture
+  back waited for the game's graphics queue: 17 ms on average and up to 140 ms, so
+  playback kept skipping. FFmpeg's D3D12 decoder copies on another queue, but it
+  failed on these recordings ("No space for new Reference frame"). The CPU needs
+  about 3.4 ms per 1080p frame, spread over the threads, and can't get in the way
+  of capturing or encoding. Milestone 8 can look at the GPU again.
+- **Frames are found by their position in the segment**, which goes through the
+  decoder in place of the time. That is exact, whereas MPEG-TS rounds times.
+- **The recorder runs on a thread of its own** with its own message loop, since
+  eframe needs the main thread. The hotkey doesn't depend on the window.
+- **Closing the window minimises it** until there is a tray icon (milestone 9) to
+  bring a hidden one back.
+- **The sidebar comes with the clip list** (milestone 5). Until then it would have a
+  single entry.
+- **Backwards and above 2x only keyframes are shown.** The cache of decoded frames
+  that smooth reverse playback needs is part of milestone 4.
+- **swscale scales and converts pictures** for the window, through `ffmpeg-next`'s
+  `software-scaling` feature. The FFmpeg build already had it.
+
+Measured beside Path of Exile 2 at 1080p on a 144 Hz monitor for 45 s: 6,455
+frames, none lost. Of all cores, rewind used about 9% while playing live, 0.8% with
+playback paused and 1% minimised.

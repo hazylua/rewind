@@ -218,94 +218,11 @@ fn date_and_time() -> Result<String, windows::core::Error> {
 
 #[cfg(test)]
 mod tests {
-    use ffmpeg_next::codec::{self, encoder};
-    use ffmpeg_next::{frame, picture};
-    use rewind_core::cutter::{Cutter, EncodedFrame};
-    use rewind_core::ring::Segment;
     use rewind_core::snap::snap_outward;
 
     use super::*;
-    use crate::encode::{SegmentWriter, SilentAudio};
-
-    /// Five seconds of video at uneven times with a keyframe every half second,
-    /// as the encoder returns it. Uses Windows' software encoder, so that the test
-    /// runs without a GPU.
-    fn encode_video() -> (encoder::video::Encoder, Vec<Packet>) {
-        let codec = encoder::find_by_name("h264_mf").unwrap();
-        let mut video = codec::Context::new_with_codec(codec).encoder().video().unwrap();
-        video.set_width(320);
-        video.set_height(240);
-        video.set_format(format::Pixel::NV12);
-        video.set_time_base(TIME_BASE);
-        video.set_frame_rate(Some(Rational(60, 1)));
-        video.set_gop(600);
-        video.set_max_b_frames(0);
-        video.set_bit_rate(1_000_000);
-        video.set_flags(codec::Flags::GLOBAL_HEADER);
-        let mut encoder = video.open_as(codec).unwrap();
-
-        let mut packets = Vec::new();
-        for n in 0..300 {
-            let mut frame = frame::Video::new(format::Pixel::NV12, 320, 240);
-            frame.data_mut(0).fill(n as u8);
-            frame.data_mut(1).fill(128);
-            frame.set_pts(Some(n * 166_667 + (n % 3) * 12_345));
-            frame.set_kind(if n % 30 == 0 { picture::Type::I } else { picture::Type::None });
-            encoder.send_frame(&frame).unwrap();
-            receive(&mut encoder, &mut packets);
-        }
-        encoder.send_eof().unwrap();
-        receive(&mut encoder, &mut packets);
-        (encoder, packets)
-    }
-
-    fn receive(encoder: &mut encoder::video::Encoder, packets: &mut Vec<Packet>) {
-        let mut packet = Packet::empty();
-        while encoder.receive_packet(&mut packet).is_ok() {
-            packets.push(std::mem::replace(&mut packet, Packet::empty()));
-        }
-    }
-
-    /// Writes the packets as segments, the way the encode thread does.
-    fn write_segments(
-        folder: &Path,
-        video: &encoder::video::Encoder,
-        audio: &mut SilentAudio,
-        packets: Vec<Packet>,
-    ) -> Vec<Segment> {
-        let mut cutter = Cutter::default();
-        let mut segments = Vec::new();
-        let mut writer: Option<SegmentWriter> = None;
-        let mut close = |writer: SegmentWriter, mut index: SegmentIndex| {
-            index.audio = writer.finish().unwrap();
-            segments.push(Segment { id: segments.len() as u64, index, bytes: 0 });
-            segments.len()
-        };
-        let mut count = 0;
-        for packet in packets {
-            let at = Ticks(packet.pts().unwrap());
-            let keyframe = packet.is_key();
-            if let Some(index) =
-                cutter.push(EncodedFrame { at, keyframe, repeat: false, cut: false })
-            {
-                let mut writer = writer.take().unwrap();
-                for (sample, packet) in audio.take_before(index.end).unwrap() {
-                    writer.write_audio(sample, packet).unwrap();
-                }
-                count = close(writer, index);
-            }
-            let path = folder.join(format!("{count}.ts"));
-            let writer = writer.get_or_insert_with(|| {
-                SegmentWriter::create(&path, video.as_ref(), audio.context()).unwrap()
-            });
-            for (sample, packet) in audio.take_before(at).unwrap() {
-                writer.write_audio(sample, packet).unwrap();
-            }
-            writer.write_video(packet).unwrap();
-        }
-        close(writer.unwrap(), cutter.finish().unwrap());
-        segments
-    }
+    use crate::buffer::test_segments::{encode_video, write_segments};
+    use crate::encode::SilentAudio;
 
     /// The times of the video and the audio packets in a file, in seconds.
     fn times(path: &Path) -> (Vec<f64>, Vec<f64>) {
@@ -332,14 +249,14 @@ mod tests {
         assert_eq!(segments.len(), 3);
 
         // Times in the segments go on from one to the next.
-        let (second, _) = times(&folder.join("1.ts"));
+        let (second, _) = times(&folder.join("segment-00000001.ts"));
         assert!((second[0] - segments[1].index.start.as_millis_f64() / 1000.0).abs() < 0.0001);
 
         // From the middle of a group in the first segment into the last segment.
         let range =
             snap_outward(&segments, Ticks::from_millis(1200), Ticks::from_millis(4200)).unwrap();
         let part = |part: &rewind_core::snap::ClipPart| Part {
-            file: folder.join(format!("{}.ts", part.segment)),
+            file: folder.join(format!("segment-{:08}.ts", part.segment)),
             index: segments[part.segment as usize].index.clone(),
             frames: part.frames.clone(),
         };

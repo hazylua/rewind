@@ -8,6 +8,7 @@ use rewind_core::settings::Settings;
 use windows_capture::window::Window;
 
 use super::encoding::Source;
+use super::view::Recording;
 use crate::capture::{self, Capture, CaptureCounters, Target};
 use crate::ffi::d3d::Gpu;
 
@@ -69,6 +70,15 @@ impl WindowFollower {
                 Ok(()) => tracing::info!("found the program's window again"),
                 Err(error) => tracing::warn!(%error, "can't capture the program's new window"),
             }
+        }
+    }
+
+    /// How the recording goes, for the window.
+    pub fn recording(&self) -> Recording {
+        match &self.current {
+            Some((window, _)) if capture::is_showing(*window) => Recording::Running,
+            Some(_) => Recording::Paused,
+            None => Recording::TargetLost,
         }
     }
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["framecounter", "rewind", "rewind-core"]
+members = ["framecounter", "rewind", "rewind-core", "self-egui", "self-egui/gen"]
 
 [workspace.package]
 version = "0.1.0"
@@ -14,8 +14,8 @@ publish = false
 anyhow = "1.0.105"
 crossbeam-channel = "0.5.17"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
-ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format"] }
-ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat"] }
+ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format", "software-scaling"] }
+ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat", "swscale"] }
 global-hotkey = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
