@@ -92,7 +92,7 @@ impl Session {
             self.marks.show(ui, frame, &segments, &screen, clips_folder, &self.view);
             self.marks.keep(&segments, &self.review);
             let selection = Some(&mut self.marks.selection);
-            self.timeline.show(ui, &segments, &screen, &self.review, selection);
+            self.timeline.show(ui, &segments, &status.runs, &screen, &self.review, selection);
             let showing = Showing::Buffer(status.recording);
             self.viewer.show(ui, &screen, &self.review, span, showing);
         });

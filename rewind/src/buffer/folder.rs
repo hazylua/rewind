@@ -8,6 +8,8 @@ use rewind_core::index::SegmentIndex;
 use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::saved_index::{from_text, to_text};
 
+use super::runs::{self, LocalTime, Run};
+
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
     #[error("can't use {path} for the buffer: {source}")]
@@ -62,6 +64,19 @@ impl BufferFolder {
         fs::write(about, identity).map_err(unusable)?;
         segments.sort_by_key(|segment| segment.id);
         Ok(segments)
+    }
+
+    /// Notes that a run starts, whose first segment comes after `recovered`. Returns all
+    /// runs in the buffer, oldest first.
+    pub fn start_run(&self, recovered: &[Segment], started: LocalTime) -> io::Result<Vec<Run>> {
+        let path = self.path.join("runs.txt");
+        // Buffers from before there were labels don't have the file.
+        let earlier = fs::read_to_string(&path).unwrap_or_default();
+        let mut runs = runs::still_there(runs::from_text(&earlier), recovered);
+        let first = recovered.last().map_or(0, |last| last.id + 1);
+        runs.push(Run { first, started });
+        fs::write(path, runs::to_text(&runs))?;
+        Ok(runs)
     }
 
     /// A segment that is completely there.
@@ -179,7 +194,23 @@ mod tests {
         assert_eq!(ids(segments), [3, 6, 10]);
         assert!(!later.unfinished(11).exists() && !later.index(4).exists());
 
+        let started =
+            |time: &str| LocalTime { date: "2026-01-31".to_owned(), time: time.to_owned() };
+        let start = |recovered: &[Segment], time| {
+            let runs = later.start_run(recovered, started(time)).unwrap();
+            runs.into_iter().map(|run| (run.first, run.started.time)).collect::<Vec<_>>()
+        };
+        let segments = later.recover("game", true).unwrap();
+        assert_eq!(start(&segments, "10:00:00"), [(11, "10:00:00".to_owned())]);
+        // That run left no segment, so the next one has the same number.
+        assert_eq!(start(&segments, "11:00:00"), [(11, "11:00:00".to_owned())]);
+        write(&later, 11);
+        let segments = later.recover("game", true).unwrap();
+        let both = [(11, "11:00:00".to_owned()), (12, "12:00:00".to_owned())];
+        assert_eq!(start(&segments, "12:00:00"), both);
+
         assert_eq!(ids(later.recover("another game", true).unwrap()), []);
+        assert_eq!(start(&[], "13:00:00"), [(0, "13:00:00".to_owned())]);
         assert!(!later.segment(3).exists() && !later.index(3).exists());
         fs::remove_dir_all(&path).unwrap();
     }

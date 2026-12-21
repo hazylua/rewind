@@ -418,6 +418,8 @@ Budget, hidden beside Path of Exile 2 at 1080p on a 144 Hz monitor:
   starts empty, because the user was asked.
 - **The gap between two runs is one second on the timeline.** A real gap of a night
   would make the timeline useless.
+- **A label shows the date and time each run started.** They're in `runs.txt` beside the
+  segments, as local time. A label goes when the run's first segment is deleted.
 - **An exact cut only encodes its start.** The prompt asks for the first and the last
   group. There are no B-frames, so no frame needs a later one, and the last group can
   stop at the chosen frame without losing quality.

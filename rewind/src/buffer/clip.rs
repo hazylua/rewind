@@ -15,9 +15,8 @@ use rewind_core::repeats;
 use rewind_core::ring::SegmentId;
 use rewind_core::time::Ticks;
 pub use transcode::{Encoding, Lead};
-use windows::Globalization::Calendar;
-use windows::core::h;
 
+use super::runs::LocalTime;
 use crate::encode::TIME_BASE;
 use crate::ffi::ffmpeg::describe;
 
@@ -81,8 +80,9 @@ pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipErro
 /// What a clip is called: `title` and the current time.
 pub fn name(title: &str) -> String {
     let title = file_name(title);
-    match date_and_time() {
-        Ok(now) => format!("{title} {now}"),
+    match LocalTime::now() {
+        // A file name can't have a colon.
+        Ok(now) => format!("{title} {} {}", now.date, now.time.replace(':', ".")),
         Err(error) => {
             tracing::warn!(%error, "can't read the date");
             title
@@ -261,16 +261,6 @@ fn unused_path(folder: &Path, name: &str) -> PathBuf {
     path
 }
 
-/// The local time, like `2026-01-31 18.05.09`.
-fn date_and_time() -> Result<String, windows::core::Error> {
-    let now = Calendar::new()?;
-    now.ChangeCalendarSystem(h!("GregorianCalendar"))?;
-    now.ChangeClock(h!("24HourClock"))?;
-    now.SetToNow()?;
-    let date = format!("{:04}-{:02}-{:02}", now.Year()?, now.Month()?, now.Day()?);
-    Ok(format!("{date} {:02}.{:02}.{:02}", now.Hour()?, now.Minute()?, now.Second()?))
-}
-
 #[cfg(test)]
 mod tests {
     use rewind_core::snap::snap_outward;
@@ -351,12 +341,5 @@ mod tests {
         assert_eq!(file_name("Game: The \"Best\" / Part 2?"), "Game The Best  Part 2");
         assert_eq!(file_name(" ??? "), "clip");
         assert_eq!(file_name(&"é".repeat(200)).chars().count(), 80);
-    }
-
-    #[test]
-    fn the_date_sorts_by_time() {
-        let text = date_and_time().unwrap();
-        assert_eq!(text.len(), "2026-01-31 18.05.09".len(), "{text}");
-        assert!(text.starts_with("20"), "{text}");
     }
 }

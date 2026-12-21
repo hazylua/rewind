@@ -12,6 +12,7 @@ use rewind_core::time::Ticks;
 use super::clip::StreamFormats;
 use super::folder::BufferFolder;
 use super::keeper::{Cut, Message};
+use super::runs::Run;
 use crate::audio::Heard;
 use crate::encode::{EncoderKind, HandOff, TIME_BASE};
 
@@ -86,6 +87,8 @@ pub struct Status {
     /// The size of the window's picture, once that is known.
     pub captured: Option<Size>,
     pub encoder: Option<EncoderInUse>,
+    /// When the recordings in the buffer started, oldest first.
+    pub runs: Arc<[Run]>,
     /// Whose sound is recorded. `None` if it's nobody's.
     pub heard: Option<Heard>,
     /// Problems to show until the user closes them, oldest first.
@@ -204,6 +207,10 @@ impl BufferView {
 
     pub(super) fn set_progress(&self, progress: Option<f32>) {
         self.change(|state| state.status.progress = progress);
+    }
+
+    pub(super) fn set_runs(&self, runs: Vec<Run>) {
+        self.change(|state| state.status.runs = runs.into());
     }
 
     pub(super) fn set_captured(&self, size: Size) {

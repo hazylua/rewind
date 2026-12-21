@@ -5,6 +5,7 @@ mod encoding;
 mod folder;
 mod follower;
 mod keeper;
+mod runs;
 #[cfg(test)]
 pub mod test_segments;
 mod view;
@@ -13,7 +14,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use std::{env, thread};
+use std::{env, io, thread};
 
 use anyhow::{Context, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded};
@@ -36,6 +37,7 @@ use follower::WindowFollower;
 pub use keeper::Cut;
 pub(crate) use keeper::Message;
 use keeper::{Keeper, Kept, Limits};
+pub use runs::{LocalTime, Run};
 pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
@@ -123,6 +125,14 @@ pub fn run(
     }
     let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
+    // Only the labels on the timeline need it.
+    match LocalTime::now()
+        .map_err(io::Error::from)
+        .and_then(|now| folder.start_run(&recovered, now))
+    {
+        Ok(runs) => view.set_runs(runs),
+        Err(error) => tracing::warn!(%error, "can't note when the recording started"),
+    }
     view.set_captured(format.size);
     view.set_encoder(in_use);
     let limits = limits_of(settings, format.size)?;
