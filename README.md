@@ -17,7 +17,7 @@ The script downloads one pinned FFmpeg build, checks its SHA-256 and unpacks it 
 
 ## Keep the last minutes of a game
 
-Double-click `rewindw.exe` in `target\release`, or start it from a terminal:
+Double-click `rewindw.exe` in `target\release` or in the folder from the zip, or start it from a terminal:
 
 ```powershell
 target\release\rewind
@@ -89,9 +89,13 @@ Every pull request is formatted, linted and tested on GitHub with [checks.yml](.
 - Playing at normal speed has sound. The live view is silent, because you hear the game itself. Clips from other programs only have sound if it's 48 kHz stereo.
 - `rewind record` has no sound.
 
+## Release
+
+`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into a zip in `target\package`, which runs on a PC without any developer tools. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests and packs rewind and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
+
 ## FFmpeg
 
-rewind uses FFmpeg's shared libraries under the LGPL version 3, from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), release `autobuild-2026-11-30-12-45`, file `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip`. The matching source is [FFmpeg commit 945159fc5b](https://github.com/FFmpeg/FFmpeg/commit/945159fc5b). The license text is in `third_party\ffmpeg\LICENSE.txt`.
+rewind uses FFmpeg's shared libraries under the LGPL version 3, from [BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds), release `autobuild-2026-11-30-12-45`, file `ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1.zip`. The matching source is [FFmpeg commit 945159fc5b](https://github.com/FFmpeg/FFmpeg/commit/945159fc5b). The license text is in `third_party\ffmpeg\LICENSE.txt`, and the GPL that it builds on in [tools/licenses](tools/licenses/GPL-3.0.txt).
 
 ## License
 

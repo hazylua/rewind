@@ -1,2 +1,7 @@
 [env]
 FFMPEG_DIR = { value = "third_party/ffmpeg", relative = true }
+
+# Puts Microsoft's C runtime into the programs. Without it they only start on a PC
+# that has the Visual C++ Redistributable.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

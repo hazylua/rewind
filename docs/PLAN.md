@@ -475,3 +475,14 @@ so it's now at most 120 there. A test for the exact cut found this.
   the first one looks for, and ends. With a title in the terminal there can be more.
 - **Choosing something else keeps the buffer** until another program is recorded, so
   choosing the same one again goes on with it.
+
+## Download
+
+- **The zip has everything rewind needs to run.** Microsoft's C runtime is built into
+  the programs (`crt-static`), because a PC without the Visual C++ Redistributable
+  couldn't start them otherwise. FFmpeg stays as separate DLLs, as its license asks.
+- **The license texts of all crates are collected from their sources** when packing.
+  Packing fails if a crate comes without one and isn't under Apache-2.0 or WTFPL.
+- **The programs aren't signed**, so Windows may warn at the first start. A certificate
+  costs money every year.
+- **A tag only makes a draft release.** Publishing it stays a decision.
