@@ -187,3 +187,23 @@ Each segment is in one of five states:
 - `self-egui`'s tokens come from the designs repo, so `gen` needs a local designs
   checkout path. The generated file is committed, so building rewind doesn't
   need designs.
+
+## Milestone 1 findings
+
+Measured on Windows 10 build 19045 with a Radeon RX 7700 XT and a 144 Hz monitor.
+
+- **The one-buffer frame pool loses frames on a busy GPU.** At about 75% GPU load
+  Windows delivered 355 frames in 6 s with one buffer and 725 with three, and
+  `lost` stayed 0 because the missing ones never reached us. `ffi::wgc` creates
+  its own free-threaded pool with three buffers. windows-capture still lists
+  windows and checks what Windows supports.
+- **Windows delivers a frame on every monitor refresh here**, even for a window
+  that doesn't change. A 60 fps game on a 144 Hz monitor is recorded with every
+  picture two or three times. Milestone 2 has to flag these as repeats, or
+  stepping shows them.
+- **A saturated GPU still loses frames.** At about 95% load both hand-offs lose
+  half of them, because conversion waits for GPU time. Raising the device's GPU
+  thread priority made no measurable difference. Milestone 8 has to solve this.
+- **The FFmpeg build has every encoder the plan needs**, including `h264_mf` and
+  `hevc_mf`. The pin is a month-end build, because BtbN deletes daily ones after
+  about two weeks.

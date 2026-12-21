@@ -3,16 +3,19 @@
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, anyhow, bail};
-use crossbeam_channel::bounded;
+use crossbeam_channel::{RecvTimeoutError, bounded};
 use rewind_core::settings::Settings;
 use rewind_core::timing::FrameTimer;
 
 use crate::capture::{self, FrameReceiver};
 use crate::encode::{EncodeError, HandOff, Mp4Writer, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::Gpu;
+
+/// How often to check that the window is still open.
+const WINDOW_CHECK: Duration = Duration::from_millis(250);
 
 pub struct Request {
     /// The window's title, or part of it.
@@ -44,7 +47,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
     let monitor = window.monitor().context("the window isn't on any monitor")?;
     let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
     let format =
-        VideoFormat { size: capture::window_size(window)?, refresh_rate: monitor.refresh_rate()? };
+        VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
     tracing::info!(title, ?format, "recording a window");
 
     // The encoder opens before the capture starts. Opening can take longer than
@@ -63,7 +66,14 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
         encode_all(&frames, encoder, writer, timer)
     })?;
 
-    let _ended_early = wait_for_finish.recv_timeout(request.duration);
+    let end = Instant::now() + request.duration;
+    while Instant::now() < end && capture::is_open(window) {
+        let wait = WINDOW_CHECK.min(end.saturating_duration_since(Instant::now()));
+        // Anything but a timeout means the encode thread ended early.
+        if wait_for_finish.recv_timeout(wait) != Err(RecvTimeoutError::Timeout) {
+            break;
+        }
+    }
     let captured = capture.stop();
     let written = encoding.join().map_err(|_| anyhow!("the encode thread crashed"))??;
     captured?;

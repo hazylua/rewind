@@ -1,217 +1,225 @@
 use std::mem::size_of;
-use std::sync::Arc;
-use std::thread::{self, JoinHandle};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use crossbeam_channel::{Sender, bounded};
 use rewind_core::placement::Size;
 use rewind_core::time::Ticks;
-use windows::Win32::Foundation::{LPARAM, WPARAM};
-use windows::Win32::System::Threading::GetCurrentThreadId;
-use windows::Win32::System::WinRT::{
-    CreateDispatcherQueueController, DQTAT_COM_NONE, DQTYPE_THREAD_CURRENT, DispatcherQueueOptions,
-    RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize,
+use windows::Foundation::TypedEventHandler;
+use windows::Graphics::Capture::{
+    Direct3D11CaptureFrame, Direct3D11CaptureFramePool, GraphicsCaptureItem, GraphicsCaptureSession,
 };
-use windows::Win32::UI::WindowsAndMessaging::{
-    DispatchMessageW, GetMessageW, MSG, PostThreadMessageW, TranslateMessage, WM_QUIT,
+use windows::Graphics::DirectX::Direct3D11::IDirect3DDevice;
+use windows::Graphics::DirectX::DirectXPixelFormat;
+use windows::Graphics::SizeInt32;
+use windows::Win32::Foundation::{HWND, RECT};
+use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
+use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
+use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::WinRT::Direct3D11::{
+    CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
-use windows_capture::capture::{Context, GraphicsCaptureApiHandler};
-use windows_capture::frame::Frame;
-use windows_capture::graphics_capture_api::{self, GraphicsCaptureApi, InternalCaptureControl};
-use windows_capture::settings::{
-    ColorFormat, CursorCaptureSettings, DirtyRegionSettings, DrawBorderSettings,
-    GraphicsCaptureItemType, MinimumUpdateIntervalSettings, SecondaryWindowSettings,
-};
+use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::core::Interface;
+use windows_capture::graphics_capture_api::{self, GraphicsCaptureApi};
+use windows_capture::settings::GraphicsCaptureItemType;
 use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, Texture};
 
+/// How many frames Windows can have waiting for us. With one, it has nowhere to
+/// put the next frame until we return the last, and on a busy GPU it silently
+/// skipped half of them.
+const POOL_BUFFERS: i32 = 3;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
+    #[error("this version of Windows can't capture windows")]
+    Unsupported,
     #[error("Windows can't capture this window: {0}")]
     WindowNotCapturable(windows::core::Error),
     #[error("Windows Graphics Capture failed: {0}")]
-    Capture(#[from] graphics_capture_api::Error),
+    Support(#[from] graphics_capture_api::Error),
     #[error(transparent)]
     Direct3D(#[from] d3d::Error),
-    #[error("Windows call failed: {0}")]
+    #[error("Windows Graphics Capture failed: {0}")]
     Windows(#[from] windows::core::Error),
-    #[error("the capture thread stopped unexpectedly")]
-    ThreadStopped,
 }
 
-/// Called on the capture thread for each frame. The texture goes back to
-/// Windows when the call returns, so it has to be copied, not kept.
+/// Called for each frame, one at a time, on a thread Windows owns. The texture
+/// goes back to Windows when the call returns, so it has to be copied, not kept.
 pub type OnFrame = Box<dyn FnMut(&Texture, Ticks) -> Result<(), d3d::Error> + Send>;
 
-/// A running capture. It ends when `stop` is called or the window closes, and
-/// drops its `OnFrame` then.
+/// A running capture. It drops its `OnFrame` when it stops or fails. It doesn't
+/// notice the window closing: Windows only reports that to threads with a
+/// message loop. Use `is_open`.
 pub struct Capture {
-    thread_id: u32,
-    thread: JoinHandle<Result<(), Error>>,
+    pool: Direct3D11CaptureFramePool,
+    session: GraphicsCaptureSession,
+    frame_arrived: i64,
+    state: Arc<Mutex<State>>,
 }
 
-/// The size of the frames Windows will deliver for this window.
-pub fn window_size(window: Window) -> Result<Size, Error> {
-    let (GraphicsCaptureItemType::Window((item, _))
-    | GraphicsCaptureItemType::Monitor((item, _))
-    | GraphicsCaptureItemType::Unknown((item, _))) = capture_item(window)?;
-    let size = item.Size()?;
-    Ok(Size { width: size.Width.max(0) as u32, height: size.Height.max(0) as u32 })
+struct State {
+    /// `None` once the capture has ended.
+    on_frame: Option<OnFrame>,
+    gpu: Gpu,
+    pool_size: SizeInt32,
+    error: Option<Error>,
+}
+
+/// The size of the window as it looks on screen, in pixels, which is the size of
+/// its captured frames. The capture item starts out reporting a larger one, with
+/// the invisible resize borders, and a video that size would be stretched.
+pub fn visible_size(window: Window) -> Result<Size, Error> {
+    let mut bounds = RECT::default();
+    // SAFETY: this attribute is a `RECT`, and the pointer and size describe a
+    // live local of that type.
+    unsafe {
+        DwmGetWindowAttribute(
+            HWND(window.as_raw_hwnd()),
+            DWMWA_EXTENDED_FRAME_BOUNDS,
+            (&raw mut bounds).cast(),
+            size_of::<RECT>() as u32,
+        )?;
+    }
+    Ok(Size {
+        width: (bounds.right - bounds.left).max(0) as u32,
+        height: (bounds.bottom - bounds.top).max(0) as u32,
+    })
+}
+
+pub fn is_open(window: Window) -> bool {
+    // SAFETY: any handle value may be passed, valid or not.
+    unsafe { IsWindow(Some(HWND(window.as_raw_hwnd()))).as_bool() }
 }
 
 impl Capture {
-    /// Starts capturing on a new thread and returns once Windows accepted it.
+    /// Starts capturing frames of `size`. The yellow border is turned off where
+    /// Windows allows it.
     pub fn start(
         gpu: &Gpu,
         window: Window,
-        cursor: CursorCaptureSettings,
+        size: Size,
+        show_cursor: bool,
         on_frame: OnFrame,
     ) -> Result<Self, Error> {
-        let (started, wait_for_start) = bounded(1);
-        let gpu = gpu.clone();
-        let thread = thread::Builder::new()
-            .name("capture".to_owned())
-            .spawn(move || capture_until_stopped(&gpu, window, cursor, on_frame, &started))
-            .map_err(|_| Error::ThreadStopped)?;
-        match wait_for_start.recv() {
-            Ok(thread_id) => Ok(Self { thread_id, thread }),
-            // The thread ended before it could report, so its result says why.
-            Err(_) => match thread.join() {
-                Ok(Err(error)) => Err(error),
-                _ => Err(Error::ThreadStopped),
-            },
+        if !GraphicsCaptureApi::is_supported()? {
+            return Err(Error::Unsupported);
         }
+        let item = capture_item(window)?;
+        let pool_size = SizeInt32 { Width: size.width as i32, Height: size.height as i32 };
+        // Free-threaded, so frames don't depend on a message loop of ours.
+        let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
+            &winrt_device(gpu)?,
+            DirectXPixelFormat::B8G8R8A8UIntNormalized,
+            POOL_BUFFERS,
+            pool_size,
+        )?;
+        let session = pool.CreateCaptureSession(&item)?;
+        if GraphicsCaptureApi::is_cursor_settings_supported()? {
+            session.SetIsCursorCaptureEnabled(show_cursor)?;
+        }
+        if GraphicsCaptureApi::is_border_settings_supported()? {
+            session.SetIsBorderRequired(false)?;
+        }
+
+        let state = Arc::new(Mutex::new(State {
+            on_frame: Some(on_frame),
+            gpu: gpu.clone(),
+            pool_size,
+            error: None,
+        }));
+        let frame_arrived = pool.FrameArrived(&TypedEventHandler::new({
+            let state = Arc::clone(&state);
+            move |pool: windows::core::Ref<Direct3D11CaptureFramePool>, _| {
+                lock(&state).receive(pool.ok()?);
+                Ok(())
+            }
+        }))?;
+        // Built before starting, so that a failed start also cleans up.
+        let capture = Self { pool, session, frame_arrived, state };
+        capture.session.StartCapture()?;
+        Ok(capture)
     }
 
+    /// Stops and returns the error that ended the capture early, if one did.
     pub fn stop(self) -> Result<(), Error> {
-        // SAFETY: posting to a thread id has no memory preconditions. It fails
-        // when the thread has already ended, and then there's nothing to stop.
-        let _already_ended =
-            unsafe { PostThreadMessageW(self.thread_id, WM_QUIT, WPARAM(0), LPARAM(0)) };
-        self.thread.join().map_err(|_| Error::ThreadStopped)?
+        let error = lock(&self.state).error.take();
+        error.map_or(Ok(()), Err)
     }
 }
 
-fn capture_until_stopped(
-    gpu: &Gpu,
-    window: Window,
-    cursor: CursorCaptureSettings,
-    on_frame: OnFrame,
-    started: &Sender<u32>,
-) -> Result<(), Error> {
-    let _winrt = WinRt::initialize()?;
-    let options = DispatcherQueueOptions {
-        dwSize: size_of::<DispatcherQueueOptions>() as u32,
-        threadType: DQTYPE_THREAD_CURRENT,
-        apartmentType: DQTAT_COM_NONE,
-    };
-    // SAFETY: `options` is fully initialised and carries its own size. The queue
-    // has to exist before the frame pool, which delivers its events through it.
-    let _queue = unsafe { CreateDispatcherQueueController(options)? };
-    // SAFETY: no preconditions.
-    let thread_id = unsafe { GetCurrentThreadId() };
-
-    let border = if GraphicsCaptureApi::is_border_settings_supported()? {
-        DrawBorderSettings::WithoutBorder
-    } else {
-        DrawBorderSettings::Default
-    };
-    // `into` builds the mutex type `GraphicsCaptureApi` wants without naming
-    // it: it comes from a crate windows-capture doesn't re-export.
-    let handler = Arc::new(FrameHandler { on_frame }.into());
-    let handler_error = Arc::new(None.into());
-    let mut capture = GraphicsCaptureApi::new(
-        gpu.raw_device().clone(),
-        gpu.raw_context().clone(),
-        capture_item(window)?,
-        handler,
-        cursor,
-        border,
-        SecondaryWindowSettings::Default,
-        MinimumUpdateIntervalSettings::Default,
-        DirtyRegionSettings::Default,
-        ColorFormat::Bgra8,
-        thread_id,
-        Arc::clone(&handler_error),
-    )?;
-    capture.start_capture()?;
-    let _starter_gone = started.send(thread_id);
-
-    run_message_loop()?;
-    capture.stop_capture();
-
-    let error = handler_error.lock().take();
-    error.map_or(Ok(()), Err)
+impl Drop for Capture {
+    fn drop(&mut self) {
+        // Waits for a frame being handled, and ignores any that follow.
+        lock(&self.state).on_frame = None;
+        // These only fail if the object is already closed.
+        let _closed = self.pool.RemoveFrameArrived(self.frame_arrived);
+        let _closed = self.session.Close();
+        let _closed = self.pool.Close();
+    }
 }
 
-/// Runs until `WM_QUIT`. `stop` posts it, and the capture itself does when the
-/// window closes or the handler fails.
-fn run_message_loop() -> Result<(), Error> {
-    let mut message = MSG::default();
-    loop {
-        // SAFETY: `message` is a live local, and the loop runs on the thread
-        // that owns the dispatcher queue.
-        unsafe {
-            match GetMessageW(&mut message, None, 0, 0).0 {
-                -1 => return Err(windows::core::Error::from_thread().into()),
-                0 => return Ok(()),
-                _ => {
-                    let _translated = TranslateMessage(&message);
-                    DispatchMessageW(&message);
-                }
+impl State {
+    /// Hands over every waiting frame. An error ends the capture.
+    fn receive(&mut self, pool: &Direct3D11CaptureFramePool) {
+        // An empty pool returns an error, which ends the loop.
+        while let Ok(frame) = pool.TryGetNextFrame() {
+            let Some(on_frame) = &mut self.on_frame else { return };
+            let result = handle(&frame, pool, &self.gpu, &mut self.pool_size, on_frame);
+            if let Err(error) = result {
+                tracing::error!(%error, "the capture stopped");
+                self.error = Some(error);
+                self.on_frame = None;
             }
         }
     }
 }
 
-fn capture_item(window: Window) -> Result<GraphicsCaptureItemType, Error> {
-    window.try_into().map_err(Error::WindowNotCapturable)
+fn handle(
+    frame: &Direct3D11CaptureFrame,
+    pool: &Direct3D11CaptureFramePool,
+    gpu: &Gpu,
+    pool_size: &mut SizeInt32,
+    on_frame: &mut OnFrame,
+) -> Result<(), Error> {
+    let size = frame.ContentSize()?;
+    if size != *pool_size {
+        // The window changed size, but this frame's texture still has the old
+        // one and may be cut off. Windows sends the next in the new size. This
+        // also happens at the start, before Windows leaves out the borders.
+        tracing::info!(width = size.Width, height = size.Height, "the captured size changed");
+        let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
+        pool.Recreate(&winrt_device(gpu)?, format, POOL_BUFFERS, size)?;
+        *pool_size = size;
+        return Ok(());
+    }
+    let surface: IDirect3DDxgiInterfaceAccess = frame.Surface()?.cast()?;
+    // SAFETY: a capture surface is always backed by a D3D11 texture, and a wrong
+    // interface would be an error, not undefined behaviour.
+    let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
+    // `SystemRelativeTime` is QPC time in 100 ns units.
+    let captured_at = Ticks(frame.SystemRelativeTime()?.Duration);
+    on_frame(&Texture::from_raw(texture, 0), captured_at)?;
+    // Returns the buffer now instead of when the last reference goes.
+    Ok(frame.Close()?)
 }
 
-struct FrameHandler {
-    on_frame: OnFrame,
+fn capture_item(window: Window) -> Result<GraphicsCaptureItem, Error> {
+    let (GraphicsCaptureItemType::Window((item, _))
+    | GraphicsCaptureItemType::Monitor((item, _))
+    | GraphicsCaptureItemType::Unknown((item, _))) =
+        window.try_into().map_err(Error::WindowNotCapturable)?;
+    Ok(item)
 }
 
-impl GraphicsCaptureApiHandler for FrameHandler {
-    type Flags = OnFrame;
-    type Error = Error;
-
-    fn new(context: Context<Self::Flags>) -> Result<Self, Self::Error> {
-        Ok(Self { on_frame: context.flags })
-    }
-
-    fn on_frame_arrived(
-        &mut self,
-        frame: &mut Frame,
-        _control: InternalCaptureControl,
-    ) -> Result<(), Self::Error> {
-        // `SystemRelativeTime` is QPC time in 100 ns units.
-        let captured_at = Ticks(frame.timestamp()?.Duration);
-        let texture = Texture::from_raw(frame.as_raw_texture().clone(), 0);
-        (self.on_frame)(&texture, captured_at)?;
-        Ok(())
-    }
-
-    fn on_closed(&mut self) -> Result<(), Self::Error> {
-        tracing::info!("the captured window closed");
-        Ok(())
-    }
+fn winrt_device(gpu: &Gpu) -> Result<IDirect3DDevice, Error> {
+    let device: IDXGIDevice = gpu.raw_device().cast()?;
+    // SAFETY: the device is live.
+    let inspectable = unsafe { CreateDirect3D11DeviceFromDXGIDevice(&device)? };
+    Ok(inspectable.cast()?)
 }
 
-struct WinRt;
-
-impl WinRt {
-    fn initialize() -> Result<Self, Error> {
-        // SAFETY: called once on a thread this module created, and paired with
-        // `RoUninitialize` in `drop`.
-        unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
-        Ok(Self)
-    }
-}
-
-impl Drop for WinRt {
-    fn drop(&mut self) {
-        // SAFETY: `initialize` succeeded on this thread.
-        unsafe { RoUninitialize() };
-    }
+/// Nothing panics while holding the lock, so a poisoned one is still valid.
+fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
+    state.lock().unwrap_or_else(PoisonError::into_inner)
 }

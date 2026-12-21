@@ -1,6 +1,4 @@
 use std::mem::ManuallyDrop;
-use std::thread;
-use std::time::Duration;
 
 use rewind_core::placement::{Placement, Rect, Size};
 use windows::Win32::Foundation::{HMODULE, RECT};
@@ -107,14 +105,16 @@ impl Gpu {
         &self.device
     }
 
-    pub(super) fn raw_context(&self) -> &ID3D11DeviceContext {
-        &self.context
-    }
-
     /// A BGRA texture that can receive captured frames and be converted.
     pub fn create_bgra_texture(&self, size: Size) -> Result<Texture, Error> {
         let bind = D3D11_BIND_SHADER_RESOURCE.0 | D3D11_BIND_RENDER_TARGET.0;
         self.create_texture(size, DXGI_FORMAT_B8G8R8A8_UNORM, D3D11_USAGE_DEFAULT, bind)
+    }
+
+    /// An NV12 texture the converter can write to.
+    pub fn create_nv12_texture(&self, size: Size) -> Result<Texture, Error> {
+        let bind = D3D11_BIND_RENDER_TARGET.0;
+        self.create_texture(size, DXGI_FORMAT_NV12, D3D11_USAGE_DEFAULT, bind)
     }
 
     fn create_texture(
@@ -339,11 +339,9 @@ impl Nv12Converter {
     }
 }
 
-/// Brings converted frames into CPU memory.
+/// A CPU-readable copy of a converted frame.
 pub struct Nv12Readback {
     gpu: Gpu,
-    /// Where the converter writes the frame to read next.
-    pub target: Texture,
     staging: Texture,
 }
 
@@ -356,59 +354,48 @@ pub struct Nv12Planes<'a> {
 
 impl Nv12Readback {
     pub fn new(gpu: &Gpu, size: Size) -> Result<Self, Error> {
-        let target = gpu.create_texture(
-            size,
-            DXGI_FORMAT_NV12,
-            D3D11_USAGE_DEFAULT,
-            D3D11_BIND_RENDER_TARGET.0,
-        )?;
         let staging = gpu.create_texture(size, DXGI_FORMAT_NV12, D3D11_USAGE_STAGING, 0)?;
-        Ok(Self { gpu: gpu.clone(), target, staging })
+        Ok(Self { gpu: gpu.clone(), staging })
     }
 
-    /// Waits for the GPU to finish `target` and passes its pixels to `read`.
-    pub fn read(&mut self, read: impl FnOnce(Nv12Planes)) -> Result<(), Error> {
-        self.gpu.copy(&self.target, &self.staging);
-        let mapped = self.map_when_ready()?;
+    /// Queues the copy of a converted frame. Overwrites the previous one.
+    pub fn start(&mut self, source: &Texture) {
+        self.gpu.copy(source, &self.staging);
+    }
+
+    /// Passes the pixels to `read` if the GPU has finished the copy, and returns
+    /// `None` otherwise. Never blocks: a blocking `Map` holds the device's
+    /// multithread lock, and the capture callback would wait for it.
+    pub fn try_read<T>(&mut self, read: impl FnOnce(Nv12Planes) -> T) -> Result<Option<T>, Error> {
+        let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
+        // SAFETY: the staging texture was created for CPU reads and isn't mapped;
+        // the out pointer refers to a live local.
+        let result = unsafe {
+            self.gpu.context.Map(
+                &self.staging.raw,
+                0,
+                D3D11_MAP_READ,
+                D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
+                Some(&mut mapped),
+            )
+        };
+        match result {
+            Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => return Ok(None),
+            other => other?,
+        }
 
         let stride = mapped.RowPitch as usize;
         let rows = self.staging.size.height as usize;
         // SAFETY: a mapped NV12 texture is `rows` rows of luma followed by half
-        // as many rows of interleaved chroma, all `RowPitch` bytes long. The
-        // slice ends before `Unmap`, because `read` can't keep what it borrows.
+        // as many rows of interleaved chroma, all `RowPitch` bytes long. `read`
+        // can't keep the slices past `Unmap`, since its result can't borrow them.
         unsafe {
             let pixels =
                 std::slice::from_raw_parts(mapped.pData.cast::<u8>(), stride * (rows + rows / 2));
             let (luma, chroma) = pixels.split_at(stride * rows);
-            read(Nv12Planes { luma, chroma, stride });
+            let value = read(Nv12Planes { luma, chroma, stride });
             self.gpu.context.Unmap(&self.staging.raw, 0);
-        }
-        Ok(())
-    }
-
-    /// Polls instead of blocking in `Map`: a blocking call holds the device's
-    /// multithread lock, and the capture callback would wait for it.
-    fn map_when_ready(&self) -> Result<D3D11_MAPPED_SUBRESOURCE, Error> {
-        loop {
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            // SAFETY: the staging texture was created for CPU reads and isn't
-            // mapped yet; the out pointer refers to a live local.
-            let result = unsafe {
-                self.gpu.context.Map(
-                    &self.staging.raw,
-                    0,
-                    D3D11_MAP_READ,
-                    D3D11_MAP_FLAG_DO_NOT_WAIT.0 as u32,
-                    Some(&mut mapped),
-                )
-            };
-            match result {
-                Ok(()) => return Ok(mapped),
-                Err(error) if error.code() == DXGI_ERROR_WAS_STILL_DRAWING => {
-                    thread::sleep(Duration::from_micros(200));
-                }
-                Err(error) => return Err(error.into()),
-            }
+            Ok(Some(value))
         }
     }
 }

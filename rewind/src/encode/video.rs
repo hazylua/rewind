@@ -1,3 +1,7 @@
+use std::collections::VecDeque;
+use std::thread;
+use std::time::Duration;
+
 use ffmpeg_next::codec::{self, encoder};
 use ffmpeg_next::util::{color, picture};
 use ffmpeg_next::{Dictionary, Packet, Rational, format, frame};
@@ -35,7 +39,7 @@ pub struct VideoFormat {
 
 /// Converts captured textures and encodes them.
 pub struct VideoEncoder {
-    encoder: encoder::video::Encoder,
+    stream: PacketStream,
     pub kind: EncoderKind,
     size: Size,
     converter: Nv12Converter,
@@ -43,9 +47,105 @@ pub struct VideoEncoder {
     gpu: Gpu,
 }
 
+/// An open FFmpeg encoder and the packets it has finished.
+struct PacketStream {
+    encoder: encoder::video::Encoder,
+    finished: VecDeque<Packet>,
+}
+
+impl PacketStream {
+    fn send(&mut self, frame: &frame::Video) -> Result<(), ffmpeg_next::Error> {
+        self.until_accepted(|encoder| encoder.send_frame(frame))
+    }
+
+    fn end(&mut self) -> Result<(), ffmpeg_next::Error> {
+        self.until_accepted(|encoder| encoder.send_eof())
+    }
+
+    /// A full encoder refuses frames, and the end of the stream too, until
+    /// packets are taken out. This takes them out and tries again.
+    fn until_accepted(
+        &mut self,
+        send: impl Fn(&mut encoder::video::Encoder) -> Result<(), ffmpeg_next::Error>,
+    ) -> Result<(), ffmpeg_next::Error> {
+        loop {
+            match send(&mut self.encoder) {
+                Err(TRY_AGAIN) => match self.receive_from_encoder()? {
+                    Some(packet) => self.finished.push_back(packet),
+                    None => thread::sleep(POLL),
+                },
+                result => return result,
+            }
+        }
+    }
+
+    fn receive(&mut self) -> Result<Option<Packet>, ffmpeg_next::Error> {
+        match self.finished.pop_front() {
+            Some(packet) => Ok(Some(packet)),
+            None => self.receive_from_encoder(),
+        }
+    }
+
+    fn receive_from_encoder(&mut self) -> Result<Option<Packet>, ffmpeg_next::Error> {
+        let mut packet = Packet::empty();
+        match self.encoder.receive_packet(&mut packet) {
+            Ok(()) => Ok(Some(packet)),
+            Err(TRY_AGAIN | ffmpeg_next::Error::Eof) => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+}
+
 enum FrameSource {
-    Cpu(Nv12Readback),
+    Cpu(ReadbackQueue),
     Gpu(HardwareFrames),
+}
+
+/// Frames on their way from the GPU to the CPU. On a GPU that a game keeps busy
+/// each takes tens of milliseconds, so several have to be under way at once.
+struct ReadbackQueue {
+    converted: Texture,
+    free: Vec<Nv12Readback>,
+    /// Oldest first.
+    pending: VecDeque<(Nv12Readback, FrameTiming)>,
+}
+
+const READBACKS: usize = 16;
+/// How long to wait before asking the GPU or the encoder again.
+const POLL: Duration = Duration::from_micros(200);
+const TRY_AGAIN: ffmpeg_next::Error =
+    ffmpeg_next::Error::Other { errno: ffmpeg_next::error::EAGAIN };
+
+impl ReadbackQueue {
+    fn new(gpu: &Gpu, size: Size) -> Result<Self, d3d::Error> {
+        let free =
+            (0..READBACKS).map(|_| Nv12Readback::new(gpu, size)).collect::<Result<_, _>>()?;
+        Ok(Self { converted: gpu.create_nv12_texture(size)?, free, pending: VecDeque::new() })
+    }
+
+    /// Queues the readback of the frame in `converted`. The next frame can be
+    /// converted into it at once: the GPU keeps the order of its commands.
+    fn start(&mut self, mut readback: Nv12Readback, timing: FrameTiming) {
+        readback.start(&self.converted);
+        self.pending.push_back((readback, timing));
+    }
+
+    /// Takes out the oldest frame if it has arrived.
+    fn try_take(&mut self, size: Size) -> Result<Option<frame::Video>, d3d::Error> {
+        let Some((mut readback, timing)) = self.pending.pop_front() else { return Ok(None) };
+        let pixels = readback.try_read(|planes| to_frame(size, &planes))?;
+        match pixels {
+            Some(mut frame) => {
+                set_timing(&mut frame, timing);
+                self.free.push(readback);
+                Ok(Some(frame))
+            }
+            None => {
+                self.pending.push_front((readback, timing));
+                Ok(None)
+            }
+        }
+    }
 }
 
 impl VideoEncoder {
@@ -65,7 +165,7 @@ impl VideoEncoder {
 
         let converter = Nv12Converter::new(gpu, captured.size, size)?;
         let frames = match hand_off {
-            HandOff::CpuCopy => FrameSource::Cpu(Nv12Readback::new(gpu, size)?),
+            HandOff::CpuCopy => FrameSource::Cpu(ReadbackQueue::new(gpu, size)?),
             HandOff::ZeroCopy => FrameSource::Gpu(HardwareFrames::new(gpu, size)?),
         };
         let mut failures = Vec::new();
@@ -76,7 +176,8 @@ impl VideoEncoder {
                     let luid = format!("{:#x}", gpu.luid);
                     let adapter = &gpu.adapter_name;
                     tracing::info!(name, ?hand_off, ?size, adapter, luid, "opened the encoder");
-                    return Ok(Self { encoder, kind, size, converter, frames, gpu: gpu.clone() });
+                    let stream = PacketStream { encoder, finished: VecDeque::new() };
+                    return Ok(Self { stream, kind, size, converter, frames, gpu: gpu.clone() });
                 }
                 Err(error) => {
                     tracing::warn!(name, %error, "can't open this encoder");
@@ -89,9 +190,10 @@ impl VideoEncoder {
 
     /// The open codec context, for the muxer to copy its parameters from.
     pub fn context(&self) -> &codec::Context {
-        self.encoder.as_ref()
+        self.stream.encoder.as_ref()
     }
 
+    /// Queues a frame. `texture` can be reused as soon as this returns.
     pub(crate) fn send(
         &mut self,
         texture: &Texture,
@@ -101,42 +203,51 @@ impl VideoEncoder {
             self.converter = Nv12Converter::new(&self.gpu, texture.size, self.size)?;
         }
         let placement = place(texture.size, self.size);
-        let mut frame = match &mut self.frames {
-            FrameSource::Cpu(readback) => {
-                self.converter.convert(texture, placement, &readback.target)?;
-                let mut frame =
-                    frame::Video::new(format::Pixel::NV12, self.size.width, self.size.height);
-                readback.read(|planes| fill(&mut frame, &planes))?;
-                frame
+        match &mut self.frames {
+            FrameSource::Cpu(queue) => {
+                while let Some(frame) = queue.try_take(self.size)? {
+                    self.stream.send(&frame)?;
+                }
+                let readback = loop {
+                    if let Some(readback) = queue.free.pop() {
+                        break readback;
+                    }
+                    match queue.try_take(self.size)? {
+                        Some(frame) => self.stream.send(&frame)?,
+                        None => thread::sleep(POLL),
+                    }
+                };
+                self.converter.convert(texture, placement, &queue.converted)?;
+                queue.start(readback, timing);
             }
             FrameSource::Gpu(pool) => {
-                let (frame, target) = pool.next_frame()?;
+                let (mut frame, target) = pool.next_frame()?;
                 self.converter.convert(texture, placement, &target)?;
-                frame
+                set_timing(&mut frame, timing);
+                self.stream.send(&frame)?;
             }
-        };
-        frame.set_pts(Some(timing.pts.0));
-        frame.set_kind(if timing.keyframe { picture::Type::I } else { picture::Type::None });
-        Ok(self.encoder.send_frame(&frame)?)
+        }
+        Ok(())
     }
 
-    /// Tells the encoder that no more frames follow, so it releases what it holds.
+    /// Encodes the frames still on their way and tells the encoder that no more
+    /// follow, so it releases what it holds.
     pub fn finish(&mut self) -> Result<(), EncodeError> {
-        Ok(self.encoder.send_eof()?)
+        if let FrameSource::Cpu(queue) = &mut self.frames {
+            while !queue.pending.is_empty() {
+                match queue.try_take(self.size)? {
+                    Some(frame) => self.stream.send(&frame)?,
+                    None => thread::sleep(POLL),
+                }
+            }
+        }
+        Ok(self.stream.end()?)
     }
 
     /// The next finished packet. `None` means it needs more frames, or that it
     /// has returned everything after `finish`.
     pub fn receive(&mut self) -> Result<Option<Packet>, EncodeError> {
-        let mut packet = Packet::empty();
-        match self.encoder.receive_packet(&mut packet) {
-            Ok(()) => Ok(Some(packet)),
-            Err(
-                ffmpeg_next::Error::Eof
-                | ffmpeg_next::Error::Other { errno: ffmpeg_next::error::EAGAIN },
-            ) => Ok(None),
-            Err(error) => Err(error.into()),
-        }
+        Ok(self.stream.receive()?)
     }
 }
 
@@ -183,8 +294,14 @@ fn open_encoder(
     video.open_as_with(codec, dictionary)
 }
 
-fn fill(frame: &mut frame::Video, planes: &Nv12Planes) {
-    let row_bytes = frame.width() as usize;
+fn set_timing(frame: &mut frame::Video, timing: FrameTiming) {
+    frame.set_pts(Some(timing.pts.0));
+    frame.set_kind(if timing.keyframe { picture::Type::I } else { picture::Type::None });
+}
+
+fn to_frame(size: Size, planes: &Nv12Planes) -> frame::Video {
+    let mut frame = frame::Video::new(format::Pixel::NV12, size.width, size.height);
+    let row_bytes = size.width as usize;
     for (index, pixels) in [planes.luma, planes.chroma].into_iter().enumerate() {
         let stride = frame.stride(index);
         let rows = frame.data_mut(index).chunks_mut(stride).zip(pixels.chunks(planes.stride));
@@ -192,4 +309,5 @@ fn fill(frame: &mut frame::Video, planes: &Nv12Planes) {
             to[..row_bytes].copy_from_slice(&from[..row_bytes]);
         }
     }
+    frame
 }
