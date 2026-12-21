@@ -1,5 +1,3 @@
-//! Records the sound of one program.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -12,41 +10,29 @@ use wasapi::{AudioClient, DeviceEnumerator, Direction, StreamMode, WasapiError, 
 use super::{SAMPLE_BYTES, wave_format};
 use crate::encode::CHANNELS;
 
-/// Windows dates a program's own sound later than it's heard, by 13 to 22 ms
-/// depending on the moment the recording starts. Measured on Windows 10 build 19045
-/// against the times the speakers' device reports for the same sound.
 const PROGRAM_LAG: Ticks = Ticks::from_millis(17);
-/// Room for a moment in which Windows doesn't run this thread, in units of 100 ns.
 const DEVICE_BUFFER: i64 = 2_000_000;
-/// Blocks are 10 ms, so this is enough for the encoder to be busy for 5 seconds.
 const BLOCKS: usize = 500;
-/// How often to look whether to stop when no sound comes.
 const CHECK_MILLIS: u32 = 100;
-/// How long to wait after an error, like a device that was unplugged.
 const RETRY: Duration = Duration::from_secs(1);
 
-/// Sound that was heard from `at` on. The channels alternate.
 pub struct Block {
     pub at: Ticks,
     pub samples: Vec<f32>,
 }
 
-/// Whose sound is recorded.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Heard {
     Program,
-    /// Older versions of Windows can't tell the programs apart.
     Everything,
 }
 
-/// Records until it's dropped.
 pub struct Loopback {
     stopped: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
 impl Loopback {
-    /// `report` is told whose sound it is once that is known, or why there is none.
     pub fn start(
         process: u32,
         report: impl Fn(Result<Heard, String>) + Send + 'static,
@@ -82,7 +68,6 @@ impl Listener {
             return;
         }
         let mut reported = None;
-        // After that, an error must not lead to recording other programs.
         let mut only_program = false;
         while !self.stopped.load(Ordering::Relaxed) {
             let opened = if only_program {
@@ -119,7 +104,6 @@ impl Listener {
         client.start_stream()?;
         let mut is_behind = false;
         while !self.stopped.load(Ordering::Relaxed) {
-            // Without any sound playing there may be no events, which isn't an error.
             let _signalled = event.wait_for_event(CHECK_MILLIS);
             while let Some(frames) = capture.get_next_packet_size()?.filter(|frames| *frames > 0) {
                 let mut bytes = vec![0; frames as usize * CHANNELS * SAMPLE_BYTES];
@@ -134,7 +118,6 @@ impl Listener {
                     Ok(()) => is_behind = false,
                     Err(TrySendError::Disconnected(_)) => return Ok(()),
                     Err(TrySendError::Full(_)) => {
-                        // The encoder fills the gap with silence.
                         if !std::mem::replace(&mut is_behind, true) {
                             tracing::warn!("lost sound: the encoder is behind");
                         }

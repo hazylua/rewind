@@ -1,6 +1,3 @@
-# Builds rewind and packs everything it needs to run into target/package, as a zip with
-# its SHA-256 beside it. Run tools/fetch-ffmpeg.ps1 first. With -Installer it also builds
-# the install wizard, which needs Inno Setup 6.6 or later.
 param([switch]$Installer)
 
 $ErrorActionPreference = 'Stop'
@@ -8,14 +5,12 @@ $ProgressPreference = 'SilentlyContinue'
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 function Invoke-Cargo {
-    # Cargo writes its progress to stderr, which isn't a failure.
     $ErrorActionPreference = 'Continue'
     $output = & cargo @args
     if ($LASTEXITCODE -ne 0) { throw "cargo $($args[0]) failed" }
     $output
 }
 
-# The license texts of every crate that is built into rewind.
 function Get-CrateLicenses($metadata) {
     'Rust standard library'
     'License: MIT OR Apache-2.0, used under Apache-2.0, see Apache-2.0.txt'
@@ -30,7 +25,6 @@ function Get-CrateLicenses($metadata) {
     foreach ($name in $names) {
         $package = $folders[$name]
         if (-not $package) { throw "cargo metadata doesn't know $name" }
-        # The workspace's own crates have the license beside the program.
         if (-not $package.source) { continue }
         "=" * 80
         "$name"
@@ -39,7 +33,6 @@ function Get-CrateLicenses($metadata) {
         $texts = Get-ChildItem (Split-Path $package.manifest_path -Parent) -Recurse -Depth 2 -File |
             Where-Object { $_.Name -match '^(LICEN[SC]E|COPYING|NOTICE|OFL|UFL|UNLICENSE)' -and $_.Extension -notin '.rs', '.html' }
         if (-not $texts) {
-            # WTFPL doesn't ask for its text. Every other one has to come along.
             if ($package.license -match 'Apache-2\.0') { 'Used under Apache-2.0, see Apache-2.0.txt' }
             elseif ($package.license -ne 'WTFPL') { throw "$name comes without its license text" }
         }
@@ -64,7 +57,6 @@ function Write-Hash($file) {
     Write-Output "Packed $file"
 }
 
-# Before the long build, in case it's missing.
 if ($Installer) { $compiler = Find-InnoSetup }
 
 $metadata = Invoke-Cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json

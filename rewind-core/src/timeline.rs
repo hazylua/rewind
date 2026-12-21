@@ -1,17 +1,11 @@
-//! What the timeline shows and which recorded frame belongs to a point on it.
-
 use std::ops::Range;
 use std::sync::Arc;
 
 use crate::ring::Segment;
 use crate::time::Ticks;
 
-/// The most the timeline zooms in.
 const SHORTEST_VIEW: Ticks = Ticks::from_seconds(1);
-/// What an almost empty buffer is shown as, so that its first seconds don't
-/// fill the whole width.
 const SHORTEST_WHOLE: Ticks = Ticks::from_seconds(10);
-/// Distances between the ruler's labels, in milliseconds.
 const RULER_STEPS: [i64; 16] = [
     100, 200, 500, 1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
     1_800_000, 3_600_000, 7_200_000,
@@ -28,17 +22,14 @@ impl Span {
         self.end - self.start
     }
 
-    /// Where `time` is, from 0 at the start to 1 at the end.
     pub fn fraction(self, time: Ticks) -> f64 {
         (time - self.start).0 as f64 / self.length().0.max(1) as f64
     }
 
-    /// The opposite of `fraction`.
     pub fn at(self, fraction: f64) -> Ticks {
         self.start + scaled(self.length(), fraction)
     }
 
-    /// Moves the span as little as possible so that it lies within `limits`.
     fn moved_into(self, limits: Span) -> Span {
         let latest = Ticks((limits.end - self.length()).0.max(limits.start.0));
         let start = Ticks(self.start.0.clamp(limits.start.0, latest.0));
@@ -50,13 +41,11 @@ fn scaled(ticks: Ticks, factor: f64) -> Ticks {
     Ticks((ticks.0 as f64 * factor).round() as i64)
 }
 
-/// From the oldest to the newest recorded moment.
 pub fn recorded(segments: &[Arc<Segment>]) -> Option<Span> {
     let (first, last) = (segments.first()?, segments.last()?);
     Some(Span { start: first.index.start, end: last.index.end })
 }
 
-/// Where nothing was recorded in between.
 pub fn gaps(segments: &[Arc<Segment>]) -> impl Iterator<Item = Span> {
     segments
         .windows(2)
@@ -64,10 +53,8 @@ pub fn gaps(segments: &[Arc<Segment>]) -> impl Iterator<Item = Span> {
         .filter(|gap| gap.start < gap.end)
 }
 
-/// The part of the timeline on screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TimelineView {
-    /// `None` shows everything, however much that becomes.
     zoomed: Option<Span>,
 }
 
@@ -81,7 +68,6 @@ impl TimelineView {
         self.zoomed.map_or(whole, |zoomed| zoomed.moved_into(whole))
     }
 
-    /// Shows `factor` times as much detail, with `around` staying where it is.
     pub fn zoom(&mut self, recorded: Span, factor: f64, around: Ticks) {
         let (whole, visible) = (whole(recorded), self.visible(recorded));
         let length = scaled(visible.length(), 1.0 / factor).max(SHORTEST_VIEW);
@@ -100,7 +86,6 @@ impl TimelineView {
         }
     }
 
-    /// Scrolls only as far as needed to have `time` on screen.
     pub fn reveal(&mut self, recorded: Span, time: Ticks) {
         let visible = self.visible(recorded);
         if time < visible.start {
@@ -116,23 +101,18 @@ fn whole(recorded: Span) -> Span {
     Span { start: recorded.start, end }
 }
 
-/// The distance between labels on a ruler that has room for `labels` of them.
 pub fn ruler_step(visible: Span, labels: f64) -> Ticks {
     let room = visible.length().as_millis_f64() / labels.max(1.0);
     let step = RULER_STEPS.iter().find(|step| **step as f64 >= room);
     Ticks::from_millis(*step.unwrap_or(&RULER_STEPS[RULER_STEPS.len() - 1]))
 }
 
-/// A recorded frame, as positions in the list of segments and in the segment's
-/// list of frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Place {
     pub segment: usize,
     pub frame: usize,
 }
 
-/// The frame on screen at `time`. Before the first frame that is the first one,
-/// and in a gap the last one before it.
 pub fn frame_at(segments: &[Arc<Segment>], time: Ticks) -> Option<Place> {
     let started = segments.partition_point(|segment| segment.index.start <= time);
     let segment = started.saturating_sub(1);
@@ -141,7 +121,6 @@ pub fn frame_at(segments: &[Arc<Segment>], time: Ticks) -> Option<Place> {
     Some(Place { segment, frame: shown.saturating_sub(1) })
 }
 
-/// The keyframe closest to `time`.
 pub fn nearest_keyframe(segments: &[Arc<Segment>], time: Ticks) -> Option<Place> {
     let around = frame_at(segments, time)?.segment;
     let distance = |place: &Place| {
@@ -157,14 +136,12 @@ pub fn nearest_keyframe(segments: &[Arc<Segment>], time: Ticks) -> Option<Place>
         .min_by_key(distance)
 }
 
-/// The keyframe that decoding has to start from to show `place`.
 pub fn keyframe_before(segments: &[Arc<Segment>], place: Place) -> Place {
     let frames = &segments[place.segment].index.frames;
     let frame = frames[..=place.frame].iter().rposition(|frame| frame.keyframe).unwrap_or(0);
     Place { frame, ..place }
 }
 
-/// The frames that decode from one keyframe, the group that `place` is in.
 pub fn group_around(segments: &[Arc<Segment>], place: Place) -> Range<usize> {
     let frames = &segments[place.segment].index.frames;
     let next = frames[place.frame + 1..].iter().position(|frame| frame.keyframe);
@@ -172,8 +149,6 @@ pub fn group_around(segments: &[Arc<Segment>], place: Place) -> Range<usize> {
     keyframe_before(segments, place).frame..end
 }
 
-/// Where the picture that `place` shows was new. A repeat shows an earlier one,
-/// which may not be in the buffer any more: then this is `place` itself.
 pub fn picture_at(segments: &[Arc<Segment>], place: Place) -> Place {
     let entry = &segments[place.segment].index.frames[place.frame];
     if !entry.repeat {
@@ -185,8 +160,6 @@ pub fn picture_at(segments: &[Arc<Segment>], place: Place) -> Place {
     original.filter(is_same).unwrap_or(place)
 }
 
-/// The next new picture after `place`, or the one before the picture it shows.
-/// Repeats are skipped. `None` at the end of the buffer.
 pub fn step(segments: &[Arc<Segment>], place: Place, forward: bool) -> Option<Place> {
     if forward {
         next_picture(segments, place)
@@ -218,7 +191,6 @@ fn previous_picture(segments: &[Arc<Segment>], before: Place) -> Option<Place> {
     None
 }
 
-/// Hours, minutes, seconds and milliseconds, such as `0:04:09.250`.
 pub fn timecode(time: Ticks) -> String {
     let millis = time.0.max(0) / Ticks::from_millis(1).0;
     let (seconds, millis) = (millis / 1000, millis % 1000);
@@ -226,12 +198,10 @@ pub fn timecode(time: Ticks) -> String {
     format!("{}:{:02}:{seconds:02}.{millis:03}", minutes / 60, minutes % 60)
 }
 
-/// A ruler's label: as short as `step` allows.
 pub fn ruler_label(time: Ticks, step: Ticks) -> String {
     let full = timecode(time);
     let whole_hours = time.0 / Ticks::from_seconds(3600).0;
     let short = if whole_hours > 0 { &full[..] } else { full.strip_prefix("0:").unwrap_or(&full) };
-    // Tenths are only there when the labels are closer than a second.
     let end = if step < Ticks::from_seconds(1) { 2 } else { 4 };
     short[..short.len() - end].to_owned()
 }
@@ -245,7 +215,6 @@ mod tests {
         Span { start: Ticks::from_seconds(start), end: Ticks::from_seconds(end) }
     }
 
-    /// Two-second segments with a frame every 100 ms and a keyframe every second.
     fn segments(starts: &[i64]) -> Vec<Arc<Segment>> {
         let segment = |(id, start): (usize, &i64)| {
             let start = Ticks::from_seconds(*start);
@@ -299,7 +268,6 @@ mod tests {
         assert_eq!(view.visible(span(0, 60)), span(50, 60));
         view.reveal(span(0, 60), Ticks::from_seconds(45));
         assert_eq!(view.visible(span(0, 60)), span(45, 55));
-        // The oldest part was deleted in the meantime.
         assert_eq!(view.visible(span(50, 110)), span(50, 60));
     }
 
@@ -309,7 +277,6 @@ mod tests {
         let place = |segment, frame| Some(Place { segment, frame });
         assert_eq!(frame_at(&segments, Ticks::from_millis(-50)), place(0, 0));
         assert_eq!(frame_at(&segments, Ticks::from_millis(2350)), place(1, 3));
-        // In the gap, and past the end.
         assert_eq!(frame_at(&segments, Ticks::from_seconds(7)), place(1, 19));
         assert_eq!(frame_at(&segments, Ticks::from_seconds(99)), place(2, 19));
         assert_eq!(frame_at(&[], Ticks(0)), None);
@@ -326,8 +293,6 @@ mod tests {
         assert_eq!(keyframe_before(&segments, place(1, 9)), place(1, 0));
     }
 
-    /// Segments whose frames are 100 ms apart. A keyframe is `K`, or `k` if it's a
-    /// repeat. Other frames are `n`, or `r` if they are a repeat.
     fn with_repeats(segments: &[&str]) -> Vec<Arc<Segment>> {
         let (mut at, mut number) = (Ticks(0), 0);
         let segment = |(id, kinds): (usize, &&str)| {
@@ -353,7 +318,6 @@ mod tests {
 
     #[test]
     fn steps_visit_every_new_picture_once_in_both_directions() {
-        // The middle segment has nothing new in it.
         let segments = with_repeats(&["KnrnKr", "krrk", "krnK"]);
         let mut pictures = vec![(0, 0), (0, 1), (0, 3), (0, 4), (2, 2), (2, 3)];
         assert_eq!(walk(&segments, Place { segment: 0, frame: 0 }, true), pictures);
@@ -368,7 +332,6 @@ mod tests {
         assert_eq!(picture_at(&segments, repeat), Place { segment: 0, frame: 1 });
         assert_eq!(step(&segments, repeat, false), Some(Place { segment: 0, frame: 0 }));
         assert_eq!(step(&segments, repeat, true), None);
-        // The picture it repeats has been deleted.
         let rest = &segments[1..];
         let repeat = Place { segment: 0, frame: 1 };
         assert_eq!(picture_at(rest, repeat), repeat);

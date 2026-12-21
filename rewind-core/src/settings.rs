@@ -5,30 +5,25 @@ use serde::{Deserialize, Serialize};
 use crate::placement::Size;
 use crate::time::Ticks;
 
-/// Everything the user can configure. Missing fields take their defaults, and
-/// unknown ones are rejected, so a typo doesn't silently do nothing.
+const BITRATE_FRAME_RATE: u64 = 60;
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Settings {
     pub buffer_seconds: u32,
     pub frame_rate_cap: FrameRateCap,
     pub quality: Quality,
-    /// Replaces the bitrate limit that comes with `quality`.
     pub custom_bitrate_mbps: Option<u32>,
     pub keyframe_interval_ms: u32,
     pub output_scale: OutputScale,
     pub codec: Codec,
-    /// `None` means the app's own folder.
     pub buffer_folder: Option<PathBuf>,
     pub clips_folder: Option<PathBuf>,
-    /// `None` means twice the estimated size of the buffer.
     pub max_disk_gb: Option<u32>,
     pub hotkey_save_seconds: u32,
     pub save_hotkey: String,
     pub audio: bool,
     pub capture_cursor: bool,
-    /// Part of a graphics adapter's name. A name, because the LUID changes when
-    /// Windows restarts. `None` means the adapter driving the captured monitor.
     pub capture_adapter: Option<String>,
 }
 
@@ -106,7 +101,6 @@ impl Settings {
         self.problems().into_iter().next().map_or(Ok(()), Err)
     }
 
-    /// Everything that is wrong, at most once per setting.
     pub fn problems(&self) -> Vec<InvalidSetting> {
         let ranges = [
             ("buffer_seconds", 30, 1800, Some(self.buffer_seconds)),
@@ -121,7 +115,6 @@ impl Settings {
         });
         let texts = [
             ("save_hotkey", Some(&self.save_hotkey)),
-            // An empty name would match every adapter.
             ("capture_adapter", self.capture_adapter.as_ref()),
         ];
         let empty = texts.into_iter().filter_map(|(name, text)| {
@@ -130,9 +123,6 @@ impl Settings {
         out_of_range.chain(empty).collect()
     }
 
-    /// Whether changing to `new` starts a new buffer. The segments of one buffer all
-    /// have the same format, and are in one folder. The other settings apply while
-    /// recording goes on.
     pub fn needs_new_buffer(&self, new: &Self) -> bool {
         let applied = Self {
             buffer_seconds: new.buffer_seconds,
@@ -149,8 +139,6 @@ impl Settings {
         Ticks::from_millis(i64::from(self.keyframe_interval_ms))
     }
 
-    /// The most the encoder may spend, in bits per second. Constant quality
-    /// usually stays well below it.
     pub fn max_bitrate(&self, encoded: Size) -> u64 {
         if let Some(megabits) = self.custom_bitrate_mbps {
             return u64::from(megabits) * 1_000_000;
@@ -161,19 +149,14 @@ impl Settings {
             Quality::High => 240,
         };
         let pixels = u64::from(encoded.width) * u64::from(encoded.height);
-        // The limit is sized for 60 frames per second at any refresh rate: faster
-        // capture has smaller differences between frames.
-        (pixels * 60 * millibits_per_pixel / 1000).max(2_000_000)
+        (pixels * BITRATE_FRAME_RATE * millibits_per_pixel / 1000).max(2_000_000)
     }
 
-    /// The most the whole buffer can take on disk, with sound.
     pub fn estimated_bytes(&self, encoded: Size) -> u64 {
         const SOUND: u64 = 160_000;
         (self.max_bitrate(encoded) + SOUND) / 8 * u64::from(self.buffer_seconds)
     }
 
-    /// The disk cap. Without a setting it leaves room for as much again in pinned
-    /// segments.
     pub fn max_disk_bytes(&self, encoded: Size) -> u64 {
         match self.max_disk_gb {
             Some(gigabytes) => u64::from(gigabytes) * 1_000_000_000,
@@ -204,7 +187,6 @@ impl OutputScale {
 }
 
 impl InvalidSetting {
-    /// The setting's name in the file.
     pub fn name(&self) -> &'static str {
         match self {
             Self::OutOfRange { name, .. } | Self::Empty { name } => name,

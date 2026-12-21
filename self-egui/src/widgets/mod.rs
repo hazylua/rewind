@@ -1,5 +1,3 @@
-//! SELF's components as egui widgets.
-
 mod button;
 mod dialog;
 mod dot;
@@ -37,7 +35,6 @@ pub enum Tone {
     Danger,
 }
 
-/// Scrolls to a widget that was reached with the Tab key.
 fn reveal(response: &Response) {
     if response.gained_focus() {
         response.scroll_to_me(None);
@@ -45,7 +42,6 @@ fn reveal(response: &Response) {
 }
 
 impl Tone {
-    /// The color of a dot or a rail.
     fn mark(self, colors: &Colors) -> Color32 {
         match self {
             Tone::Neutral => colors.border_strong,

@@ -1,5 +1,3 @@
-//! The global hotkey that saves a clip.
-
 use global_hotkey::hotkey::HotKey;
 use global_hotkey::{Error, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
@@ -10,19 +8,14 @@ pub struct HotkeyError {
     source: Box<dyn std::error::Error + Send + Sync>,
 }
 
-/// The hotkey works for as long as this is held.
 pub struct Hotkey {
     _manager: GlobalHotKeyManager,
 }
 
-/// Whether `keys` is a hotkey, without trying whether it's free.
 pub fn is_valid(keys: &str) -> bool {
     keys.parse::<HotKey>().is_ok()
 }
 
-/// Calls `on_press` whenever `keys` is pressed, whichever window has the focus.
-/// This thread has to handle its window messages for that. There can be only one
-/// hotkey at a time.
 pub fn register(
     keys: &str,
     on_press: impl Fn() + Send + Sync + 'static,

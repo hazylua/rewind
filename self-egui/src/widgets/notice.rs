@@ -3,8 +3,6 @@ use egui::{Align, Frame, Layout, Margin, RichText, Stroke, Ui, pos2, vec2};
 use super::{Button, Tone, Variant};
 use crate::{theme, tokens};
 
-/// A message in a tone that stays until it's closed. Returns whether its close
-/// button was pressed.
 pub fn notice(ui: &mut Ui, tone: Tone, message: &str) -> bool {
     let colors = theme::colors(ui);
     let fill = match tone {

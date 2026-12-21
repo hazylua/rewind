@@ -1,7 +1,3 @@
-//! Which frames of a clip are repeats, as text for the file's metadata. A video
-//! file has no place of its own for that.
-
-/// One hexadecimal digit for every four frames.
 pub fn to_text(repeats: &[bool]) -> String {
     let digit = |frames: &[bool]| {
         let bit = |(position, repeat): (usize, &bool)| u32::from(*repeat) << position;
@@ -10,8 +6,6 @@ pub fn to_text(repeats: &[bool]) -> String {
     repeats.chunks(4).filter_map(|frames| char::from_digit(digit(frames), 16)).collect()
 }
 
-/// The opposite, for a clip of `frames` frames. `None` if the text is for another
-/// number of frames, as after someone has cut the file.
 pub fn from_text(text: &str, frames: usize) -> Option<Vec<bool>> {
     if text.chars().count() != frames.div_ceil(4) {
         return None;

@@ -1,9 +1,3 @@
-//! The machine-readable frame number `framecounter` draws: a row of black and
-//! white cells across the bottom of its window. Each bit is drawn twice, once
-//! inverted, so a damaged or half-updated row reads as nothing, not as a wrong
-//! number.
-
-/// `framecounter --click` clicks with every frame whose number is a multiple of this.
 pub const CLICK_FRAMES: u32 = 60;
 pub const CLICK_HERTZ: f32 = 2000.0;
 pub const CLICK_SECONDS: f32 = 0.01;
@@ -12,12 +6,9 @@ const BITS: usize = 20;
 pub const CELLS: usize = BITS * 2;
 pub const MAX_NUMBER: u32 = (1 << BITS) - 1;
 
-/// Height of the row in points. Readers sample `SAMPLE_HEIGHT` pixels above the
-/// bottom edge, inside the row at any display scale from 100 %.
 pub const ROW_HEIGHT: f32 = 48.0;
 pub const SAMPLE_HEIGHT: u32 = 20;
 
-/// Whether each cell is white, left to right. Numbers wrap after `MAX_NUMBER`.
 pub fn cells(number: u32) -> [bool; CELLS] {
     std::array::from_fn(|cell| {
         let bit = number >> (BITS - 1 - cell % BITS) & 1 == 1;
@@ -25,8 +16,6 @@ pub fn cells(number: u32) -> [bool; CELLS] {
     })
 }
 
-/// Reads the number from one row of luma samples as wide as the window.
-/// Returns `None` when the row doesn't hold a valid pattern.
 pub fn read(row: &[u8]) -> Option<u32> {
     if row.len() < CELLS * 4 {
         return None;

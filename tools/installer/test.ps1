@@ -1,6 +1,3 @@
-# Installs, updates and uninstalls rewind with the wizard from tools\package.ps1 -Installer.
-# Only for a machine that is thrown away afterwards: it replaces what is installed.
-
 $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This would replace the rewind on this PC, so it only runs on GitHub' }
 Set-Location (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent)
@@ -56,7 +53,6 @@ Assert-That 'updates' ((Invoke-Setup) -eq 0)
 Assert-That 'ended the running rewind' ((Get-Running) -eq 0)
 Assert-That 'kept the start with Windows and the shortcut' (((Get-StartCommand) -eq $startCommand) -and (Test-Path $desktop))
 
-# A rewind that can't be ended
 $terminal = [IO.File]::Open("$app\rewind.exe", 'Open', 'Read', 'Read')
 try {
     Assert-That 'refuses to update a program in use' ((Invoke-Setup) -ne 0)
@@ -64,7 +60,6 @@ try {
     Assert-That 'refuses to uninstall it' (Test-Path "$app\rewindw.exe")
 } finally { $terminal.Close() }
 
-# Uninstall without and with the data
 $ours = "$data\buffer\segment-00000001.ts", "$data\buffer\segment-00000001.index", "$data\buffer\buffer.txt", $settings
 $clip = "$data\buffer\a clip.mp4"
 foreach ($file in $ours + $clip) { Set-Content -LiteralPath $file 'x' }

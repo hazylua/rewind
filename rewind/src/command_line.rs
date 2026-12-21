@@ -1,5 +1,3 @@
-//! Command-line options shared by the app and the zero-copy test.
-
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,7 +22,6 @@ struct Options {
     no_window: bool,
 }
 
-/// Runs a recording described by command-line options and prints the result.
 pub fn record_from_options(
     options: impl Iterator<Item = String>,
     default_seconds: u64,
@@ -43,7 +40,6 @@ pub fn record_from_options(
     Ok(())
 }
 
-/// Fills the buffer as described by command-line options, until Enter is pressed.
 pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let options = parse(options)?;
     ensure!(options.output.is_none(), "--out is only for `rewind record`");
@@ -67,8 +63,6 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
     Ok(())
 }
 
-/// Opens the window, where the user chooses what to record. With `--background` only
-/// the icon beside the clock shows, until the program chosen last time opens.
 pub fn open(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let mut first = First::Choose;
     for option in options {
@@ -82,15 +76,12 @@ pub fn open(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     Ok(())
 }
 
-/// Receives once Enter is pressed. Stays silent without a terminal to press Enter in.
 fn enter_pressed() -> io::Result<Receiver<()>> {
     let (sender, receiver) = bounded(1);
     thread::Builder::new().name("terminal".to_owned()).spawn(move || {
         if io::stdin().read_line(&mut String::new()).is_ok_and(|bytes| bytes > 0) {
-            // Fails if the recording has ended by itself.
             let _delivered = sender.send(());
         }
-        // Dropping the sender only makes the receiver silent.
     })?;
     Ok(receiver)
 }
@@ -113,7 +104,6 @@ fn print_buffer_report(report: &buffer::Report) {
     }
 }
 
-/// The settings, and the file they belong in.
 fn load_settings(path: Option<PathBuf>) -> anyhow::Result<(Settings, Option<PathBuf>)> {
     match path.or_else(config::default_path) {
         Some(path) => Ok((config::load(&path)?, Some(path))),

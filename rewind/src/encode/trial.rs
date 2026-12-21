@@ -1,5 +1,3 @@
-//! Tries every encoder, to find out what works on a PC.
-
 use std::time::{Duration, Instant};
 
 use rewind_core::placement::Size;
@@ -18,12 +16,9 @@ const RATE: u32 = 60;
 pub struct Trial {
     pub name: &'static str,
     pub hand_off: HandOff,
-    /// How long one frame took on average.
     pub result: Result<Duration, EncodeError>,
 }
 
-/// Encodes blank frames with each encoder the settings' codec has, in the order the
-/// recorder tries them. Also returns the name of the adapter.
 pub fn try_all(settings: &Settings, size: Size) -> anyhow::Result<(String, Vec<Trial>)> {
     let gpu = Gpu::open(&Monitor::primary()?, settings.capture_adapter.as_deref())?;
     let blank = create_bgra_texture(&gpu, size)?;

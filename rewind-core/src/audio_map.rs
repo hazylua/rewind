@@ -1,24 +1,17 @@
-//! Which segment an audio packet belongs to: the one its start time falls in.
-
 use crate::time::Ticks;
 
 pub const SAMPLE_RATE: i64 = 48_000;
-/// Samples in one AAC packet.
 pub const PACKET_SAMPLES: i64 = 1024;
 
-/// The time of a sample, counted from the start of the buffer.
 pub fn sample_time(sample: i64) -> Ticks {
     Ticks((i128::from(sample) * i128::from(Ticks::PER_SECOND) / i128::from(SAMPLE_RATE)) as i64)
 }
 
-/// The first sample at or after `time`.
 pub fn sample_at(time: Ticks) -> i64 {
     let samples = i128::from(time.0) * i128::from(SAMPLE_RATE);
     -((-samples).div_euclid(i128::from(Ticks::PER_SECOND))) as i64
 }
 
-/// How many of these packets start before `boundary`. The rest go to the segment
-/// that starts there. `first_samples` is in order.
 pub fn packets_before(first_samples: &[i64], boundary: Ticks) -> usize {
     let boundary = sample_at(boundary);
     first_samples.partition_point(|sample| *sample < boundary)

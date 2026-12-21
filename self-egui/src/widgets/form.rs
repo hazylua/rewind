@@ -1,5 +1,3 @@
-//! What forms are made of.
-
 use egui::{
     Color32, CursorIcon, Frame, Margin, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind,
     TextEdit, Ui, WidgetInfo, pos2, vec2,
@@ -9,7 +7,6 @@ use crate::{theme, tokens};
 
 const BOX: f32 = 16.0;
 
-/// Fields that belong together, under a legend.
 pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnce(&mut Ui)) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
@@ -23,8 +20,6 @@ pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnc
     });
 }
 
-/// A label and a description above a control. A field that can fail has an `error`,
-/// which may be empty, and keeps a line for it, so that nothing moves.
 pub fn field<R>(
     ui: &mut Ui,
     label: &str,
@@ -43,7 +38,6 @@ pub fn field<R>(
         let result = control(ui);
         if let Some(error) = error {
             ui.add_space(4.0);
-            // A space is as tall as a line.
             ui.label(small(if error.is_empty() { " " } else { error }, colors.danger));
         }
         result
@@ -55,8 +49,6 @@ fn small(text: &str, color: Color32) -> RichText {
     RichText::new(text).size(tokens::SIZE_TYPE_SMALL).color(color)
 }
 
-/// One line of text. `name` is for screen readers, since the visible label is
-/// outside of it.
 pub fn text_input(
     ui: &mut Ui,
     name: &str,
@@ -97,7 +89,6 @@ pub fn text_input(
     response
 }
 
-/// A choice that is on or off, and applies when the form is sent.
 pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     let colors = theme::colors(ui);
     let font = theme::sans(tokens::SIZE_TYPE_BODY);

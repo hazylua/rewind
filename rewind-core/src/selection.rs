@@ -1,12 +1,9 @@
-//! The part of the buffer to export, from one frame to another.
-
 use std::sync::Arc;
 
 use crate::ring::Segment;
 use crate::time::Ticks;
 use crate::timeline::{Span, frame_at, recorded};
 
-/// Two marked frames. Both are part of the selection.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Selection {
     first: Option<Ticks>,
@@ -26,30 +23,24 @@ impl Selection {
         self.first.is_none() && self.last.is_none()
     }
 
-    /// Marks the first frame. An end before it doesn't make sense any more.
     pub fn mark_first(&mut self, at: Ticks) {
         self.first = Some(at);
         self.last = self.last.filter(|last| *last >= at);
     }
 
-    /// Marks the last frame. A start after it doesn't make sense any more.
     pub fn mark_last(&mut self, at: Ticks) {
         self.last = Some(at);
         self.first = self.first.filter(|first| *first <= at);
     }
 
-    /// Moves the first frame, but not past the last one.
     pub fn move_first(&mut self, at: Ticks) {
         self.first = Some(self.last.map_or(at, |last| last.min(at)));
     }
 
-    /// Moves the last frame, but not to before the first one.
     pub fn move_last(&mut self, at: Ticks) {
         self.last = Some(self.first.map_or(at, |first| first.max(at)));
     }
 
-    /// From the start of the first frame to the end of the last one, once both are
-    /// marked.
     pub fn span(&self, segments: &[Arc<Segment>]) -> Option<Span> {
         let (start, last) = (self.first?, self.last?);
         let place = frame_at(segments, last)?;
@@ -58,7 +49,6 @@ impl Selection {
         Some(Span { start, end })
     }
 
-    /// Drops or moves what isn't in the buffer any more.
     pub fn limit_to(&mut self, segments: &[Arc<Segment>]) {
         let Some(Span { start, .. }) = recorded(segments) else {
             *self = Self::default();
@@ -66,7 +56,6 @@ impl Selection {
         };
         self.last = self.last.filter(|last| *last >= start);
         self.first = match self.first {
-            // The end was deleted too, so nothing is left of the selection.
             Some(first) if first < start && self.last.is_none() => None,
             first => first.map(|first| first.max(start)),
         };
@@ -82,7 +71,6 @@ mod tests {
         Ticks::from_seconds(second)
     }
 
-    /// Ten-second segments with a frame every second.
     fn segments(starts: &[i64]) -> Vec<Arc<Segment>> {
         let segment = |start: &i64| {
             let frame = |n| FrameEntry {

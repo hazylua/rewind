@@ -1,5 +1,3 @@
-//! The files of the buffer on disk.
-
 use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -18,15 +16,12 @@ pub enum FolderError {
     InUse(PathBuf),
 }
 
-/// A folder only one rewind uses at a time.
 pub struct BufferFolder {
     path: PathBuf,
-    /// Windows releases the lock when this closes, also after a crash.
     _lock: File,
 }
 
 impl BufferFolder {
-    /// Opens the folder, which may have segments from an earlier run.
     pub fn open(path: &Path) -> Result<Self, FolderError> {
         let unusable = |source| FolderError::Unusable { path: path.to_owned(), source };
         fs::create_dir_all(path).map_err(unusable)?;
@@ -39,9 +34,6 @@ impl BufferFolder {
         Ok(Self { path: path.to_owned(), _lock: lock })
     }
 
-    /// Returns the complete segments an earlier run left, oldest first, and deletes
-    /// its other files. All of them go if `wanted` is false, or if that run recorded
-    /// something with another `identity`, since the two can't be joined.
     pub fn recover(&self, identity: &str, wanted: bool) -> Result<Vec<Segment>, FolderError> {
         let unusable = |source| FolderError::Unusable { path: self.path.clone(), source };
         let about = self.path.join("buffer.txt");
@@ -66,11 +58,8 @@ impl BufferFolder {
         Ok(segments)
     }
 
-    /// Notes that a run starts, whose first segment comes after `recovered`. Returns all
-    /// runs in the buffer, oldest first.
     pub fn start_run(&self, recovered: &[Segment], started: LocalTime) -> io::Result<Vec<Run>> {
         let path = self.path.join("runs.txt");
-        // Buffers from before there were labels don't have the file.
         let earlier = fs::read_to_string(&path).unwrap_or_default();
         let mut runs = runs::still_there(runs::from_text(&earlier), recovered);
         let first = recovered.last().map_or(0, |last| last.id + 1);
@@ -79,24 +68,20 @@ impl BufferFolder {
         Ok(runs)
     }
 
-    /// A segment that is completely there.
     fn read(&self, id: SegmentId) -> Option<Segment> {
         let (index, bytes) = from_text(&fs::read_to_string(self.index(id)).ok()?)?;
         let found = fs::metadata(self.segment(id)).ok()?.len();
         (found == bytes).then_some(Segment { id, index, bytes })
     }
 
-    /// Gives a segment that is completely written its name. Returns its size.
     pub fn finish(&self, id: SegmentId, index: &SegmentIndex) -> io::Result<u64> {
         let unfinished = self.unfinished(id);
         let bytes = fs::metadata(&unfinished)?.len();
-        // First, so that a segment with its final name always has one.
         fs::write(self.index(id), to_text(index, bytes))?;
         fs::rename(unfinished, self.segment(id))?;
         Ok(bytes)
     }
 
-    /// Fails while something has the video file open.
     pub fn delete(&self, id: SegmentId) -> io::Result<()> {
         for path in [self.segment(id), self.index(id)] {
             match fs::remove_file(path) {
@@ -115,13 +100,11 @@ impl BufferFolder {
         self.path.join(format!("segment-{id:08}.index"))
     }
 
-    /// Where a segment is while it's being written.
     pub fn unfinished(&self, id: SegmentId) -> PathBuf {
         self.path.join(format!("segment-{id:08}.ts.part"))
     }
 }
 
-/// The segment and the ending of a file name that one of the functions above makes.
 fn parse(name: &str) -> Option<(SegmentId, &str)> {
     let (id, kind) = name.strip_prefix("segment-")?.split_once('.')?;
     let is_ours = id.len() >= 8 && id.bytes().all(|byte| byte.is_ascii_digit());
@@ -181,7 +164,6 @@ mod tests {
         for id in [3, 4, 5, 6, 10] {
             write(&earlier, id);
         }
-        // Cut off, without an index, and still being written.
         fs::write(earlier.segment(4), "vid").unwrap();
         fs::remove_file(earlier.index(5)).unwrap();
         fs::write(earlier.unfinished(11), "vid").unwrap();
@@ -202,7 +184,6 @@ mod tests {
         };
         let segments = later.recover("game", true).unwrap();
         assert_eq!(start(&segments, "10:00:00"), [(11, "10:00:00".to_owned())]);
-        // That run left no segment, so the next one has the same number.
         assert_eq!(start(&segments, "11:00:00"), [(11, "11:00:00".to_owned())]);
         write(&later, 11);
         let segments = later.recover("game", true).unwrap();

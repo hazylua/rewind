@@ -15,18 +15,14 @@ pub enum TargetError {
     NotShowing(String),
 }
 
-/// Open windows with a title, as `(title, window)`.
 pub fn list_windows() -> Result<Vec<(String, Window)>, TargetError> {
     let titled = |window: Window| {
-        // A window that closes while it's being listed has no title any more.
         let title = window.title().ok().filter(|title| !title.is_empty())?;
         Some((title, window))
     };
     Ok(Window::enumerate()?.into_iter().filter_map(titled).collect())
 }
 
-/// Finds the window whose title is `text`, or else the only one containing it,
-/// ignoring case.
 pub fn find_window(text: &str) -> Result<(String, Window), TargetError> {
     let wanted = text.to_lowercase();
     let mut windows = list_windows()?;
@@ -41,12 +37,9 @@ pub fn find_window(text: &str) -> Result<(String, Window), TargetError> {
     }
 }
 
-/// Remembers a window, to find the program's next one after it closes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub title: String,
-    /// The program's file name. `None` if Windows won't tell, which happens with
-    /// games that protect themselves.
     pub program: Option<String>,
 }
 
@@ -63,8 +56,6 @@ impl Target {
         Self { title, program: window.process_name().ok() }
     }
 
-    /// A window of the same program that can be captured, preferably with the same
-    /// title. Without a known program, only the title counts.
     pub fn find(&self) -> Option<(String, Window)> {
         let windows = list_windows()
             .inspect_err(|error| tracing::warn!(%error, "can't look for the window"))
@@ -87,10 +78,8 @@ impl Target {
     }
 }
 
-/// Which window to record.
 #[derive(Clone, Debug)]
 pub enum Wanted {
-    /// The one with this title, or with this in its title.
     Title(String),
     Program(Target),
 }
@@ -106,17 +95,14 @@ impl Wanted {
     }
 }
 
-/// A window that can be chosen from a list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Choice {
     pub target: Target,
     pub size: Size,
 }
 
-/// Smaller windows are tooltips and the like.
 const SMALLEST: u32 = 200;
 
-/// The windows on screen, without rewind's own and the desktop, sorted by title.
 pub fn choices() -> Result<Vec<Choice>, TargetError> {
     let mut choices: Vec<Choice> = list_windows()?
         .into_iter()
@@ -131,7 +117,6 @@ pub fn choices() -> Result<Vec<Choice>, TargetError> {
         .collect();
     choices
         .sort_by_key(|Choice { target, .. }| (target.title.to_lowercase(), target.program.clone()));
-    // Two windows of one program with the same title can't be told apart later.
     choices.dedup_by(|a, b| a.target == b.target);
     Ok(choices)
 }

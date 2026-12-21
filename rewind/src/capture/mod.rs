@@ -1,5 +1,3 @@
-//! Captures a window into textures the encoder can work on.
-
 mod ring;
 mod target;
 
@@ -18,8 +16,6 @@ pub use target::{Choice, Target, TargetError, Wanted, choices, find_window, list
 
 use crate::ffi::d3d::{Gpu, Texture};
 
-/// Starts capturing `window`. Frames arrive on the returned receiver, which
-/// closes when the capture ends, and are counted in `counters`.
 pub fn start(
     gpu: &Gpu,
     window: Window,

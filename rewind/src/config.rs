@@ -1,5 +1,3 @@
-//! Loads and saves the settings file.
-
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -19,12 +17,10 @@ pub enum ConfigError {
     Unrepresentable(#[from] toml::ser::Error),
 }
 
-/// `%APPDATA%\rewind\config.toml`, or `None` when APPDATA isn't set.
 pub fn default_path() -> Option<PathBuf> {
     Some(PathBuf::from(env::var_os("APPDATA")?).join("rewind").join("config.toml"))
 }
 
-/// Loads and checks a settings file. A missing file means default settings.
 pub fn load(path: &Path) -> Result<Settings, ConfigError> {
     let path = path.to_owned();
     let text = match fs::read_to_string(&path) {
@@ -42,8 +38,6 @@ pub fn load(path: &Path) -> Result<Settings, ConfigError> {
     }
 }
 
-/// Replaces the settings file. A crash leaves the old file or the new one, but never
-/// half of one.
 pub fn save(path: &Path, settings: &Settings) -> Result<(), ConfigError> {
     let text = toml::to_string(settings)?;
     let unfinished = path.with_extension("toml.part");

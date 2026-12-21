@@ -6,10 +6,8 @@ use crate::theme;
 const WIDTH: f32 = 64.0;
 const HEIGHT: f32 = 8.0;
 const RADIUS: f32 = 2.0;
-/// The cap on the leading edge.
 const CAP: f32 = 2.0;
 
-/// A share of a whole from 0 to 1, as a short bar with the number beside it.
 pub fn meter(ui: &mut Ui, value: f32) -> Response {
     let value = value.clamp(0.0, 1.0);
     ui.horizontal(|ui| {

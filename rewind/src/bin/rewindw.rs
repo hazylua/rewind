@@ -1,5 +1,3 @@
-//! rewind without a terminal, for a double click and for starting with Windows.
-
 #![windows_subsystem = "windows"]
 
 use std::env;
@@ -13,7 +11,6 @@ fn main() -> ExitCode {
             .inspect_err(|error| tracing::error!("rewind ended: {error:#}"))
     });
     let Err(error) = started else { return ExitCode::SUCCESS };
-    // Nobody sees what a program without a terminal prints.
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("rewind")

@@ -1,6 +1,3 @@
-//! The ring between the capture callback and the encoder: a set of textures that move from the `free` channel to the `filled` one and back.
-//! Whoever holds a texture owns it, so neither side can touch one in use.
-
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
@@ -13,20 +10,13 @@ use rewind_core::timing::FrameRateLimiter;
 
 use crate::ffi::d3d::{ComputeQueue, Error, Gpu, Texture, create_bgra_texture};
 
-/// Lets the encoder fall about 55 ms behind at 144 Hz, with one more texture for
-/// the last picture, which the buffer holds on to.
 const TEXTURES: usize = 9;
-/// The ring grows up to this when the encoder is held up for longer, which happens
-/// rarely. That is about 180 ms at 144 Hz.
 const MOST_TEXTURES: usize = 27;
 
 #[derive(Debug, Default)]
 pub struct CaptureCounters {
-    /// Frames Windows delivered.
     pub delivered: AtomicU64,
-    /// Frames the frame-rate cap left out on purpose.
     pub capped: AtomicU64,
-    /// Frames dropped because the encoder was too far behind.
     pub lost: AtomicU64,
 }
 
@@ -35,12 +25,9 @@ pub struct CapturedFrame {
     pub captured_at: Ticks,
 }
 
-/// What `FrameReceiver::wait` found.
 pub enum Received {
     Frame(CapturedFrame),
-    /// Nothing arrived in time.
     Nothing,
-    /// The capture ended and every frame has been received.
     Ended,
 }
 
@@ -51,7 +38,6 @@ pub struct FrameWriter {
     free: Receiver<Texture>,
     filled: Sender<CapturedFrame>,
     recycle: Sender<Texture>,
-    /// How many textures there are, here and with the encoder.
     textures: usize,
     counters: Arc<CaptureCounters>,
 }
@@ -86,8 +72,6 @@ pub fn create(
 }
 
 impl FrameWriter {
-    /// Copies a frame into a free texture and queues it. Never waits for
-    /// the encoder: without a free texture the frame is counted as lost.
     pub fn store(&mut self, source: &Texture, captured_at: Ticks) -> Result<(), Error> {
         self.counters.delivered.fetch_add(1, Ordering::Relaxed);
         if !self.limiter.keep(captured_at) {
@@ -105,7 +89,6 @@ impl FrameWriter {
                 return Ok(());
             }
         };
-        // The window was resized since this texture was made.
         if texture.size != source.size {
             texture = create_bgra_texture(&self.gpu, source.size)?;
         }
@@ -116,7 +99,6 @@ impl FrameWriter {
                 self.count_lost(captured_at);
                 give_back(&self.recycle, frame.texture);
             }
-            // The encoder has ended, and reports its own error.
             Err(TrySendError::Disconnected(_)) => {}
         }
         Ok(())
@@ -129,13 +111,10 @@ impl FrameWriter {
 }
 
 impl FrameReceiver {
-    /// Waits for the next frame. `None` means the capture ended and every frame
-    /// has been received.
     pub fn next(&self) -> Option<CapturedFrame> {
         self.filled.recv().ok()
     }
 
-    /// Like `next`, but gives up after `timeout`.
     pub fn wait(&self, timeout: Duration) -> Received {
         match self.filled.recv_timeout(timeout) {
             Ok(frame) => Received::Frame(frame),
@@ -149,8 +128,6 @@ impl FrameReceiver {
     }
 }
 
-/// Never finds the channel full, since it has room for every texture. While the
-/// capture shuts down it can be disconnected, and the texture is dropped.
 fn give_back(recycle: &Sender<Texture>, texture: Texture) {
     let _shutting_down = recycle.try_send(texture);
 }

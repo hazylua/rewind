@@ -1,22 +1,17 @@
-//! Tells whether two captured frames show the same picture.
-
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 
 use super::compute::{ComputeQueue, InState, Pipeline, create_resource, descriptor};
 use super::{Error, Gpu, Texture};
 
-/// How many pixels in each direction one shader group covers.
 const GROUP: u32 = 32;
 const COUNTER_BYTES: u64 = 4;
 
-/// Compares every pixel, so a change of a single one counts.
 pub struct Comparer {
     gpu: Gpu,
     queue: ComputeQueue,
     pipeline: Pipeline,
     descriptors: ID3D12DescriptorHeap,
-    /// Goes up by one for each differing block, and is never reset.
     counter: ID3D12Resource,
     readback: ID3D12Resource,
     count: u32,
@@ -51,7 +46,6 @@ impl Comparer {
             pipeline: Pipeline::new(device, include_str!("same.hlsl"))?,
             // SAFETY: the description is a live local.
             descriptors: unsafe { device.CreateDescriptorHeap(&heap)? },
-            // New resources are filled with zeros.
             counter: buffer(
                 D3D12_HEAP_TYPE_DEFAULT,
                 D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS,

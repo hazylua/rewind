@@ -1,6 +1,3 @@
-//! Copies part of the buffer into an MP4 file. Only an exact cut encodes again what
-//! can't be copied.
-
 mod transcode;
 
 use std::fs;
@@ -20,7 +17,6 @@ use super::runs::LocalTime;
 use crate::encode::TIME_BASE;
 use crate::ffi::ffmpeg::describe;
 
-/// Where the file's metadata says which frames are repeats.
 pub const REPEATS_TAG: &str = "rewind_repeats";
 const VIDEO: usize = 0;
 const AUDIO: usize = 1;
@@ -37,7 +33,6 @@ pub enum ClipError {
     Order,
 }
 
-/// The formats of the two streams, the same in every segment.
 #[derive(Clone)]
 pub struct StreamFormats {
     pub video: Parameters,
@@ -45,7 +40,6 @@ pub struct StreamFormats {
 }
 
 impl StreamFormats {
-    /// Differs whenever segments can't be joined, or are of another program.
     pub fn identity(&self, title: &str) -> String {
         format!("{title}\n{}\n{}\n", describe(&self.video), describe(&self.audio))
     }
@@ -56,7 +50,6 @@ pub struct Clip {
     pub end: Ticks,
     pub parts: Vec<Part>,
     pub formats: StreamFormats,
-    /// What comes before the parts and has to be encoded again.
     pub lead: Option<Lead>,
 }
 
@@ -64,12 +57,9 @@ pub struct Part {
     pub id: SegmentId,
     pub file: PathBuf,
     pub index: SegmentIndex,
-    /// The frames to copy, as positions in `index.frames`.
     pub frames: Range<usize>,
 }
 
-/// Writes the clip into `folder`, named after `title` and the current time. The
-/// file gets its name once it's complete.
 pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipError> {
     fs::create_dir_all(folder)
         .map_err(|source| ClipError::File { path: folder.to_owned(), source })?;
@@ -77,11 +67,9 @@ pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipErro
     save_as(clip, &path, |_| {}).map(|()| path)
 }
 
-/// What a clip is called: `title` and the current time.
 pub fn name(title: &str) -> String {
     let title = file_name(title);
     match LocalTime::now() {
-        // A file name can't have a colon.
         Ok(now) => format!("{title} {} {}", now.date, now.time.replace(':', ".")),
         Err(error) => {
             tracing::warn!(%error, "can't read the date");
@@ -90,8 +78,6 @@ pub fn name(title: &str) -> String {
     }
 }
 
-/// Writes the clip to `path`, instead of a file that is already there. `progress` is
-/// told how much is encoded, from 0 to 1, if anything has to be.
 pub fn save_as(clip: &Clip, path: &Path, progress: impl Fn(f32)) -> Result<(), ClipError> {
     let unfinished = path.with_extension("mp4.part");
     let written = write(clip, &unfinished, &progress).and_then(|()| {
@@ -146,7 +132,6 @@ impl ClipWriter {
         let mut metadata = Dictionary::new();
         metadata.set(REPEATS_TAG, &repeats::to_text(&repeats));
         output.set_metadata(metadata);
-        // MP4 only has room for well-known tags otherwise.
         let mut options = Dictionary::new();
         options.set("movflags", "use_metadata_tags");
         output.write_header_with(options)?;
@@ -159,8 +144,6 @@ impl ClipWriter {
         Ok(Self { output, video_time_base, audio_time_base, start, end })
     }
 
-    /// Copies a segment's packets. Their times come from the index, which is more
-    /// exact than the file. Without `pictures` only the sound is copied.
     fn copy(&mut self, part: &Part, pictures: bool) -> Result<(), ClipError> {
         let mut input = format::input(&part.file)?;
         let (mut video, mut audio) = (0, 0);
@@ -242,7 +225,6 @@ impl ClipWriter {
     }
 }
 
-/// `title` without what Windows doesn't allow in a file name.
 fn file_name(title: &str) -> String {
     const LONGEST: usize = 80;
     let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
@@ -269,7 +251,6 @@ mod tests {
     use crate::buffer::test_segments::{encode_video, write_segments};
     use crate::encode::AudioEncoder;
 
-    /// The times of the video and the audio packets in a file, in seconds.
     fn times(path: &Path) -> (Vec<f64>, Vec<f64>) {
         let mut input = format::input(path).unwrap();
         let (mut video, mut audio) = (Vec::new(), Vec::new());
@@ -293,11 +274,9 @@ mod tests {
         let segments = write_segments(&folder, &video, &mut audio, packets);
         assert_eq!(segments.len(), 3);
 
-        // Times in the segments go on from one to the next.
         let (second, _) = times(&folder.join("segment-00000001.ts"));
         assert!((second[0] - segments[1].index.start.as_millis_f64() / 1000.0).abs() < 0.0001);
 
-        // From the middle of a group in the first segment into the last segment.
         let range =
             snap_outward(&segments, Ticks::from_millis(1200), Ticks::from_millis(4200)).unwrap();
         let part = |part: &rewind_core::snap::ClipPart| Part {

@@ -18,8 +18,6 @@ pub use decode::{
 
 use super::d3d::Gpu;
 
-/// A pool of NV12 textures on the shared device that FFmpeg's hardware encoders
-/// read directly.
 pub struct HardwareFrames {
     device: Buffer,
     frames: Buffer,
@@ -46,12 +44,9 @@ impl HardwareFrames {
             (*context).sw_format = sys::AVPixelFormat::AV_PIX_FMT_NV12;
             (*context).width = size.width as i32;
             (*context).height = size.height as i32;
-            // 0 lets the pool grow to what the encoder holds on to.
             (*context).initial_pool_size = 0;
             let d3d11 = (*context).hwctx.cast::<sys::AVD3D11VAFramesContext>();
             (*d3d11).BindFlags = D3D11_BIND_RENDER_TARGET.0 as u32;
-            // Lets D3D12 write to them. AMD's encoder hangs on textures shared with
-            // an NT handle, so this is the older kind.
             (*d3d11).MiscFlags = D3D11_RESOURCE_MISC_SHARED.0 as u32;
             check(sys::av_hwframe_ctx_init(frames.0.as_ptr()))?;
 
@@ -59,7 +54,6 @@ impl HardwareFrames {
         }
     }
 
-    /// Makes an encoder that isn't open yet take frames from this pool.
     pub fn attach(&self, encoder: &mut encoder::video::Video) -> Result<(), Error> {
         encoder.set_format(format::Pixel::D3D11);
         let device = self.device.share()?;
@@ -75,8 +69,6 @@ impl HardwareFrames {
         Ok(())
     }
 
-    /// Takes a free texture from the pool. It returns there when the frame and
-    /// the encoder's references to it are dropped.
     pub fn next_frame(&self) -> Result<(frame::Video, ID3D11Texture2D), Error> {
         let mut frame = frame::Video::empty();
         // SAFETY: the frame is empty and the pool initialised. For D3D11 frames
@@ -93,7 +85,6 @@ impl HardwareFrames {
     }
 }
 
-/// Everything a decoder needs to know about a stream, as text to compare.
 pub fn describe(stream: &codec::Parameters) -> String {
     // SAFETY: the parameters are live, and FFmpeg keeps `extradata_size` bytes at
     // `extradata` unless that is null.
@@ -109,7 +100,6 @@ pub fn describe(stream: &codec::Parameters) -> String {
     format!("{:?} {width}x{height} {rate} {header}", stream.id())
 }
 
-/// An owned reference to an FFmpeg buffer.
 struct Buffer(NonNull<sys::AVBufferRef>);
 
 // SAFETY: FFmpeg counts buffer references atomically, and a `Buffer` is only
@@ -117,7 +107,6 @@ struct Buffer(NonNull<sys::AVBufferRef>);
 unsafe impl Send for Buffer {}
 
 impl Buffer {
-    /// Takes over a reference FFmpeg returned, which is null when out of memory.
     fn own(pointer: *mut sys::AVBufferRef) -> Result<Self, Error> {
         NonNull::new(pointer).map(Self).ok_or(Error::Other { errno: ffmpeg_next::error::ENOMEM })
     }

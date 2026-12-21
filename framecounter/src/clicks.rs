@@ -1,5 +1,3 @@
-//! Plays a click at the moment every 60th frame is on the monitor.
-
 use std::f32::consts::TAU;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,14 +8,10 @@ use wasapi::{
 };
 
 const RATE: usize = 48_000;
-/// Loud enough for a recording, but hardly for ears.
 const VOLUME: f32 = 0.002;
 
-/// How long after a frame is due it's on the monitor: 16 to 26 ms at 144 Hz, compared
-/// with the times Windows gives captured frames.
 const SHOWN_AFTER: Duration = Duration::from_millis(20);
 
-/// `drawn` is the number of the last frame and when it was due.
 pub fn play(drawn: &Mutex<(u32, Instant)>) -> Result<(), WasapiError> {
     initialize_mta().ok()?;
     let mut client = AudioClient::new_default_device_client(Direction::Render)?;
@@ -33,7 +27,6 @@ pub fn play(drawn: &Mutex<(u32, Instant)>) -> Result<(), WasapiError> {
     loop {
         let room = client.get_available_space_in_frames()?;
         let (played, _) = clock.get_position()?;
-        // What is written now is heard once everything before it has been played.
         let queued = written as f64 / RATE as f64 - played as f64 / frequency;
         let heard = Instant::now() + Duration::from_secs_f64(queued.max(0.0));
         let (number, due) = *drawn.lock().unwrap_or_else(PoisonError::into_inner);
@@ -47,7 +40,6 @@ pub fn play(drawn: &Mutex<(u32, Instant)>) -> Result<(), WasapiError> {
         }
         renderer.write_to_device(&bytes, None)?;
         written += u64::from(room);
-        // Nothing is wrong if it doesn't come: the next round writes more.
         let _signalled = event.wait_for_event(100);
     }
 }

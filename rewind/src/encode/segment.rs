@@ -9,8 +9,6 @@ use super::video::TIME_BASE;
 const VIDEO: usize = 0;
 const AUDIO: usize = 1;
 
-/// Writes one segment of the buffer as MPEG-TS, which stays readable up to where
-/// it was cut off and needs no separate header. Times continue across segments.
 pub struct SegmentWriter {
     output: format::context::Output,
     video_time_base: Rational,
@@ -28,7 +26,6 @@ impl SegmentWriter {
         let mut output = format::output_as(path, "mpegts")?;
         output.add_stream_with(video)?.set_time_base(TIME_BASE);
         output.add_stream_with(audio)?.set_time_base(Rational(1, SAMPLE_RATE as i32));
-        // Otherwise the muxer moves each segment's times on its own.
         let mut options = Dictionary::new();
         options.set("mpegts_copyts", "1");
         options.set("avoid_negative_ts", "disabled");
@@ -39,12 +36,9 @@ impl SegmentWriter {
         Ok(Self { output, video_time_base, audio_time_base, last_video_time: None, audio: None })
     }
 
-    /// `packet` has its times in `TIME_BASE`.
     pub fn write_video(&mut self, mut packet: Packet) -> Result<(), Error> {
         packet.set_stream(VIDEO);
         packet.rescale_ts(TIME_BASE, self.video_time_base);
-        // Frames closer than 1/90000 s would share a time here, which the muxer
-        // refuses. The index has the exact one.
         let time = packet.pts().ok_or(Error::InvalidData)?;
         let time = self.last_video_time.map_or(time, |last| time.max(last + 1));
         self.last_video_time = Some(time);
@@ -60,7 +54,6 @@ impl SegmentWriter {
         packet.write_interleaved(&mut self.output)
     }
 
-    /// Completes the file and returns which audio it has.
     pub fn finish(mut self) -> Result<Option<AudioRange>, Error> {
         self.output.write_trailer()?;
         Ok(self.audio)

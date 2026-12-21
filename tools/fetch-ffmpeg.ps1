@@ -1,12 +1,8 @@
-# Downloads the pinned FFmpeg build, checks it and unpacks it to third_party/ffmpeg.
-# .cargo/config.toml points FFMPEG_DIR at that folder, so cargo finds it afterwards.
-#
-# BtbN deletes its daily builds after about two weeks and keeps the last build of
-# each month for two years. Pin month-end builds only, or the download disappears.
-
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
+# BtbN keeps only the last 14 daily builds, and each month's last build for two years, so pin a month-end build:
+# https://github.com/BtbN/FFmpeg-Builds#release-retention-policy
 $release = 'autobuild-2026-11-30-12-45'
 $name = 'ffmpeg-n8.1.3-1018-g945159fc5b-win64-lgpl-shared-8.1'
 $sha256 = 'ee25bbe9f737686b2184ff119cada3f3db3371e73d9a5839c63feaee84537d4e'

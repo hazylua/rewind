@@ -1,6 +1,3 @@
-//! Which segments the buffer keeps. This only decides; the buffer thread deletes
-//! the files and reports back.
-
 use std::collections::{BTreeMap, VecDeque};
 
 use crate::index::{FrameEntry, SegmentIndex};
@@ -10,23 +7,18 @@ pub type SegmentId = u64;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Segment {
-    /// Goes up by one per segment, so it's also the order.
     pub id: SegmentId,
     pub index: SegmentIndex,
     pub bytes: u64,
 }
 
-/// Keeps segments from being evicted by age while it's held. Give it back with
-/// `Ring::release`.
 #[derive(Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Lease(u64);
 
-/// Files to delete. They count towards the disk cap until `Ring::deleted`.
 #[derive(Debug, Default, PartialEq, Eq)]
 #[must_use]
 pub struct Evicted {
     pub segments: Vec<SegmentId>,
-    /// The disk cap was reached and took segments someone holds a lease on.
     pub took_pinned: bool,
 }
 
@@ -34,7 +26,6 @@ pub struct Evicted {
 pub struct Ring {
     length: Ticks,
     max_bytes: u64,
-    /// Oldest first.
     segments: VecDeque<Segment>,
     leases: BTreeMap<u64, Vec<SegmentId>>,
     next_lease: u64,
@@ -44,7 +35,6 @@ pub struct Ring {
 #[derive(Debug)]
 struct Deleting {
     bytes: u64,
-    /// Deleting failed, most likely because the file is still open.
     stuck: bool,
 }
 
@@ -64,12 +54,10 @@ impl Ring {
         self.segments.iter()
     }
 
-    /// How much is recorded. Pauses don't count.
     pub fn recorded(&self) -> Ticks {
         self.segments.iter().fold(Ticks(0), |sum, segment| sum + segment.index.duration())
     }
 
-    /// Everything on disk, including files that are yet to be deleted.
     pub fn bytes_on_disk(&self) -> u64 {
         self.kept_bytes() + self.deleting.values().map(|file| file.bytes).sum::<u64>()
     }
@@ -89,7 +77,6 @@ impl Ring {
         self.evict()
     }
 
-    /// Holds on to every segment that overlaps `from..to`.
     pub fn lease(&mut self, from: Ticks, to: Ticks) -> Lease {
         let covered = self
             .segments
@@ -103,19 +90,15 @@ impl Ring {
         Lease(id)
     }
 
-    /// Gives a lease back. What it kept past the buffer's length goes at once.
     pub fn release(&mut self, lease: Lease) -> Evicted {
         self.leases.remove(&lease.0);
         self.evict()
     }
 
-    /// The file is gone.
     pub fn deleted(&mut self, id: SegmentId) {
         self.deleting.remove(&id);
     }
 
-    /// The file can't be deleted yet. The space it takes has to come from
-    /// elsewhere until then.
     pub fn delete_failed(&mut self, id: SegmentId) -> Evicted {
         if let Some(file) = self.deleting.get_mut(&id) {
             file.stuck = true;
@@ -123,7 +106,6 @@ impl Ring {
         self.evict()
     }
 
-    /// The picture on screen at `time`.
     pub fn frame_at(&self, time: Ticks) -> Option<&FrameEntry> {
         self.segments.iter().rev().find_map(|segment| segment.index.frame_at(time))
     }
@@ -147,8 +129,6 @@ impl Ring {
         }
         loop {
             let stuck: u64 = self.deleting.values().filter(|f| f.stuck).map(|f| f.bytes).sum();
-            // The newest segment stays, or a cap that is too small would leave
-            // nothing at all.
             if self.kept_bytes() + stuck <= self.max_bytes || self.segments.len() <= 1 {
                 return evicted;
             }
@@ -160,7 +140,6 @@ impl Ring {
         }
     }
 
-    /// Unpinned segments the buffer is full without.
     fn expired(&self) -> Vec<SegmentId> {
         let mut newer = Ticks(0);
         let mut expired = Vec::new();
@@ -191,7 +170,6 @@ mod tests {
 
     const NO_CAP: u64 = u64::MAX;
 
-    /// A segment of two seconds and 100 bytes with one frame.
     fn segment(id: SegmentId, start_seconds: i64) -> Segment {
         let start = Ticks::from_seconds(start_seconds);
         let frame = FrameEntry { at: start, number: id, keyframe: true, repeat: false };
@@ -203,7 +181,6 @@ mod tests {
         }
     }
 
-    /// Segments `0..count`, one after the other. Returns what was evicted.
     fn fill(ring: &mut Ring, count: u64) -> Vec<SegmentId> {
         (0..count).flat_map(|id| ring.push(segment(id, id as i64 * 2)).segments).collect()
     }
@@ -318,7 +295,6 @@ mod tests {
         let number = |seconds| ring.frame_at(Ticks::from_seconds(seconds)).map(|f| f.number);
         assert_eq!(number(-1), None);
         assert_eq!(number(3), Some(1));
-        // On screen at 7 s is still the picture from 4 s.
         assert_eq!(number(7), Some(2));
         assert_eq!(ring.frame_numbered(2).map(|f| f.at), Some(Ticks::from_seconds(4)));
     }

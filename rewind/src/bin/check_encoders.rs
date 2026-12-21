@@ -1,6 +1,3 @@
-//! Tries every encoder on this PC, in the order rewind does, with 300 blank frames of
-//! 1080p. rewind uses the first one that works.
-
 use rewind::encode::try_all;
 use rewind::logging;
 use rewind_core::placement::Size;

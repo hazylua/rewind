@@ -1,5 +1,3 @@
-//! Choosing the program to record, and waiting for the one chosen last time.
-
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io};
@@ -11,15 +9,11 @@ use self_egui::widgets::{NavItem, Tone, notice, work_area};
 
 use crate::capture::{self, Choice, Target};
 
-/// How often to look for new and closed windows.
 const LOOK: Duration = Duration::from_secs(1);
-/// A game often shows a small window or changes its size first, and the size of the
-/// video can't change later.
 const SETTLED: Duration = Duration::from_secs(5);
 const WIDTH: f32 = 560.0;
 
 pub struct Chooser {
-    /// Where the last choice is kept.
     file: PathBuf,
     last: Option<Target>,
     choices: Vec<Choice>,
@@ -34,7 +28,6 @@ impl Chooser {
         Self { file, last, choices: Vec::new(), looked: None, problem: None }
     }
 
-    /// Shows a problem above the list.
     pub fn say(&mut self, problem: String) {
         self.problem = Some(problem);
     }
@@ -43,7 +36,6 @@ impl Chooser {
         self.last.as_ref()
     }
 
-    /// Returns what the user chose.
     pub fn show(&mut self, ui: &mut Ui) -> Option<Target> {
         self.look();
         ui.ctx().request_repaint_after(LOOK);
@@ -75,7 +67,6 @@ impl Chooser {
                 ui.label(RichText::new(heading).color(muted));
                 ui.spacing_mut().item_spacing.y = 2.0;
                 for choice in choices {
-                    // The list can change between pressing and letting go of the button.
                     let id = (&choice.target.title, &choice.target.program);
                     let meta = describe(choice);
                     let item = NavItem::new(&choice.target.title).meta(&meta);
@@ -102,7 +93,6 @@ impl Chooser {
         }
     }
 
-    /// Recording works without this, so a failure is only logged.
     fn remember(&mut self, target: &Target) {
         self.last = Some(target.clone());
         if let Err(error) = write(&self.file, target) {
@@ -118,8 +108,6 @@ fn write(file: &Path, target: &Target) -> io::Result<()> {
     fs::write(file, to_text(target))
 }
 
-/// The program on the first line, which is empty if it isn't known, and the title on
-/// the second.
 fn to_text(target: &Target) -> String {
     let title = target.title.replace(['\r', '\n'], " ");
     format!("{}\n{title}\n", target.program.as_deref().unwrap_or_default())
@@ -132,7 +120,6 @@ fn from_text(text: &str) -> Option<Target> {
     Some(Target { title, program })
 }
 
-/// Whether it's the same program. Its title may have changed.
 fn is_same(last: &Target, choice: &Choice) -> bool {
     match &last.program {
         Some(_) => last.program == choice.target.program,
@@ -148,7 +135,6 @@ fn describe(choice: &Choice) -> String {
     }
 }
 
-/// Notices when a window has kept its size for a while.
 pub struct Settling<T> {
     seen: Option<(T, Instant)>,
 }

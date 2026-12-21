@@ -1,6 +1,3 @@
-//! Copies the FFmpeg DLLs next to the built programs, where Windows looks for
-//! them first.
-
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -13,8 +10,6 @@ fn main() -> io::Result<()> {
     })?;
     println!("cargo:rerun-if-changed={}", ffmpeg.join("PINNED_BUILD").display());
 
-    // OUT_DIR is somewhere below target/<profile>/build; how deep depends on the
-    // cargo version.
     let out = PathBuf::from(env::var_os("OUT_DIR").ok_or(io::ErrorKind::NotFound)?);
     let profile = out
         .ancestors()
@@ -28,8 +23,6 @@ fn main() -> io::Result<()> {
             fs::copy(&path, profile.join(name))?;
         }
     }
-    // Test programs run from other folders. Cargo puts link search paths inside
-    // target on their PATH.
     println!("cargo:rustc-link-search=native={}", profile.display());
     Ok(())
 }

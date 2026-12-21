@@ -1,5 +1,3 @@
-//! Decodes the sound of any moment of the buffer or a clip.
-
 use std::collections::VecDeque;
 use std::sync::Arc;
 
@@ -12,31 +10,24 @@ use crate::buffer::{BufferView, Files, Segments, Source};
 use crate::encode::CHANNELS;
 use crate::ffi::ffmpeg::{open_known, seek_to_keyframe};
 
-/// Reading on is quicker than looking for a place this close.
 const NEAR: i64 = SAMPLE_RATE / 2;
 
 pub struct SoundReader {
     source: Source,
     decoder: decoder::Audio,
     open: Option<Open>,
-    /// Decoded, but not read yet, in order.
     decoded: VecDeque<Chunk>,
 }
 
 struct Open {
-    /// The segment the file belongs to. A clip's file has all of them.
     segment: SegmentId,
     input: format::context::Input,
-    /// Audio packets read so far.
     read: i64,
-    /// Packets before this one aren't decoded.
     wanted: i64,
 }
 
 struct Chunk {
-    /// The position of its first sample in the buffer.
     start: i64,
-    /// The channels alternate.
     samples: Vec<f32>,
 }
 
@@ -47,7 +38,6 @@ impl Chunk {
 }
 
 impl SoundReader {
-    /// `None` if there is no sound, or not the kind rewind records.
     pub fn new(view: &BufferView) -> Option<Self> {
         let source = view.source()?;
         let decoder = codec::Context::from_parameters(source.formats.audio.clone())
@@ -61,12 +51,9 @@ impl SoundReader {
         Some(Self { source, decoder, open: None, decoded: VecDeque::new() })
     }
 
-    /// The sound from the sample `at` on, for all channels. Where there is none, it's
-    /// silent.
     pub fn read(&mut self, segments: &Segments, at: i64, samples: usize) -> Vec<f32> {
         let mut sound = vec![0.0; samples * CHANNELS];
         if let Err(error) = self.decode(segments, at, at + samples as i64) {
-            // A segment that was deleted in the meantime, for example.
             tracing::debug!(%error, at, "can't decode the sound");
             self.close();
         }
@@ -100,7 +87,6 @@ impl SoundReader {
             self.close();
             self.go_to(segments, from)?;
         }
-        // The last one stays, to know where decoding goes on.
         while self.decoded.len() > 1 && self.decoded[0].end() <= from {
             self.decoded.pop_front();
         }
@@ -118,7 +104,6 @@ impl SoundReader {
         let mut open = self.open(segment)?;
         match (&self.source.files, segment.index.audio) {
             (Files::Buffer(_), Some(audio)) => {
-                // A packet only decodes right after the one before it.
                 open.wanted = (sample - audio.first_sample) / PACKET_SAMPLES - 1;
             }
             (Files::Clip(file), _) => {
@@ -143,7 +128,6 @@ impl SoundReader {
         Ok(Open { segment: segment.id, input, read: 0, wanted: 0 })
     }
 
-    /// Returns false when there is nothing more to decode yet.
     fn decode_packet(&mut self, segments: &Segments) -> Result<bool, ffmpeg_next::Error> {
         let Some(open) = &mut self.open else { return Ok(false) };
         let mut packet = Packet::empty();
@@ -153,7 +137,6 @@ impl SoundReader {
                 Err(ffmpeg_next::Error::Eof) => return self.open_next(segments),
                 Err(error) => return Err(error),
             }
-            // A segment's streams only turn up with their first packets.
             let stream = open.input.stream(packet.stream());
             let sound = stream.filter(|it| it.parameters().medium() == media::Type::Audio);
             let Some(sound) = sound else { continue };
@@ -217,7 +200,6 @@ mod tests {
     use crate::buffer::{BufferFolder, StreamFormats};
     use crate::encode::AudioEncoder;
 
-    /// Every sample has its own place in the wave, and it doesn't repeat for minutes.
     fn wave(sample: i64) -> f32 {
         let time = sample as f64 / SAMPLE_RATE as f64;
         (0.3 * (time * 2700.0).sin() + 0.3 * (time * 1130.0 + time * time * 90.0).sin()) as f32
@@ -251,13 +233,11 @@ mod tests {
         view.start("test".to_owned(), Source { files: Files::Buffer(folder), formats }, requests);
         let mut reader = SoundReader::new(&view).unwrap();
         let segments: Segments = segments.into();
-        // Forwards over a border between segments, back, and far ahead.
         for from in [30_000, second_segment - 5000, 60_000, end - 20_000] {
             let mut at = from;
             while at < from + 14_000 {
                 let sound = reader.read(&segments, at, 480);
                 assert!(difference(&sound, at) < 0.02, "{} at {at}", difference(&sound, at));
-                // It would be noticed if it were off by a few samples.
                 assert!(difference(&sound, at + 12) > 0.02);
                 at += 480;
             }

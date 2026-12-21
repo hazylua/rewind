@@ -4,7 +4,6 @@ use crate::{theme, tokens};
 
 const GAP: f32 = 8.0;
 
-/// Where something will be, with a sentence that says what it's waiting for.
 pub fn work_area(ui: &Ui, rect: Rect, message: &str) {
     let colors = theme::colors(ui);
     let painter = ui.painter();
@@ -21,12 +20,9 @@ pub fn work_area(ui: &Ui, rect: Rect, message: &str) {
     painter.galley(frame.min + vec2(12.0, 8.0), text, colors.text);
 }
 
-/// Thin diagonal lines across `rect`.
 pub fn hatch(painter: &Painter, rect: Rect, color: Color32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let visible = painter.clip_rect();
-    // On a grid that belongs to the screen, so a hatch that moves or grows
-    // doesn't crawl.
     let step = GAP * std::f32::consts::SQRT_2;
     let first = ((visible.left() + visible.top()) / step).floor() as i32;
     let last = ((visible.right() + visible.bottom()) / step).ceil() as i32;

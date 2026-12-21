@@ -1,6 +1,3 @@
-//! Keeps capturing the same program and its sound when its window closes and opens
-//! again.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -14,7 +11,6 @@ use crate::audio::{Block, Loopback};
 use crate::capture::{self, Capture, CaptureCounters, Target};
 use crate::ffi::d3d::Gpu;
 
-/// How often to look for a closed window's successor.
 const SEARCH: Duration = Duration::from_secs(1);
 
 pub struct WindowFollower {
@@ -23,7 +19,6 @@ pub struct WindowFollower {
     target: Target,
     counters: Arc<CaptureCounters>,
     sources: Sender<Source>,
-    /// `None` while there is no window to capture.
     current: Option<Current>,
     last_search: Instant,
     view: Arc<BufferView>,
@@ -32,13 +27,10 @@ pub struct WindowFollower {
 struct Current {
     window: Window,
     capture: Capture,
-    /// Stops recording when it's dropped.
     _sound: Option<Loopback>,
 }
 
 impl WindowFollower {
-    /// Starts capturing `window`. Its frames, and those of the windows that
-    /// replace it, come from the returned receiver.
     pub fn start(
         gpu: Gpu,
         settings: &Settings,
@@ -47,7 +39,6 @@ impl WindowFollower {
         counters: Arc<CaptureCounters>,
         view: Arc<BufferView>,
     ) -> Result<(Self, Receiver<Source>), capture::Error> {
-        // A second window can only open while the encoder finishes the first.
         let (sender, sources) = bounded(1);
         let mut follower = Self {
             gpu,
@@ -63,8 +54,6 @@ impl WindowFollower {
         Ok((follower, sources))
     }
 
-    /// Notices a window that closed or a capture that failed, and looks for the
-    /// program's next window.
     pub fn check(&mut self) {
         if let Some(Current { window, capture, .. }) = &self.current {
             if capture::is_open(*window) && !capture.has_failed() {
@@ -85,7 +74,6 @@ impl WindowFollower {
         }
     }
 
-    /// How the recording goes, for the window.
     pub fn recording(&self) -> Recording {
         match &self.current {
             Some(current) if capture::is_showing(current.window) => Recording::Running,
@@ -94,7 +82,6 @@ impl WindowFollower {
         }
     }
 
-    /// Ends the capture. The encoder ends once it has every frame.
     pub fn stop(mut self) {
         self.stop_capture();
     }
@@ -103,15 +90,12 @@ impl WindowFollower {
         let size = capture::visible_size(window)?;
         let counters = Arc::clone(&self.counters);
         let (capture, frames) = capture::start(&self.gpu, window, size, &self.settings, counters)?;
-        // Without an encoder the frames have nowhere to go. It reports its own
-        // error, and `run` stops.
         let (sound, blocks) = self.record_sound(window).unzip();
         let _delivered = self.sources.send(Source { window, frames, sound: blocks });
         self.current = Some(Current { window, capture, _sound: sound });
         Ok(())
     }
 
-    /// Pictures are worth recording without sound, so a failure is only reported.
     fn record_sound(&self, window: Window) -> Option<(Loopback, Receiver<Block>)> {
         if !self.settings.audio {
             return None;

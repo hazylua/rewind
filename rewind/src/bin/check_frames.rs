@@ -1,8 +1,3 @@
-//! Checks a recording, or a folder of buffer segments, of `framecounter` for lost frames: every number has to be
-//! there, in order. Repeats are counted but aren't an error. Some Windows
-//! versions deliver a frame on every monitor refresh, changed or not, so a
-//! 144 Hz monitor shows each number two or three times.
-
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -11,7 +6,6 @@ use rewind::frame_check::{RecordedFrame, read_frames};
 use rewind_core::frame_sequence::{Fault, faults};
 
 fn main() -> anyhow::Result<()> {
-    // Its errors have no text otherwise.
     ffmpeg_next::init()?;
     let path =
         env::args_os().nth(1).map(PathBuf::from).context("usage: check_frames <file or folder>")?;
@@ -39,7 +33,6 @@ fn main() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// The file itself, or the segments in a folder from oldest to newest.
 fn files(path: &Path) -> io::Result<Vec<PathBuf>> {
     if !path.is_dir() {
         return Ok(vec![path.to_owned()]);

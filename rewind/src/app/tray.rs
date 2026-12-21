@@ -1,6 +1,3 @@
-//! The icon beside the clock, for as long as rewind runs. It's how the window comes
-//! back after it was closed.
-
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
@@ -15,19 +12,15 @@ const OPEN: &str = "open";
 const SAVE: &str = "save";
 const QUIT: &str = "quit";
 
-/// What the icon was used for. Saving and stopping go to the recorder at once,
-/// because the window may be hidden or busy.
 #[derive(Default)]
 pub struct Requests {
     open: AtomicBool,
     quit: AtomicBool,
     recorder: Mutex<Option<(Arc<BufferView>, Sender<Change>)>>,
-    /// The window, once there is one.
     window: OnceLock<Context>,
 }
 
 impl Requests {
-    /// Whether the window should come back. Says so once.
     pub fn take_open(&self) -> bool {
         self.open.swap(false, Ordering::Relaxed)
     }
@@ -36,20 +29,16 @@ impl Requests {
         self.quit.load(Ordering::Relaxed)
     }
 
-    /// Who saves and stops from now on.
     pub fn set_recorder(&self, view: &Arc<BufferView>, changes: &Sender<Change>) {
         let recorder = Some((Arc::clone(view), changes.clone()));
         *self.recorder.lock().unwrap_or_else(PoisonError::into_inner) = recorder;
     }
 
-    /// Nothing is recorded from now on.
     pub fn clear_recorder(&self) {
         *self.recorder.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 
-    /// Whose `App::logic` runs after the icon was used, also while it's hidden.
     pub fn set_window(&self, ctx: &Context) {
-        // There is only one window per run.
         let _first = self.window.set(ctx.clone());
     }
 
@@ -69,7 +58,6 @@ impl Requests {
             (QUIT, recorder) => {
                 self.quit.store(true, Ordering::Relaxed);
                 if let Some((_, changes)) = recorder {
-                    // Fails if the recorder has ended, and then the window closes.
                     let _delivered = changes.send(Change::Stop);
                 }
             }
@@ -82,8 +70,6 @@ impl Requests {
     }
 }
 
-/// Shows the icon until it's dropped. Has to run on the window's thread, and works once
-/// per run, because its events only ever go to the first `requests`.
 pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     let menu = Menu::with_items(&[
         &MenuItem::with_id(OPEN, "Open rewind", true, None),
@@ -119,21 +105,19 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     Ok(icon)
 }
 
-/// The same picture for the window and the taskbar.
 pub fn window_icon() -> IconData {
     IconData { rgba: draw(), width: SIZE, height: SIZE }
 }
 
 const SIZE: u32 = 32;
 
-/// Two triangles that point back, on a dark square so that they show on any taskbar.
 fn draw() -> Vec<u8> {
     let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
     for y in 0..SIZE as i32 {
         for x in 0..SIZE as i32 {
-            // Twice the distance from the middle row, which lies between two pixels.
-            let off = (2 * y + 1 - SIZE as i32).abs();
-            let in_triangle = |tip: i32| (tip..tip + 10).contains(&x) && off <= (x - tip) * 2;
+            let twice_from_middle = (2 * y + 1 - SIZE as i32).abs();
+            let in_triangle =
+                |tip: i32| (tip..tip + 10).contains(&x) && twice_from_middle <= (x - tip) * 2;
             let lit = in_triangle(5) || in_triangle(16);
             pixels.extend(if lit { [240, 246, 252, 255] } else { [13, 17, 23, 255] });
         }

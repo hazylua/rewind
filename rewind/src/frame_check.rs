@@ -1,6 +1,3 @@
-//! Reads the frame numbers `framecounter` drew, and its clicks, back out of a
-//! recording.
-
 use std::path::Path;
 
 use ffmpeg_next::{Packet, Rational, Rescale, codec, decoder, format, frame, media};
@@ -13,7 +10,6 @@ pub struct RecordedFrame {
     pub shown_at: Ticks,
 }
 
-/// Decodes every frame of a video, in order.
 pub fn read_frames(path: &Path) -> Result<Vec<RecordedFrame>, ffmpeg_next::Error> {
     let mut input = format::input(path)?;
     let stream =
@@ -25,8 +21,6 @@ pub fn read_frames(path: &Path) -> Result<Vec<RecordedFrame>, ffmpeg_next::Error
 
     let mut frames = Vec::new();
     let mut packet = Packet::empty();
-    // Not `input.packets()`, which skips over read errors: a damaged file has to
-    // fail here, not look like a shorter recording.
     loop {
         match packet.read(&mut input) {
             Ok(()) if packet.stream() == index => {
@@ -79,12 +73,9 @@ fn to_ticks(timestamp: i64, time_base: Rational) -> Ticks {
     Ticks((ticks / i128::from(time_base.denominator())) as i64)
 }
 
-/// Half of the loudest sample is well inside the first wave of a click.
 const CLICK_LEVEL: f32 = 0.5;
-/// Longer than a click, and shorter than the time between two.
 const CLICK_REST: i64 = SAMPLE_RATE / 4;
 
-/// When each click starts.
 pub fn read_clicks(path: &Path) -> Result<Vec<Ticks>, ffmpeg_next::Error> {
     let samples = read_sound(path)?;
     let loudest = samples.iter().map(|(_, level)| level.abs()).fold(0.0, f32::max);
@@ -98,7 +89,6 @@ pub fn read_clicks(path: &Path) -> Result<Vec<Ticks>, ffmpeg_next::Error> {
     Ok(clicks.into_iter().map(sample_time).collect())
 }
 
-/// The samples of the first channel, each with its position.
 fn read_sound(path: &Path) -> Result<Vec<(i64, f32)>, ffmpeg_next::Error> {
     let mut input = format::input(path)?;
     let stream =

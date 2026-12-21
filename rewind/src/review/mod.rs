@@ -1,6 +1,3 @@
-//! Shows any moment of the buffer. It decodes on threads of its own and never makes
-//! the recorder wait.
-
 mod frames;
 mod player;
 pub(crate) mod reader;
@@ -19,45 +16,23 @@ use crate::buffer::BufferView;
 use player::Player;
 pub use thumbnails::Thumbnails;
 
-/// A decoded frame, scaled for the window.
 pub struct Picture {
     pub size: Size,
-    /// Row by row, without padding.
     pub rgba: Vec<u8>,
-    /// When it was on screen.
     pub at: Ticks,
-    /// Its number among the new pictures since the start of the buffer.
     pub number: u64,
-    /// When the key was pressed that asked for it, to measure how long steps take.
     pub asked: Option<Instant>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Command {
-    /// Stops there. Dragging shows the nearest keyframe, which is quicker than the
-    /// exact frame.
-    Show {
-        time: Ticks,
-        exact: bool,
-    },
-    /// Plays from here, backwards if the speed is negative.
-    Play {
-        speed: f64,
-    },
+    Show { time: Ticks, exact: bool },
+    Play { speed: f64 },
     Pause,
-    /// Stops at the next new picture, or the one before. Every step is shown, even if
-    /// more are waiting.
-    Step {
-        forward: bool,
-        pressed: Instant,
-    },
-    /// Plays the newest frames as they are recorded.
+    Step { forward: bool, pressed: Instant },
     Live,
-    /// The most pixels the window has room for.
     Resize(Size),
-    /// Keeps this part of the buffer instead of what is around the playhead.
     Keep(Option<Span>),
-    /// Hidden, the window needs no pictures and holds on to no segments.
     SetVisible(bool),
 }
 
@@ -69,21 +44,17 @@ pub enum Playback {
     Live,
 }
 
-/// What the window shows right now.
 #[derive(Clone, Default)]
 pub struct Screen {
     pub picture: Option<Arc<Picture>>,
     pub position: Ticks,
     pub playback: Playback,
-    /// How long after the picture before it this one appeared.
     pub since_previous: Option<Ticks>,
-    /// Why there is no picture for the position.
     pub error: Option<String>,
 }
 
 type SharedScreen = Arc<Mutex<Screen>>;
 
-/// The threads end when this is dropped.
 pub struct Review {
     commands: Sender<Command>,
     screen: SharedScreen,
@@ -91,7 +62,6 @@ pub struct Review {
 }
 
 impl Review {
-    /// `changed` is called when there is something new to show.
     pub fn start(
         view: &Arc<BufferView>,
         changed: impl Fn() + Clone + Send + 'static,
@@ -116,8 +86,6 @@ impl Review {
     }
 }
 
-/// The largest size with the proportions of `video` that fits into `room`, and
-/// never larger than the video.
 fn fitted(video: Size, room: Size) -> Size {
     let scale = |room: u32, video: u32| f64::from(room.max(1)) / f64::from(video.max(1));
     let scale = scale(room.width, video.width).min(scale(room.height, video.height)).min(1.0);

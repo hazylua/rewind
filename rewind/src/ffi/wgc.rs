@@ -32,9 +32,6 @@ use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, SharedTextures, Texture};
 
-/// How many frames Windows can have waiting for us. With one, it has nowhere to
-/// put the next frame until we return the last, and on a busy GPU it silently
-/// skipped half of them.
 const POOL_BUFFERS: i32 = 3;
 
 #[derive(Debug, thiserror::Error)]
@@ -51,13 +48,8 @@ pub enum Error {
     Windows(#[from] windows::core::Error),
 }
 
-/// Called for each frame, one at a time, on a thread Windows owns. The texture
-/// goes back to Windows when the call returns, so it has to be copied, not kept.
 pub type OnFrame = Box<dyn FnMut(&Texture, Ticks) -> Result<(), d3d::Error> + Send>;
 
-/// A running capture. It drops its `OnFrame` when it stops or fails. It doesn't
-/// notice the window closing: Windows only reports that to threads with a
-/// message loop. Use `is_open`.
 pub struct Capture {
     pool: Direct3D11CaptureFramePool,
     session: GraphicsCaptureSession,
@@ -66,7 +58,6 @@ pub struct Capture {
 }
 
 struct State {
-    /// `None` once the capture has ended.
     on_frame: Option<OnFrame>,
     gpu: Gpu,
     pool_size: SizeInt32,
@@ -74,9 +65,6 @@ struct State {
     error: Option<Error>,
 }
 
-/// The size of the window as it looks on screen, in pixels, which is the size of
-/// its captured frames. The capture item starts out reporting a larger one, with
-/// the invisible resize borders, and a video that size would be stretched.
 pub fn visible_size(window: Window) -> Result<Size, Error> {
     let mut bounds = RECT::default();
     // SAFETY: this attribute is a `RECT`, and the pointer and size describe a
@@ -100,14 +88,11 @@ pub fn is_open(window: Window) -> bool {
     unsafe { IsWindow(Some(HWND(window.as_raw_hwnd()))).as_bool() }
 }
 
-/// Whether the window is open and not minimised, so that it has a picture.
 pub fn is_showing(window: Window) -> bool {
     // SAFETY: any handle value may be passed, valid or not.
     is_open(window) && !unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
 }
 
-/// Whether Windows hides the window although it counts as visible, as it does with apps
-/// that are suspended or on another desktop.
 pub fn is_cloaked(window: Window) -> bool {
     let mut cloaked = 0u32;
     // SAFETY: this attribute is a `u32`, and the pointer and size describe a live local
@@ -123,7 +108,6 @@ pub fn is_cloaked(window: Window) -> bool {
     read.is_ok() && cloaked != 0
 }
 
-/// The current time on the clock that frames are stamped with.
 pub fn now() -> Result<Ticks, Error> {
     let (mut count, mut frequency) = (0, 0);
     // SAFETY: both pointers refer to live locals.
@@ -135,8 +119,6 @@ pub fn now() -> Result<Ticks, Error> {
     Ok(Ticks(ticks as i64))
 }
 
-/// Waits this long, handling messages for this thread's windows meanwhile. The
-/// global hotkey arrives as one.
 pub fn handle_messages(duration: Duration) {
     let end = Instant::now() + duration;
     loop {
@@ -153,7 +135,6 @@ pub fn handle_messages(duration: Duration) {
         if left.is_zero() {
             return;
         }
-        // Rounded up, or the last fraction of a millisecond would be a busy loop.
         let left = left.as_millis() as u32 + 1;
         // SAFETY: no handles are passed.
         unsafe { MsgWaitForMultipleObjectsEx(None, left, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
@@ -161,8 +142,6 @@ pub fn handle_messages(duration: Duration) {
 }
 
 impl Capture {
-    /// Starts capturing frames of `size`. The yellow border is turned off where
-    /// Windows allows it.
     pub fn start(
         gpu: &Gpu,
         window: Window,
@@ -175,7 +154,6 @@ impl Capture {
         }
         let item = capture_item(window)?;
         let pool_size = SizeInt32 { Width: size.width as i32, Height: size.height as i32 };
-        // Free-threaded, so frames don't depend on a message loop of ours.
         let pool = Direct3D11CaptureFramePool::CreateFreeThreaded(
             &winrt_device(gpu)?,
             DirectXPixelFormat::B8G8R8A8UIntNormalized,
@@ -204,18 +182,15 @@ impl Capture {
                 Ok(())
             }
         }))?;
-        // Built before starting, so that a failed start also cleans up.
         let capture = Self { pool, session, frame_arrived, state };
         capture.session.StartCapture()?;
         Ok(capture)
     }
 
-    /// Whether an error ended the capture. `stop` returns it.
     pub fn has_failed(&self) -> bool {
         lock(&self.state).error.is_some()
     }
 
-    /// Stops and returns the error that ended the capture early, if one did.
     pub fn stop(self) -> Result<(), Error> {
         let error = lock(&self.state).error.take();
         error.map_or(Ok(()), Err)
@@ -224,9 +199,7 @@ impl Capture {
 
 impl Drop for Capture {
     fn drop(&mut self) {
-        // Waits for a frame being handled, and ignores any that follow.
         lock(&self.state).on_frame = None;
-        // These only fail if the object is already closed.
         let _closed = self.pool.RemoveFrameArrived(self.frame_arrived);
         let _closed = self.session.Close();
         let _closed = self.pool.Close();
@@ -234,9 +207,7 @@ impl Drop for Capture {
 }
 
 impl State {
-    /// Hands over every waiting frame. An error ends the capture.
     fn receive(&mut self, pool: &Direct3D11CaptureFramePool) {
-        // An empty pool returns an error, which ends the loop.
         while let Ok(frame) = pool.TryGetNextFrame() {
             let Some(on_frame) = &mut self.on_frame else { return };
             let result =
@@ -260,9 +231,6 @@ fn handle(
 ) -> Result<(), Error> {
     let size = frame.ContentSize()?;
     if size != *pool_size {
-        // The window changed size, but this frame's texture still has the old
-        // one and may be cut off. Windows sends the next in the new size. This
-        // also happens at the start, before Windows leaves out the borders.
         tracing::info!(width = size.Width, height = size.Height, "the captured size changed");
         let format = DirectXPixelFormat::B8G8R8A8UIntNormalized;
         pool.Recreate(&winrt_device(gpu)?, format, POOL_BUFFERS, size)?;
@@ -274,10 +242,11 @@ fn handle(
     // SAFETY: a capture surface is always backed by a D3D11 texture, and a wrong
     // interface would be an error, not undefined behaviour.
     let texture: ID3D11Texture2D = unsafe { surface.GetInterface()? };
-    // `SystemRelativeTime` is QPC time in 100 ns units.
+    // QPC time, as a `Duration` in 100 ns units:
+    // https://learn.microsoft.com/en-us/uwp/api/windows.graphics.capture.direct3d11captureframe.systemrelativetime
+    // https://learn.microsoft.com/en-us/uwp/api/windows.foundation.timespan
     let captured_at = Ticks(frame.SystemRelativeTime()?.Duration);
     on_frame(surfaces.open(gpu, &texture)?, captured_at)?;
-    // Returns the buffer now instead of when the last reference goes.
     Ok(frame.Close()?)
 }
 
@@ -296,7 +265,6 @@ fn winrt_device(gpu: &Gpu) -> Result<IDirect3DDevice, Error> {
     Ok(inspectable.cast()?)
 }
 
-/// Nothing panics while holding the lock, so a poisoned one is still valid.
 fn lock(state: &Mutex<State>) -> std::sync::MutexGuard<'_, State> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }

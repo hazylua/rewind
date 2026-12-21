@@ -1,5 +1,3 @@
-//! Keeps the last few minutes of a window in a folder of short segments.
-
 mod clip;
 mod encoding;
 mod folder;
@@ -40,51 +38,35 @@ use keeper::{Keeper, Kept, Limits};
 pub use runs::{LocalTime, Run};
 pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status};
 
-/// How often to check that the window is still open and whether to stop.
 const CHECK: Duration = Duration::from_millis(250);
-/// Enough for the buffer thread to be busy for half a minute.
 const MESSAGES: usize = 16;
 
 #[derive(Debug)]
 pub struct Report {
-    /// Frames Windows delivered.
     pub delivered: u64,
-    /// Frames the frame-rate cap left out.
     pub capped: u64,
-    /// Frames dropped because the encoder was behind.
     pub lost: u64,
-    /// Frames with a new picture.
     pub pictures: u64,
-    /// Frames that repeat the picture before them.
     pub repeats: u64,
-    /// What is in the buffer at the end.
     pub kept: Kept,
 }
 
-/// How others reach a running recorder.
 pub struct Controls {
-    /// Anything that arrives here ends it.
     pub stop: Receiver<()>,
     pub changes: Receiver<Change>,
 }
 
-/// What happens to the buffer an earlier run left in the folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Earlier {
-    /// Goes on with it if it's of the same program and format. A crash may have ended
-    /// that run.
     Continue,
     Delete,
 }
 
 pub enum Change {
-    /// Only for settings that don't need a new buffer.
     Settings(Box<Settings>),
     Stop,
 }
 
-/// Fills the buffer from the `wanted` window until it's told to stop, or for `duration`. The save hotkey works meanwhile, through this thread's
-/// window messages. `view` shows how it goes.
 pub fn run(
     settings: &Settings,
     wanted: &Wanted,
@@ -124,7 +106,6 @@ pub fn run(
     }
     let source = Source { files: Files::Buffer(Arc::clone(&folder)), formats: formats.clone() };
     view.start(title.clone(), source, messages.clone());
-    // Only the labels on the timeline need it.
     match LocalTime::now()
         .map_err(io::Error::from)
         .and_then(|now| folder.start_run(&recovered, now))
@@ -158,8 +139,6 @@ pub fn run(
     let mut hotkey = register_hotkey(settings, messages.clone(), view);
     let mut keys = settings.save_hotkey.clone();
 
-    // The encoder is open before the capture starts. Opening can take longer than
-    // the texture ring covers, and the first frames would be lost.
     let captured = Arc::new(CaptureCounters::default());
     let (mut follower, sources) = WindowFollower::start(
         gpu,
@@ -188,10 +167,8 @@ pub fn run(
                 stopping = true;
                 break;
             };
-            // Fails if the buffer thread has ended, which the loop notices next.
             let _delivered = messages.send(Message::Limit(limits_of(&changed, format.size)?));
             if changed.save_hotkey != keys {
-                // Two can't be registered at a time.
                 drop(hotkey.take());
                 hotkey = register_hotkey(&changed, messages.clone(), view);
                 keys = changed.save_hotkey;
@@ -201,10 +178,8 @@ pub fn run(
         view.set_recording(follower.recording());
     }
 
-    // In the order the frames travel, so that nothing is left behind.
     follower.stop();
     let encoding = encoding.join().map_err(|_| anyhow!("the encode thread crashed"))?;
-    // Only fails if the buffer thread has ended, and then it returns an error.
     let _delivered = messages.send(Message::Stop);
     let kept = keeping
         .join()
@@ -224,14 +199,12 @@ pub fn run(
     Ok(report)
 }
 
-/// The buffer works without the hotkey, so a failure is only reported.
 fn register_hotkey(
     settings: &Settings,
     messages: Sender<Message>,
     view: &BufferView,
 ) -> Option<Hotkey> {
     let save = move || {
-        // Never waits: this runs on the thread that handles window messages.
         if messages.try_send(Message::SaveClip).is_err() {
             tracing::error!("can't save a clip: the buffer thread is busy");
         }

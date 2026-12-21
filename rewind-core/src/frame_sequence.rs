@@ -1,25 +1,11 @@
-/// What went wrong between two neighbouring recorded frames.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Fault {
-    /// Numbers `first..=last` never appear.
-    Missing {
-        first: u32,
-        last: u32,
-    },
+    Missing { first: u32, last: u32 },
     Repeated(u32),
-    /// `found` came after a higher number, `after`.
-    Backward {
-        after: u32,
-        found: u32,
-    },
-    /// The recorded frame at this position has no readable number.
-    Unreadable {
-        position: usize,
-    },
+    Backward { after: u32, found: u32 },
+    Unreadable { position: usize },
 }
 
-/// Compares recorded frame numbers with an unbroken count and lists every
-/// difference in order. An empty result means each number appears once.
 pub fn faults(numbers: &[Option<u32>]) -> Vec<Fault> {
     let mut previous: Option<u32> = None;
     let mut faults = Vec::new();

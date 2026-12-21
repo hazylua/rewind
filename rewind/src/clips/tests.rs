@@ -22,7 +22,6 @@ impl Folder {
 
 impl Drop for Folder {
     fn drop(&mut self) {
-        // The readers may need a moment to close their files.
         for _ in 0..50 {
             if fs::remove_dir_all(&self.0).is_ok() {
                 return;
@@ -32,8 +31,6 @@ impl Drop for Folder {
     }
 }
 
-/// Saves five seconds as a clip. Every fourth frame is noted as a repeat, although
-/// the pictures all differ.
 fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
     let buffer = folder.0.join("buffer");
     fs::create_dir_all(&buffer).unwrap();
@@ -117,7 +114,6 @@ fn a_clip_can_be_stepped_through_played_and_deleted_while_it_is_open() {
         let expected = f64::from((position as u32 % 256).clamp(16, 235));
         assert!((brightness - expected).abs() <= 2.0, "frame {position}: {brightness}");
     };
-    // Far into the file, which it has to find without reading everything before.
     review.send(Command::Show { time: recorded[250].at, exact: true });
     shows(250);
     for position in (241..250).rev().filter(|position| position % 4 != 3) {
@@ -128,13 +124,11 @@ fn a_clip_can_be_stepped_through_played_and_deleted_while_it_is_open() {
     review.send(Command::Show { time: recorded[280].at, exact: true });
     shows(280);
     review.send(Command::Play { speed: 1.0 });
-    // Nothing more is coming, so it stops instead of waiting for live.
     wait_for(&review, "the end", |screen| {
         screen.playback == Playback::Paused
             && screen.picture.as_ref().is_some_and(|picture| picture.at == recorded[298].at)
     });
 
-    // Explorer can only delete a file that nobody has open.
     let end = Instant::now() + Duration::from_secs(5);
     while fs::remove_file(&path).is_err() {
         assert!(Instant::now() < end, "the clip stays open");

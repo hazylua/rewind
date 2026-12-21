@@ -13,23 +13,17 @@ pub struct Rect {
     pub size: Size,
 }
 
-/// Which part of the captured picture goes where in the encoded one.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Placement {
     pub source: Rect,
     pub target: Rect,
 }
 
-/// The encoded size for a captured size. Both sides are even, which 4:2:0
-/// video requires, and at least 2.
 pub fn encoded_size(captured: Size, scale: OutputScale) -> Size {
     let scaled = |side: u32| (u64::from(side) * u64::from(scale.percent()) / 100) as u32;
     Size { width: even(scaled(captured.width)), height: even(scaled(captured.height)) }
 }
 
-/// Fits a captured picture into a fixed encoded size, keeping its proportions
-/// and centring it. A source at most one pixel larger per side is cropped
-/// instead of scaled: scaling an odd-sized window by one pixel blurs all of it.
 pub fn place(captured: Size, encoded: Size) -> Placement {
     let one_pixel_over = |from: u32, to: u32| from == to || from == to + 1;
     if one_pixel_over(captured.width, encoded.width)
@@ -46,13 +40,12 @@ pub fn place(captured: Size, encoded: Size) -> Placement {
     } else {
         Size { width: even((from_width * to_height / from_height) as u32), height: encoded.height }
     };
-    // Even offsets keep the picture on the half-resolution colour grid.
-    let offset = |outer: u32, inner: u32| (outer - inner) / 2 / 2 * 2;
+    let even_offset = |outer: u32, inner: u32| (outer - inner) / 2 / 2 * 2;
     Placement {
         source: Rect { x: 0, y: 0, size: captured },
         target: Rect {
-            x: offset(encoded.width, size.width),
-            y: offset(encoded.height, size.height),
+            x: even_offset(encoded.width, size.width),
+            y: even_offset(encoded.height, size.height),
             size,
         },
     }

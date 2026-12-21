@@ -1,7 +1,5 @@
 use std::ops::{Add, Sub};
 
-/// Time in units of 100 ns on the QPC clock, the unit WGC and WASAPI report.
-/// Also used for the distance between two such times.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Ticks(pub i64);
 

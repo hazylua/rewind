@@ -1,5 +1,3 @@
-//! Encodes captured frames and writes them to a file.
-
 mod audio;
 mod choice;
 mod mp4;

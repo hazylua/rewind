@@ -1,5 +1,3 @@
-//! Short segments with known pictures, for tests.
-
 use std::path::Path;
 
 use ffmpeg_next::codec::{self, encoder};
@@ -11,9 +9,6 @@ use rewind_core::time::Ticks;
 
 use crate::encode::{AudioEncoder, SegmentWriter, TIME_BASE};
 
-/// Five seconds of video at uneven times with a keyframe every half second,
-/// as the encoder returns it. Uses Windows' software encoder, so that the test
-/// runs without a GPU.
 pub fn encode_video() -> (encoder::video::Encoder, Vec<Packet>) {
     let codec = encoder::find_by_name("h264_mf").unwrap();
     let mut video = codec::Context::new_with_codec(codec).encoder().video().unwrap();
@@ -50,7 +45,6 @@ fn receive(encoder: &mut encoder::video::Encoder, packets: &mut Vec<Packet>) {
     }
 }
 
-/// Writes the packets as segments, the way the encode thread does.
 pub fn write_segments(
     folder: &Path,
     video: &encoder::video::Encoder,
@@ -89,7 +83,6 @@ pub fn write_segments(
     segments
 }
 
-/// Silent where no sound was added.
 fn sound_before(audio: &mut AudioEncoder, time: Ticks) -> Vec<(i64, Packet)> {
     audio.fill_to(time + Ticks::from_millis(60)).unwrap();
     audio.take_before(time)

@@ -1,8 +1,3 @@
-//! Records `framecounter`, then steps through the whole buffer in both directions
-//! the way the window does, and jumps around in it. The numbers in the pictures
-//! have to be the ones the index promises, each once and in order. It prints how
-//! long the steps took from the request to the picture.
-
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
@@ -20,10 +15,11 @@ use rewind_core::settings::Settings;
 use rewind_core::time::Ticks;
 
 const LONGEST_STEP: Duration = Duration::from_secs(5);
-/// How long someone holding the key leaves between two steps.
 const KEY_REPEAT: Duration = Duration::from_millis(33);
 const HELD_STEPS: usize = 600;
 const JUMPS: usize = 100;
+const SCATTER_STRIDE: usize = 7919;
+const UNSCALED: Size = Size { width: 8192, height: 8192 };
 
 fn main() -> anyhow::Result<()> {
     let _log_guard = logging::start()?;
@@ -44,12 +40,10 @@ fn main() -> anyhow::Result<()> {
     let segments = view.segments();
     let (changed, changes) = bounded(1);
     let review = Review::start(&view, move || {
-        // Full means that the checker is going to look anyway.
         let _already_awake = changed.try_send(());
     })?;
     let checker = Checker { review, changes, pictures: pictures(&segments) };
     let result = checker.run();
-    // The review threads need a moment to let go of the files.
     drop((checker, view));
     let is_removed = (0..50).any(|_| {
         thread::sleep(Duration::from_millis(20));
@@ -61,7 +55,6 @@ fn main() -> anyhow::Result<()> {
     result
 }
 
-/// When each new picture appeared, and its number in the index.
 fn pictures(segments: &Segments) -> Vec<(Ticks, u64)> {
     let frames = segments.iter().flat_map(|segment| &segment.index.frames);
     frames.filter(|frame| !frame.repeat).map(|frame| (frame.at, frame.number)).collect()
@@ -75,8 +68,7 @@ struct Checker {
 
 impl Checker {
     fn run(&self) -> anyhow::Result<()> {
-        // Large enough that the pictures aren't scaled.
-        self.review.send(Command::Resize(Size { width: 8192, height: 8192 }));
+        self.review.send(Command::Resize(UNSCALED));
         self.review.send(Command::SetVisible(true));
         let last = self.pictures.len().checked_sub(1).context("nothing was recorded")?;
         println!("{} new pictures in the buffer", self.pictures.len());
@@ -88,7 +80,6 @@ impl Checker {
         ensure!(found.is_empty(), "stepping forwards: {found:?}");
 
         let mut backwards = vec![forwards[last]];
-        // Going through all of it at the speed of a held key would take minutes.
         let held = last.saturating_sub(HELD_STEPS);
         backwards.extend(self.walk(
             "Backwards, key held",
@@ -106,8 +97,7 @@ impl Checker {
         ensure!(backwards == forwards, "stepping backwards shows other pictures than forwards");
 
         for jump in 0..JUMPS {
-            // Spreads over the whole buffer without a pattern.
-            let to = jump * 7919 % self.pictures.len();
+            let to = jump * SCATTER_STRIDE % self.pictures.len();
             let shown = self.jump(to)?;
             ensure!(
                 shown == forwards[to],
@@ -120,7 +110,6 @@ impl Checker {
         Ok(())
     }
 
-    /// Steps through `pictures` and returns the numbers drawn in them.
     fn walk(
         &self,
         name: &str,
@@ -160,7 +149,6 @@ impl Checker {
             if left.is_zero() {
                 bail!("picture {number} never appeared ({error:?})");
             }
-            // Looks again either way.
             let _timed_out = self.changes.recv_timeout(left);
         }
     }
@@ -170,7 +158,6 @@ fn drawn_number(picture: &Picture) -> Option<u32> {
     let width = picture.size.width as usize;
     let row = picture.size.height.checked_sub(frame_pattern::SAMPLE_HEIGHT)? as usize;
     let pixels = picture.rgba.get(row * width * 4..(row + 1) * width * 4)?;
-    // The pattern is black and white, so any of the three colors will do.
     let green: Vec<_> = pixels.as_chunks::<4>().0.iter().map(|pixel| pixel[1]).collect();
     frame_pattern::read(&green)
 }

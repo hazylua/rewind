@@ -1,5 +1,3 @@
-//! The timeline: a ruler, a strip of thumbnails, the playhead and a scrollbar.
-
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -22,26 +20,21 @@ use crate::review::{Command, Playback, Review, Screen};
 const RULER: f32 = 20.0;
 const STRIP: f32 = 56.0;
 const SCROLLBAR: f32 = 8.0;
-/// The least room between two labels on the ruler.
 const LABEL: f32 = 72.0;
-/// Between a thumbnail's edge and the strip's.
 const INSET: f32 = 1.0;
-/// How wide a handle of the selection is for the pointer.
 const GRIP: f32 = 10.0;
-/// How much one step of the mouse wheel zooms, per point it scrolls.
 const ZOOM: f64 = 0.004;
+const FAR_OUTSIDE: f64 = 1e5;
+const HOURS_AND_MINUTES: usize = "18:05".len();
 
 #[derive(Default)]
 pub struct Timeline {
     view: TimelineView,
     thumbnails: BTreeMap<SegmentId, TextureHandle>,
-    /// Where the last drag asked to go, to ask only once.
     dragged_to: Option<Ticks>,
-    /// The same for a handle of the selection.
     handle_at: Option<Ticks>,
 }
 
-/// Converts between points on screen and time.
 #[derive(Clone, Copy)]
 struct Scale {
     area: Rect,
@@ -51,8 +44,7 @@ struct Scale {
 impl Scale {
     fn x(&self, time: Ticks) -> f32 {
         let across = f64::from(self.area.width()) * self.visible.fraction(time);
-        // Far outside is as good as infinitely far, and keeps the numbers small.
-        self.area.left() + across.clamp(-1e5, 1e5) as f32
+        self.area.left() + across.clamp(-FAR_OUTSIDE, FAR_OUTSIDE) as f32
     }
 
     fn time(&self, x: f32) -> Ticks {
@@ -65,7 +57,6 @@ impl Scale {
 }
 
 impl Timeline {
-    /// `selection` can be changed with its handles.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -109,14 +100,11 @@ impl Timeline {
             draw_selection(ui, &painter, scale, segments, selection);
         }
         draw_starts(ui, &painter.with_clip_rect(strip), scale, segments, runs);
-        // Follows the pointer at once, and not when the picture is ready.
         let position = self.dragged_to.or(self.handle_at).unwrap_or(screen.position);
         draw_playhead(ui, &painter, ruler, strip, scale.x(position));
         track.on_hover_cursor(CursorIcon::PointingHand);
     }
 
-    /// The wheel zooms around the pointer. Dragging with another button than the
-    /// first moves along.
     fn navigate(&mut self, ui: &Ui, track: &Response, whole: Span) {
         let scale = Scale { area: track.rect, visible: self.view.visible(whole) };
         if let Some(pointer) = track.hover_pos() {
@@ -172,14 +160,11 @@ impl Timeline {
             return Some(Command::Show { time, exact: false });
         }
         let last = self.dragged_to.take();
-        // Beside a busy game a whole click can happen between two of our frames, and
-        // then the button is never seen down.
         let released = last.is_some() || track.clicked_by(PointerButton::Primary);
         let time = pointer.or(last).filter(|_| released)?;
         Some(Command::Show { time, exact: true })
     }
 
-    /// Dragging shows keyframes and letting go the exact frame, like the playhead.
     fn drag_handles(
         &mut self,
         ui: &Ui,
@@ -190,7 +175,6 @@ impl Timeline {
     ) {
         for is_first in [true, false] {
             let Some(x) = handle_x(scale, segments, *selection, is_first) else { continue };
-            // Outside of the selection, so that both can be reached if it's short.
             let left = if is_first { x - GRIP } else { x };
             let grip = Rect::from_min_size(pos2(left, scale.area.top()), vec2(GRIP, STRIP));
             let id = ui.scope_id().with(("handle", is_first));
@@ -236,8 +220,6 @@ impl Timeline {
         };
         self.thumbnails.retain(|id, _| segments.binary_search_by_key(id, |s| s.id).is_ok());
 
-        // Every segment's ground comes first, since a thumbnail may reach over the
-        // segments after it.
         let is_visible = |segment: &Segment| {
             segment.index.start < scale.visible.end && segment.index.end > scale.visible.start
         };
@@ -255,7 +237,6 @@ impl Timeline {
             if !segment.id.is_multiple_of(thumbnails_apart(segment, width, scale)) {
                 continue;
             }
-            // It doesn't reach into a gap.
             let left = scale.x(start);
             let recorded_until = connected_end(&segments[position..], scale.time(left + width));
             let right = (left + width).min(scale.x(recorded_until));
@@ -284,16 +265,12 @@ impl Timeline {
     }
 }
 
-/// Every how many segments there is room for a thumbnail, as a power of two. The
-/// same segments keep theirs while the timeline moves, and zooming only adds or
-/// removes some.
 fn thumbnails_apart(segment: &Segment, width: f32, scale: Scale) -> u64 {
     let length =
         scale.x(segment.index.start + Ticks::from_seconds(2)) - scale.x(segment.index.start);
     ((width / length.max(0.01)).ceil() as u64).next_power_of_two()
 }
 
-/// Until when the recording goes on without a gap, as far as `limit`.
 fn connected_end(segments: &[Arc<Segment>], limit: Ticks) -> Ticks {
     let mut end = segments[0].index.end;
     for segment in &segments[1..] {
@@ -327,7 +304,6 @@ fn draw_ruler(ui: &Ui, painter: &Painter, ruler: Rect, scale: Scale) {
     }
 }
 
-/// Where a mark is: the first frame's start or the last frame's end.
 fn handle_x(
     scale: Scale,
     segments: &Segments,
@@ -363,7 +339,6 @@ fn draw_selection(
     let colors = theme::colors(ui);
     let strip = scale.area;
     if let Some(span) = selection.span(segments) {
-        // What isn't selected steps back.
         let veil = colors.bg.gamma_multiply(0.6);
         let (start, end) = (scale.x(span.start), scale.x(span.end));
         for (left, right) in [(strip.left(), start), (end, strip.right())] {
@@ -378,7 +353,6 @@ fn draw_selection(
         let (left, right) = if is_first { (x - 3.0, x) } else { (x, x + 3.0) };
         let bar = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
         painter.rect_filled(bar, 0.0, colors.accent);
-        // Short arms point into the selection.
         let (from, to) = if is_first { (x, x + 5.0) } else { (x - 5.0, x) };
         for y in [strip.top(), strip.bottom() - 2.0] {
             let arm = Rect::from_min_max(pos2(from, y), pos2(to, y + 2.0));
@@ -387,7 +361,6 @@ fn draw_selection(
     }
 }
 
-/// Labels where each recording starts with the date and time.
 fn draw_starts(ui: &Ui, painter: &Painter, scale: Scale, segments: &Segments, runs: &[Run]) {
     let colors = theme::colors(ui);
     let strip = scale.area.shrink(INSET);
@@ -400,9 +373,7 @@ fn draw_starts(ui: &Ui, painter: &Painter, scale: Scale, segments: &Segments, ru
         let x = painter.round_to_pixel_center(*x);
         painter.vline(x, strip.y_range(), Stroke::new(1.0, colors.border_strong));
         let end = starts.get(position + 1).map_or(f32::INFINITY, |(next, _)| *next);
-        // Seconds don't fit on most timelines and don't help to tell runs apart.
-        let time = run.started.time.get(..5).unwrap_or(&run.started.time);
-        // The time alone if the next recording starts soon after this one.
+        let time = run.started.time.get(..HOURS_AND_MINUTES).unwrap_or(&run.started.time);
         for text in [format!("{} {time}", run.started.date), time.to_owned()] {
             let font = theme::mono(tokens::SIZE_TYPE_META);
             let text = painter.layout_no_wrap(text, font, colors.text);
@@ -421,7 +392,6 @@ fn draw_playhead(ui: &Ui, painter: &Painter, ruler: Rect, strip: Rect, x: f32) {
     let x = painter.round_to_pixel_center(x);
     let line =
         Rect::from_min_max(pos2(x - 1.0, ruler.bottom() - 6.0), pos2(x + 1.0, strip.bottom()));
-    // An edge in the ground's color keeps it visible on any picture.
     painter.rect_filled(line.expand2(vec2(1.0, 0.0)), 0.0, colors.bg);
     painter.rect_filled(line, 0.0, colors.accent);
     let handle = Rect::from_center_size(pos2(x, ruler.bottom() - 1.0), vec2(9.0, 6.0));
@@ -459,7 +429,6 @@ mod tests {
         assert_eq!(scale.duration(-20.0), Ticks::from_seconds(-2));
     }
 
-    /// Runs one frame per list of events over a track of 128 points and 128 seconds.
     fn seek_commands(frames: Vec<Vec<Event>>) -> Vec<Command> {
         let area = Rect::from_min_max(Pos2::ZERO, pos2(128.0, 20.0));
         let whole = Span { start: Ticks(0), end: Ticks::from_seconds(128) };

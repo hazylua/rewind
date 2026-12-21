@@ -1,6 +1,3 @@
-//! Checks that the sound of a recording fits its pictures. `framecounter --click`
-//! clicks with every 60th frame, and each click has to be within one frame of it.
-
 use std::env;
 use std::path::PathBuf;
 
@@ -9,8 +6,7 @@ use rewind::frame_check::{RecordedFrame, read_clicks, read_frames};
 use rewind_core::frame_pattern::CLICK_FRAMES;
 use rewind_core::time::Ticks;
 
-/// One frame of `framecounter`.
-const LIMIT: f64 = 1000.0 / 60.0;
+const ONE_FRAME_MS: f64 = 1000.0 / 60.0;
 
 fn main() -> anyhow::Result<()> {
     ffmpeg_next::init()?;
@@ -22,7 +18,6 @@ fn main() -> anyhow::Result<()> {
     let mut offsets = Vec::new();
     for flash in &flashes {
         let nearest = clicks.iter().map(|click| *click - *flash).min_by_key(|gap| gap.0.abs());
-        // The first and the last may have been cut off.
         if let Some(gap) = nearest.filter(|gap| gap.0.abs() < Ticks::from_millis(400).0) {
             offsets.push(gap.as_millis_f64());
             let (seconds, gap) = (flash.as_millis_f64() / 1000.0, gap.as_millis_f64());
@@ -39,13 +34,12 @@ fn main() -> anyhow::Result<()> {
     if offsets.len() + 2 < flashes.len() {
         bail!("{} flashes have no click", flashes.len() - offsets.len());
     }
-    if lowest < -LIMIT || highest > LIMIT {
+    if lowest < -ONE_FRAME_MS || highest > ONE_FRAME_MS {
         bail!("sound and picture are more than one frame apart");
     }
     Ok(())
 }
 
-/// When each frame that clicks was first shown.
 fn flashes(frames: &[RecordedFrame]) -> Vec<Ticks> {
     let mut flashes = Vec::new();
     let mut before = None;

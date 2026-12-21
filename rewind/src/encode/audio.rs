@@ -1,6 +1,3 @@
-//! The buffer's sound track. It's in every segment, also when no sound is recorded,
-//! so that all of them have the same format.
-
 use std::collections::VecDeque;
 
 use ffmpeg_next::codec::{self, Id, encoder};
@@ -12,24 +9,15 @@ use rewind_core::time::Ticks;
 
 const BIT_RATE: usize = 160_000;
 
-/// Two, always. Windows converts everything to that.
 pub const CHANNELS: usize = 2;
 
-/// One AAC encoder for the whole buffer, so that packets fit together across
-/// segments.
 pub struct AudioEncoder {
     encoder: encoder::audio::Encoder,
-    /// Used again for every packet.
     frame: frame::Audio,
-    /// Not enough for a packet yet. The channels alternate.
     waiting: VecDeque<f32>,
-    /// The position of the first sample in `waiting`.
     next: i64,
-    /// Packets that start earlier are dropped.
     from: i64,
-    /// Where the encoder's output ends.
     encoded_to: i64,
-    /// Whether there was sound since the start or the last pause.
     is_placed: bool,
     ready: VecDeque<(i64, Packet)>,
 }
@@ -49,8 +37,6 @@ impl AudioEncoder {
 
         let mut frame = frame::Audio::new(format, PACKET_SAMPLES as usize, ChannelLayout::STEREO);
         frame.set_rate(SAMPLE_RATE as u32);
-        // The encoder's first packet only fills its window and starts before
-        // zero, so `from` leaves it out.
         Ok(Self {
             encoder,
             frame,
@@ -63,7 +49,6 @@ impl AudioEncoder {
         })
     }
 
-    /// The open codec context, for the muxer to copy its parameters from.
     pub fn context(&self) -> &codec::Context {
         self.encoder.as_ref()
     }
@@ -72,8 +57,6 @@ impl AudioEncoder {
         codec::Parameters::from(&self.encoder)
     }
 
-    /// Leaves out everything before `time`. Used after a pause, where nothing was
-    /// recorded.
     pub fn skip_to(&mut self, time: Ticks) {
         self.from = sample_at(time);
         self.ready.retain(|(first_sample, _)| *first_sample >= self.from);
@@ -84,13 +67,10 @@ impl AudioEncoder {
         }
     }
 
-    /// Adds sound that was heard at `time`. Between it and the sound before there may
-    /// be silence. What overlaps the sound before is left out.
     pub fn push(&mut self, time: Ticks, samples: &[f32]) -> Result<(), Error> {
         let (end, start) = (self.end(), sample_at(time));
         let count = (samples.len() / CHANNELS) as i64;
         let fit = if self.is_placed { fit(end, start, count) } else { place(end, start, count) };
-        // A block that is left out entirely places nothing.
         self.is_placed |= fit.skip < count;
         if self.is_placed && fit.skip > 1 {
             tracing::debug!(at = time.0, samples = fit.skip, "sound overlaps");
@@ -103,19 +83,15 @@ impl AudioEncoder {
         self.encode_waiting()
     }
 
-    /// Adds silence up to `time`, unless there is sound already.
     pub fn fill_to(&mut self, time: Ticks) -> Result<(), Error> {
         self.add_silence(sample_at(time) - self.end());
         self.encode_waiting()
     }
 
-    /// Whether every packet that starts before `time` is there.
     pub fn is_complete_to(&self, time: Ticks) -> bool {
         self.encoded_to >= sample_at(time)
     }
 
-    /// The packets that start before `time` and haven't been taken yet, each with
-    /// its first sample.
     pub fn take_before(&mut self, time: Ticks) -> Vec<(i64, Packet)> {
         let starts: Vec<i64> = self.ready.iter().map(|(first_sample, _)| *first_sample).collect();
         self.ready.drain(..packets_before(&starts, time)).collect()
@@ -134,7 +110,6 @@ impl AudioEncoder {
         let size = PACKET_SAMPLES as usize * CHANNELS;
         while self.waiting.len() >= size {
             let samples: Vec<f32> = self.waiting.drain(..size).collect();
-            // The encoder may still hold on to the samples of the frame before.
             let mut frame = self.frame.clone();
             for channel in 0..CHANNELS {
                 let of_channel = samples.iter().skip(channel).step_by(CHANNELS);
@@ -173,7 +148,6 @@ mod tests {
 
     const LATER: Ticks = Ticks::from_millis(60);
 
-    /// The packets before `millis`, with silence for what is missing.
     fn starts(audio: &mut AudioEncoder, millis: i64) -> Vec<i64> {
         let time = Ticks::from_millis(millis);
         audio.fill_to(time + LATER).unwrap();
@@ -216,7 +190,6 @@ mod tests {
         audio.push(Ticks(0), &[0.1; 480 * CHANNELS]).unwrap();
         assert!(!audio.is_complete_to(Ticks::from_millis(10)));
         assert!(audio.take_before(Ticks::from_millis(10)).is_empty());
-        // A gap, and then more.
         audio.push(Ticks::from_millis(500), &[0.1; 480 * CHANNELS]).unwrap();
         assert!(audio.is_complete_to(Ticks::from_millis(400)));
         assert_eq!(audio.take_before(Ticks::from_millis(400)).len(), 19);

@@ -1,5 +1,3 @@
-//! The picture at the playhead, with the controls for playing.
-
 use std::sync::Arc;
 use std::time::Instant;
 
@@ -15,11 +13,8 @@ use self_egui::{theme, tokens};
 use crate::buffer::Recording;
 use crate::review::{Command, Picture, Playback, Review, Screen};
 
-/// The room for pictures changes in steps of this many pixels, so that dragging
-/// the window's edge doesn't decode the same frame again for every pixel.
 const ROOM_STEP: u32 = 32;
 
-/// What the pictures are from.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Showing {
     Buffer(Recording),
@@ -29,15 +24,12 @@ pub enum Showing {
 #[derive(Default)]
 pub struct Viewer {
     texture: Option<TextureHandle>,
-    /// What the texture shows.
     picture: Option<Arc<Picture>>,
     room: Option<Size>,
-    /// When the key was pressed for the step that is being put on screen.
     stepped: Option<Instant>,
 }
 
 impl Viewer {
-    /// Fills what is left of a bottom-up layout: the controls and the picture above.
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -46,7 +38,6 @@ impl Viewer {
         recorded: Option<Span>,
         showing: Showing,
     ) {
-        // The window's frame before this one is on screen by now.
         if let Some(pressed) = self.stepped.take() {
             let ms = pressed.elapsed().as_secs_f64() * 1000.0;
             tracing::debug!("a step was on screen after {ms:.1} ms");
@@ -103,8 +94,6 @@ impl Viewer {
     }
 }
 
-/// Controls beside each other. What doesn't fit is cut off, and never makes the row
-/// wider than the picture above.
 pub fn row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
     let size = vec2(ui.available_width(), tokens::SIZE_CONTROL_H);
     let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
@@ -114,7 +103,6 @@ pub fn row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
 
 pub fn to_image(picture: &Picture) -> ColorImage {
     let size = [picture.size.width as usize, picture.size.height as usize];
-    // Video has no transparency, so there is nothing to multiply.
     ColorImage::from_rgba_premultiplied(size, &picture.rgba)
 }
 
@@ -149,7 +137,6 @@ fn controls(
     });
     let Some(recorded) = recorded else { return };
     let muted = theme::colors(ui).text_muted;
-    // While paused, the playhead can be anywhere between this frame and the next.
     let paused = screen.playback == Playback::Paused;
     let frame = screen.picture.as_ref().filter(|_| paused);
     let time = frame.map_or(screen.position, |picture| picture.at);

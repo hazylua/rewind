@@ -1,5 +1,3 @@
-//! Encodes the start of an exact cut again, or all of it if the two can't be joined.
-
 use std::collections::VecDeque;
 use std::ops::Range;
 use std::path::Path;
@@ -16,29 +14,23 @@ use crate::encode::{EncoderKind, FrameEncoder, TIME_BASE, VideoFormat};
 use crate::ffi::ffmpeg::{Scaler, describe};
 use crate::review::reader::SegmentReader;
 
-/// How the buffer was encoded.
 #[derive(Clone)]
 pub struct Encoding {
     pub kind: EncoderKind,
-    /// With the encoded size, not the captured one.
     pub format: VideoFormat,
     pub settings: Settings,
 }
 
-/// The first frames of an exact cut, which can't be copied.
 pub struct Lead {
     pub segment: Arc<Segment>,
-    /// Where decoding has to start.
     pub keyframe: usize,
     pub frames: Range<usize>,
     pub source: Source,
     pub encoding: Encoding,
 }
 
-/// Leaves most of the processor to the game.
 const THREADS: usize = 2;
 
-/// Writes the clip, except for the end of the file.
 pub fn write(
     clip: &Clip,
     lead: &Lead,
@@ -48,7 +40,6 @@ pub fn write(
     let Encoding { kind, format, settings } = &lead.encoding;
     let encoder = FrameEncoder::open(*kind, *format, settings)?;
     let parameters = encoder.parameters();
-    // A file has one header for all of its frames.
     let can_join = describe(&parameters) == describe(&clip.formats.video);
     let video = if can_join { &clip.formats.video } else { &parameters };
     let copied: usize = clip.parts.iter().map(|part| part.frames.len()).sum();
@@ -92,9 +83,7 @@ struct Transcoder<'a> {
     reader: SegmentReader,
     encoder: FrameEncoder,
     scaler: Option<Scaler>,
-    /// The time and duration of the frames the encoder hasn't returned yet.
     waiting: VecDeque<(Ticks, Ticks)>,
-    /// Where the clip ends.
     end: Ticks,
     done: usize,
     total: usize,
@@ -128,7 +117,6 @@ impl Transcoder<'_> {
             let next = segment.index.frames.get(decoded.position + 1);
             let next = next.map_or(segment.index.end, |next| next.at).min(self.end);
             frame.set_pts(Some(at.0));
-            // The first frame needs one, and the others keep theirs.
             let keyframe = decoded.entry.keyframe || self.done == 0;
             self.encoder.send(frame, keyframe)?;
             self.waiting.push_back((at, next - decoded.entry.at));
@@ -150,7 +138,6 @@ impl Transcoder<'_> {
     fn write_ready(&mut self, writer: &mut ClipWriter) -> Result<(), ClipError> {
         while let Some(mut packet) = self.encoder.receive()? {
             let (at, duration) = self.waiting.pop_front().ok_or(ClipError::Order)?;
-            // Encoders may round times a little.
             if packet.pts().is_none_or(|pts| (pts - at.0).abs() > Ticks::from_millis(1).0) {
                 return Err(ClipError::Order);
             }
