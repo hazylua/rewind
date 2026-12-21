@@ -1,9 +1,13 @@
 //! Encodes captured frames and writes them to a file.
 
+mod audio;
 mod choice;
 mod mp4;
+mod segment;
 mod video;
 
+pub use audio::SilentAudio;
 pub use choice::{EncoderKind, HandOff};
 pub use mp4::Mp4Writer;
-pub use video::{EncodeError, VideoEncoder, VideoFormat};
+pub use segment::SegmentWriter;
+pub use video::{EncodeError, TIME_BASE, VideoEncoder, VideoFormat};

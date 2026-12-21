@@ -15,19 +15,34 @@ cargo build --release
 
 The script downloads one pinned FFmpeg build, checks its SHA-256 and unpacks it to `third_party\ffmpeg`. The build copies its DLLs next to the programs in `target\release`.
 
-## Record a window
+## Keep the last minutes of a game
 
 ```powershell
 target\release\rewind list
+target\release\rewind run --window "part of the title"
+```
+
+This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. There is no sound yet. Press Enter in the terminal to stop.
+
+- **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
+- While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
+- Starting again empties the buffer. Saved clips stay.
+- The buffer takes at most twice its estimated size on disk: about 2.3 GB for five minutes of 1080p at high quality.
+
+These settings are for the buffer: `buffer_seconds`, `hotkey_save_seconds`, `save_hotkey`, `buffer_folder`, `clips_folder` and `max_disk_gb`. See below for the settings file.
+
+## Record a window to one file
+
+```powershell
 target\release\rewind record --window "part of the title" --seconds 60 --out clip.mp4
 ```
 
-Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Recording to a file uses `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`; the other settings are for the buffer. Logs go to `%LOCALAPPDATA%\rewind\logs`.
+Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Both ways of recording use `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`. Logs go to `%LOCALAPPDATA%\rewind\logs`.
 
 ## Test tools
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
-- `check_frames clip.mp4` reads those numbers back out of a recording and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
+- `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
 ## Limits

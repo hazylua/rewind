@@ -16,6 +16,7 @@ crossbeam-channel = "0.5.17"
 eframe = { version = "0.38.1", default-features = false, features = ["default_fonts", "wgpu"] }
 ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec", "format"] }
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat"] }
+global-hotkey = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
 thiserror = "2.0.21"
 toml = "1.2.3"
@@ -30,6 +31,7 @@ windows-capture = "2.0.1"
 version = "0.62.2"
 features = [
     "Foundation",
+    "Globalization",
     "Graphics",
     "Graphics_Capture",
     "Graphics_DirectX",
@@ -43,6 +45,7 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_System_Performance",
     "Win32_System_WinRT_Direct3D11",
     "Win32_UI_WindowsAndMessaging",
 ]

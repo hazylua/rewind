@@ -1,5 +1,6 @@
 use std::mem::size_of;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use rewind_core::placement::Size;
 use rewind_core::time::Ticks;
@@ -14,10 +15,14 @@ use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Texture2D;
 use windows::Win32::Graphics::Dwm::{DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Dxgi::IDXGIDevice;
+use windows::Win32::System::Performance::{QueryPerformanceCounter, QueryPerformanceFrequency};
 use windows::Win32::System::WinRT::Direct3D11::{
     CreateDirect3D11DeviceFromDXGIDevice, IDirect3DDxgiInterfaceAccess,
 };
-use windows::Win32::UI::WindowsAndMessaging::IsWindow;
+use windows::Win32::UI::WindowsAndMessaging::{
+    DispatchMessageW, IsIconic, IsWindow, MSG, MWMO_INPUTAVAILABLE, MsgWaitForMultipleObjectsEx,
+    PM_REMOVE, PeekMessageW, QS_ALLINPUT, TranslateMessage,
+};
 use windows::core::Interface;
 use windows_capture::graphics_capture_api::{self, GraphicsCaptureApi};
 use windows_capture::settings::GraphicsCaptureItemType;
@@ -93,6 +98,49 @@ pub fn is_open(window: Window) -> bool {
     unsafe { IsWindow(Some(HWND(window.as_raw_hwnd()))).as_bool() }
 }
 
+/// Whether the window is open and not minimised, so that it has a picture.
+pub fn is_showing(window: Window) -> bool {
+    // SAFETY: any handle value may be passed, valid or not.
+    is_open(window) && !unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
+}
+
+/// The current time on the clock that frames are stamped with.
+pub fn now() -> Result<Ticks, Error> {
+    let (mut count, mut frequency) = (0, 0);
+    // SAFETY: both pointers refer to live locals.
+    unsafe {
+        QueryPerformanceCounter(&mut count)?;
+        QueryPerformanceFrequency(&mut frequency)?;
+    }
+    let ticks = i128::from(count) * i128::from(Ticks::PER_SECOND) / i128::from(frequency);
+    Ok(Ticks(ticks as i64))
+}
+
+/// Waits this long, handling messages for this thread's windows meanwhile. The
+/// global hotkey arrives as one.
+pub fn handle_messages(duration: Duration) {
+    let end = Instant::now() + duration;
+    loop {
+        let mut message = MSG::default();
+        // SAFETY: the pointer refers to a live local, and only messages that
+        // Windows filled in are passed on.
+        unsafe {
+            while PeekMessageW(&mut message, None, 0, 0, PM_REMOVE).as_bool() {
+                let _had_text = TranslateMessage(&message);
+                DispatchMessageW(&message);
+            }
+        }
+        let left = end.saturating_duration_since(Instant::now());
+        if left.is_zero() {
+            return;
+        }
+        // Rounded up, or the last fraction of a millisecond would be a busy loop.
+        let left = left.as_millis() as u32 + 1;
+        // SAFETY: no handles are passed.
+        unsafe { MsgWaitForMultipleObjectsEx(None, left, QS_ALLINPUT, MWMO_INPUTAVAILABLE) };
+    }
+}
+
 impl Capture {
     /// Starts capturing frames of `size`. The yellow border is turned off where
     /// Windows allows it.
@@ -141,6 +189,11 @@ impl Capture {
         let capture = Self { pool, session, frame_arrived, state };
         capture.session.StartCapture()?;
         Ok(capture)
+    }
+
+    /// Whether an error ended the capture. `stop` returns it.
+    pub fn has_failed(&self) -> bool {
+        lock(&self.state).error.is_some()
     }
 
     /// Stops and returns the error that ended the capture early, if one did.

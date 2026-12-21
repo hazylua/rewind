@@ -142,6 +142,21 @@ impl Settings {
         // capture has smaller differences between frames.
         (pixels * 60 * millibits_per_pixel / 1000).max(2_000_000)
     }
+
+    /// The most the whole buffer can take on disk, with sound.
+    pub fn estimated_bytes(&self, encoded: Size) -> u64 {
+        const SOUND: u64 = 160_000;
+        (self.max_bitrate(encoded) + SOUND) / 8 * u64::from(self.buffer_seconds)
+    }
+
+    /// The disk cap. Without a setting it leaves room for as much again in pinned
+    /// segments.
+    pub fn max_disk_bytes(&self, encoded: Size) -> u64 {
+        match self.max_disk_gb {
+            Some(gigabytes) => u64::from(gigabytes) * 1_000_000_000,
+            None => self.estimated_bytes(encoded) * 2,
+        }
+    }
 }
 
 impl FrameRateCap {
@@ -182,6 +197,16 @@ mod tests {
     #[test]
     fn defaults_are_valid() {
         assert_eq!(Settings::default().validate(), Ok(()));
+    }
+
+    #[test]
+    fn the_disk_cap_defaults_to_twice_the_largest_buffer() {
+        let mut settings =
+            Settings { custom_bitrate_mbps: Some(40), buffer_seconds: 100, ..Settings::default() };
+        assert_eq!(settings.estimated_bytes(FULL_HD), 502_000_000);
+        assert_eq!(settings.max_disk_bytes(FULL_HD), 1_004_000_000);
+        settings.max_disk_gb = Some(3);
+        assert_eq!(settings.max_disk_bytes(FULL_HD), 3_000_000_000);
     }
 
     #[test]

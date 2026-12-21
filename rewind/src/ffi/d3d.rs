@@ -1,3 +1,4 @@
+mod compare;
 mod compute;
 
 use windows::Win32::Foundation::HMODULE;
@@ -9,6 +10,7 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::core::Interface;
 use windows_capture::monitor::Monitor;
 
+pub use compare::Comparer;
 pub use compute::{
     ComputeQueue, Nv12Converter, Nv12Planes, Nv12Readback, SharedTextures, Texture,
     create_bgra_texture,

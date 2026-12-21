@@ -1,0 +1,172 @@
+//! Keeps the last few minutes of a window in a folder of short segments.
+
+mod clip;
+mod encoding;
+mod folder;
+mod follower;
+mod keeper;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
+use std::{env, thread};
+
+use anyhow::{Context, anyhow, bail};
+use crossbeam_channel::{Receiver, Sender, bounded};
+use rewind_core::placement::encoded_size;
+use rewind_core::ring::Ring;
+use rewind_core::settings::Settings;
+use rewind_core::time::Ticks;
+
+use crate::capture::{self, CaptureCounters};
+use crate::encode::VideoFormat;
+use crate::ffi::d3d::Gpu;
+use crate::hotkeys::{self, Hotkey};
+use encoding::{EncodeCounters, Links, SegmentEncoder};
+use folder::BufferFolder;
+use follower::WindowFollower;
+use keeper::{Keeper, Kept, Message};
+
+/// How often to check that the window is still open and whether to stop.
+const CHECK: Duration = Duration::from_millis(250);
+/// Enough for the buffer thread to be busy for half a minute.
+const MESSAGES: usize = 16;
+
+#[derive(Debug)]
+pub struct Report {
+    /// Frames Windows delivered.
+    pub delivered: u64,
+    /// Frames the frame-rate cap left out.
+    pub capped: u64,
+    /// Frames dropped because the encoder was behind.
+    pub lost: u64,
+    /// Frames with a new picture.
+    pub pictures: u64,
+    /// Frames that repeat the picture before them.
+    pub repeats: u64,
+    /// What is in the buffer at the end.
+    pub kept: Kept,
+}
+
+/// Fills the buffer from the window whose title contains `window` until something
+/// arrives on `stop`, or for `duration`. The save hotkey works meanwhile, through
+/// this thread's window messages.
+pub fn run(
+    settings: &Settings,
+    window: &str,
+    duration: Option<Duration>,
+    stop: &Receiver<()>,
+) -> anyhow::Result<Report> {
+    let (title, window) = capture::find_window(window)?;
+    if !capture::is_showing(window) {
+        bail!("{title} is minimised. Restore it first, so that its size is known");
+    }
+    let monitor = window.monitor().context("the window isn't on any monitor")?;
+    let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
+    let format =
+        VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
+    let folder = Arc::new(BufferFolder::open(&buffer_folder(settings)?)?);
+    let clips_folder = clips_folder(settings)?;
+    tracing::info!(title, ?format, "filling the buffer from a window");
+
+    let (messages, inbox) = bounded(MESSAGES);
+    let cut_requested = Arc::new(AtomicBool::new(false));
+    let encoded = Arc::new(EncodeCounters::default());
+    let links = Links {
+        folder: Arc::clone(&folder),
+        messages: messages.clone(),
+        cut_requested: Arc::clone(&cut_requested),
+        counters: Arc::clone(&encoded),
+    };
+    let encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
+    let video_size = encoded_size(format.size, settings.output_scale);
+    let keeper = Keeper {
+        ring: Ring::new(seconds(settings.buffer_seconds), settings.max_disk_bytes(video_size)),
+        folder,
+        formats: encoder.stream_formats(),
+        clips_folder,
+        clip_length: seconds(settings.hotkey_save_seconds),
+        title: title.clone(),
+        cut_requested,
+        sender: messages.clone(),
+        receiver: inbox,
+    };
+    let _hotkey = register_hotkey(settings, messages.clone());
+
+    // The encoder is open before the capture starts. Opening can take longer than
+    // the texture ring covers, and the first frames would be lost.
+    let captured = Arc::new(CaptureCounters::default());
+    let (mut follower, sources) =
+        WindowFollower::start(gpu, settings, title, window, Arc::clone(&captured))?;
+    let keeping = thread::Builder::new().name("buffer".to_owned()).spawn(|| keeper.run())?;
+    let encoding =
+        thread::Builder::new().name("encode".to_owned()).spawn(move || encoder.run(&sources))?;
+
+    let end = duration.map(|duration| Instant::now() + duration);
+    while end.is_none_or(|end| Instant::now() < end)
+        && stop.try_recv().is_err()
+        && !keeping.is_finished()
+        && !encoding.is_finished()
+    {
+        let left = end.map_or(CHECK, |end| end.saturating_duration_since(Instant::now()));
+        capture::handle_messages(CHECK.min(left));
+        follower.check();
+    }
+
+    // In the order the frames travel, so that nothing is left behind.
+    follower.stop();
+    let encoding = encoding.join().map_err(|_| anyhow!("the encode thread crashed"))?;
+    // Only fails if the buffer thread has ended, and then it returns an error.
+    let _delivered = messages.send(Message::Stop);
+    let kept = keeping
+        .join()
+        .map_err(|_| anyhow!("the buffer thread crashed"))?
+        .context("can't manage the segments in the buffer folder")?;
+    encoding?;
+
+    let report = Report {
+        delivered: captured.delivered.load(Ordering::Relaxed),
+        capped: captured.capped.load(Ordering::Relaxed),
+        lost: captured.lost.load(Ordering::Relaxed),
+        pictures: encoded.pictures.load(Ordering::Relaxed),
+        repeats: encoded.repeats.load(Ordering::Relaxed),
+        kept,
+    };
+    tracing::info!(?report, "stopped");
+    Ok(report)
+}
+
+/// The buffer works without the hotkey, so a failure is only reported.
+fn register_hotkey(settings: &Settings, messages: Sender<Message>) -> Option<Hotkey> {
+    let save = move || {
+        // Never waits: this runs on the thread that handles window messages.
+        if messages.try_send(Message::SaveClip).is_err() {
+            tracing::error!("can't save a clip: the buffer thread is busy");
+        }
+    };
+    hotkeys::register(&settings.save_hotkey, save)
+        .inspect(|_| tracing::info!(keys = settings.save_hotkey, "the save hotkey is ready"))
+        .inspect_err(|error| tracing::error!("{error}. Clips can't be saved"))
+        .ok()
+}
+
+fn seconds(seconds: u32) -> Ticks {
+    Ticks::from_seconds(i64::from(seconds))
+}
+
+fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
+    if let Some(folder) = &settings.buffer_folder {
+        return Ok(folder.clone());
+    }
+    let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
+    Ok(PathBuf::from(local).join("rewind").join("buffer"))
+}
+
+fn clips_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
+    if let Some(folder) = &settings.clips_folder {
+        return Ok(folder.clone());
+    }
+    let home = env::var_os("USERPROFILE").context("USERPROFILE isn't set")?;
+    Ok(PathBuf::from(home).join("Videos").join("rewind"))
+}

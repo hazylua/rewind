@@ -1,0 +1,313 @@
+//! The encode thread: turns captured frames into segments.
+
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::time::Duration;
+
+use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
+use ffmpeg_next::Packet;
+use rewind_core::cutter::{Cutter, EncodedFrame};
+use rewind_core::index::SegmentIndex;
+use rewind_core::ring::SegmentId;
+use rewind_core::settings::Settings;
+use rewind_core::time::Ticks;
+use rewind_core::timing::FrameTimer;
+use windows_capture::window::Window;
+
+use super::clip::StreamFormats;
+use super::folder::BufferFolder;
+use super::keeper::Message;
+use crate::capture::{self, CapturedFrame, FrameReceiver, Received};
+use crate::encode::{EncodeError, SegmentWriter, SilentAudio, VideoEncoder, VideoFormat};
+use crate::ffi::d3d::{self, Comparer, Gpu};
+
+/// How long to wait for a frame before looking at why there is none.
+const QUIET: Ticks = Ticks::from_millis(50);
+const QUIET_WAIT: Duration = Duration::from_millis(50);
+
+/// Encoders may round times to 1/90000 s. A larger difference means a packet
+/// belongs to another frame.
+const TIME_TOLERANCE: i64 = Ticks::PER_SECOND / 10_000;
+
+#[derive(Debug, thiserror::Error)]
+pub enum BufferError {
+    #[error(transparent)]
+    Encode(#[from] EncodeError),
+    #[error("can't write a segment: {0}")]
+    Write(#[from] ffmpeg_next::Error),
+    #[error(transparent)]
+    Capture(#[from] capture::Error),
+    #[error(transparent)]
+    Direct3D(#[from] d3d::Error),
+    #[error("the video encoder lost a frame or changed the order")]
+    Order,
+    #[error("the buffer thread stopped")]
+    KeeperStopped,
+}
+
+/// The frames of one window. A new source starts when the window was closed and
+/// opened again.
+pub struct Source {
+    pub window: Window,
+    pub frames: FrameReceiver,
+}
+
+#[derive(Debug, Default)]
+pub struct EncodeCounters {
+    /// Frames with a new picture.
+    pub pictures: AtomicU64,
+    /// Frames that show the same picture as the one before.
+    pub repeats: AtomicU64,
+}
+
+/// What the encode thread shares with the others.
+pub struct Links {
+    pub folder: Arc<BufferFolder>,
+    pub messages: Sender<Message>,
+    /// Set to end the current segment early. `Message::UpToDate` answers it.
+    pub cut_requested: Arc<AtomicBool>,
+    pub counters: Arc<EncodeCounters>,
+}
+
+pub struct SegmentEncoder {
+    gpu: Gpu,
+    format: VideoFormat,
+    settings: Settings,
+    links: Links,
+
+    video: VideoEncoder,
+    audio: SilentAudio,
+    timer: FrameTimer,
+    comparer: Comparer,
+    /// The last new picture, to compare with and to repeat.
+    last: Option<CapturedFrame>,
+    last_keyframe: Ticks,
+    /// Frames the encoder hasn't returned yet. It keeps their order.
+    encoding: VecDeque<Sent>,
+    /// Whether frames were encoded since the last pause.
+    recording: bool,
+
+    cutter: Cutter,
+    writer: Option<SegmentWriter>,
+    /// The segment being written, or the next one.
+    segment: SegmentId,
+}
+
+struct Sent {
+    at: Ticks,
+    repeat: bool,
+    cut: bool,
+}
+
+impl SegmentEncoder {
+    pub fn new(
+        gpu: &Gpu,
+        format: VideoFormat,
+        settings: &Settings,
+        links: Links,
+    ) -> Result<Self, BufferError> {
+        Ok(Self {
+            gpu: gpu.clone(),
+            format,
+            settings: settings.clone(),
+            links,
+            video: VideoEncoder::open(gpu, format, settings, false)?,
+            audio: SilentAudio::new()?,
+            timer: FrameTimer::new(settings.keyframe_interval()),
+            comparer: Comparer::new(gpu)?,
+            last: None,
+            last_keyframe: Ticks(0),
+            encoding: VecDeque::new(),
+            recording: false,
+            cutter: Cutter::default(),
+            writer: None,
+            segment: 0,
+        })
+    }
+
+    pub fn stream_formats(&self) -> StreamFormats {
+        StreamFormats { video: self.video.parameters(), audio: self.audio.parameters() }
+    }
+
+    /// Encodes one source after the other, until no more can come.
+    pub fn run(mut self, sources: &Receiver<Source>) -> Result<(), BufferError> {
+        loop {
+            match sources.recv_timeout(QUIET_WAIT) {
+                Ok(source) => self.encode_source(&source)?,
+                Err(RecvTimeoutError::Timeout) => self.answer_cut_without_frames()?,
+                Err(RecvTimeoutError::Disconnected) => return Ok(()),
+            }
+        }
+    }
+
+    fn encode_source(&mut self, source: &Source) -> Result<(), BufferError> {
+        loop {
+            match source.frames.wait(QUIET_WAIT) {
+                Received::Frame(frame) => self.encode_captured(frame, &source.frames)?,
+                Received::Nothing if capture::is_showing(source.window) => self.fill_quiet()?,
+                Received::Nothing => {
+                    if self.recording {
+                        tracing::info!("recording paused: the window is minimised or closed");
+                    }
+                    self.pause()?;
+                }
+                Received::Ended => break,
+            }
+        }
+        // Its texture belongs to this source.
+        self.last = None;
+        self.pause()
+    }
+
+    fn encode_captured(
+        &mut self,
+        frame: CapturedFrame,
+        frames: &FrameReceiver,
+    ) -> Result<(), BufferError> {
+        let repeat = match &self.last {
+            Some(last) => self.comparer.same(&last.texture, &frame.texture)?,
+            None => false,
+        };
+        self.encode(&frame, frame.captured_at, repeat)?;
+        if repeat {
+            frames.recycle(frame);
+        } else if let Some(previous) = self.last.replace(frame) {
+            frames.recycle(previous);
+        }
+        Ok(())
+    }
+
+    fn encode(
+        &mut self,
+        frame: &CapturedFrame,
+        at: Ticks,
+        repeat: bool,
+    ) -> Result<(), BufferError> {
+        let cut = self.links.cut_requested.swap(false, Ordering::Relaxed);
+        if cut || !self.recording {
+            self.timer.force_keyframe();
+        }
+        self.recording = true;
+        let timing = self.timer.next(at);
+        if timing.adjusted {
+            tracing::warn!(captured_at = at.0, "two frames share a capture time");
+        }
+        if timing.keyframe {
+            self.last_keyframe = at;
+        }
+        self.video.send(&frame.texture, timing)?;
+        self.encoding.push_back(Sent { at: timing.pts, repeat, cut });
+        let counters = &self.links.counters;
+        let counter = if repeat { &counters.repeats } else { &counters.pictures };
+        counter.fetch_add(1, Ordering::Relaxed);
+        self.write_ready_packets()
+    }
+
+    /// The window is on screen, but nothing in it changed. Encodes its picture
+    /// again when a keyframe is due, so that segments don't grow without end.
+    fn fill_quiet(&mut self) -> Result<(), BufferError> {
+        let Some(last) = self.last.take() else { return self.answer_cut_without_frames() };
+        // A frame that is still on its way was captured later than this.
+        let at = capture::now()? - QUIET;
+        let due = at - self.last_keyframe >= self.settings.keyframe_interval();
+        let result = if due || self.links.cut_requested.load(Ordering::Relaxed) {
+            self.encode(&last, at, true)
+        } else {
+            Ok(())
+        };
+        self.last = Some(last);
+        result
+    }
+
+    /// The window has no picture any more. Completes the current segment, so that
+    /// everything up to here can be saved.
+    fn pause(&mut self) -> Result<(), BufferError> {
+        if self.recording {
+            self.recording = false;
+            // The only way to get the last frames out. The encoder can't go on
+            // after that, so a new one takes over.
+            self.video.finish()?;
+            self.write_ready_packets()?;
+            if !self.encoding.is_empty() {
+                return Err(BufferError::Order);
+            }
+            if let Some(index) = self.cutter.finish() {
+                self.close_segment(index)?;
+            }
+            self.video = VideoEncoder::open(&self.gpu, self.format, &self.settings, false)?;
+        }
+        self.answer_cut_without_frames()
+    }
+
+    /// Nothing is waiting to be written, so there is nothing to cut.
+    fn answer_cut_without_frames(&self) -> Result<(), BufferError> {
+        if self.links.cut_requested.swap(false, Ordering::Relaxed) {
+            self.send(Message::UpToDate)?;
+        }
+        Ok(())
+    }
+
+    fn write_ready_packets(&mut self) -> Result<(), BufferError> {
+        while let Some(packet) = self.video.receive()? {
+            let sent = self.encoding.pop_front().ok_or(BufferError::Order)?;
+            let time = packet.pts().ok_or(BufferError::Order)?;
+            if (time - sent.at.0).abs() > TIME_TOLERANCE {
+                return Err(BufferError::Order);
+            }
+            self.write(packet, &sent)?;
+        }
+        Ok(())
+    }
+
+    fn write(&mut self, mut packet: Packet, sent: &Sent) -> Result<(), BufferError> {
+        let frame = EncodedFrame {
+            at: sent.at,
+            keyframe: packet.is_key(),
+            repeat: sent.repeat,
+            cut: sent.cut,
+        };
+        if let Some(index) = self.cutter.push(frame) {
+            self.close_segment(index)?;
+        }
+        if sent.cut {
+            self.send(Message::UpToDate)?;
+        }
+        if self.writer.is_none() {
+            self.audio.skip_to(sent.at);
+            let path = self.links.folder.unfinished(self.segment);
+            let (video, audio) = (self.video.context(), self.audio.context());
+            self.writer = Some(SegmentWriter::create(&path, video, audio)?);
+        }
+        self.write_audio_before(sent.at)?;
+        if let Some(writer) = &mut self.writer {
+            packet.set_pts(Some(sent.at.0));
+            packet.set_dts(Some(sent.at.0));
+            writer.write_video(packet)?;
+        }
+        Ok(())
+    }
+
+    fn write_audio_before(&mut self, time: Ticks) -> Result<(), BufferError> {
+        if let Some(writer) = &mut self.writer {
+            for (first_sample, packet) in self.audio.take_before(time)? {
+                writer.write_audio(first_sample, packet)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn close_segment(&mut self, mut index: SegmentIndex) -> Result<(), BufferError> {
+        self.write_audio_before(index.end)?;
+        if let Some(writer) = self.writer.take() {
+            index.audio = writer.finish()?;
+            self.send(Message::Closed(self.segment, index))?;
+            self.segment += 1;
+        }
+        Ok(())
+    }
+
+    fn send(&self, message: Message) -> Result<(), BufferError> {
+        self.links.messages.send(message).map_err(|_| BufferError::KeeperStopped)
+    }
+}
