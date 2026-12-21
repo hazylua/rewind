@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use crossbeam_channel::Sender;
-use eframe::egui::Context;
+use eframe::egui::{Context, IconData};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
@@ -51,6 +51,10 @@ impl Requests {
     pub fn set_window(&self, ctx: &Context) {
         // There is only one window per run.
         let _first = self.window.set(ctx.clone());
+    }
+
+    pub fn stop_and_quit(&self) {
+        self.handle(QUIT);
     }
 
     fn handle(&self, chosen: &str) {
@@ -115,6 +119,11 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     Ok(icon)
 }
 
+/// The same picture for the window and the taskbar.
+pub fn window_icon() -> IconData {
+    IconData { rgba: draw(), width: SIZE, height: SIZE }
+}
+
 const SIZE: u32 = 32;
 
 /// Two triangles that point back, on a dark square so that they show on any taskbar.
@@ -153,7 +162,7 @@ mod tests {
         requests.handle(OPEN);
         assert!(requests.take_open() && !requests.take_open());
         assert!(!requests.quit() && changes.is_empty());
-        requests.handle(QUIT);
+        requests.stop_and_quit();
         assert!(requests.quit() && matches!(changes.try_recv(), Ok(Change::Stop)));
     }
 }

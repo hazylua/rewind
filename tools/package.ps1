@@ -1,5 +1,7 @@
 # Builds rewind and packs everything it needs to run into target/package, as a zip with
-# its SHA-256 beside it. Run tools/fetch-ffmpeg.ps1 first.
+# its SHA-256 beside it. Run tools/fetch-ffmpeg.ps1 first. With -Installer it also builds
+# the install wizard, which needs Inno Setup 6.6 or later.
+param([switch]$Installer)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -49,6 +51,22 @@ function Get-CrateLicenses($metadata) {
     }
 }
 
+function Find-InnoSetup {
+    $found = ${env:ProgramFiles(x86)}, $env:ProgramFiles, "$env:LOCALAPPDATA\Programs" |
+        ForEach-Object { "$_\Inno Setup 6\ISCC.exe" } | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $found) { throw 'The install wizard needs Inno Setup 6, from https://jrsoftware.org/isinfo.php' }
+    $found
+}
+
+function Write-Hash($file) {
+    $hash = (Get-FileHash $file -Algorithm SHA256).Hash.ToLower()
+    Set-Content "$file.sha256" "$hash  $(Split-Path $file -Leaf)"
+    Write-Output "Packed $file"
+}
+
+# Before the long build, in case it's missing.
+if ($Installer) { $compiler = Find-InnoSetup }
+
 $metadata = Invoke-Cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 $version = ($metadata.packages | Where-Object { $_.name -eq 'rewind' -and -not $_.source }).version
 Invoke-Cargo build --locked --release -p rewind
@@ -73,6 +91,10 @@ $licenses = Get-CrateLicenses $metadata
 [IO.File]::WriteAllLines("$PWD\$folder\licenses\Rust-crates.txt", [string[]]$licenses)
 
 Compress-Archive $folder "$output\$name.zip"
-$hash = (Get-FileHash "$output\$name.zip" -Algorithm SHA256).Hash.ToLower()
-Set-Content "$output\$name.zip.sha256" "$hash  $name.zip"
-Write-Output "Packed $output\$name.zip"
+Write-Hash "$output\$name.zip"
+
+if ($Installer) {
+    & $compiler /Qp "/DVersion=$version" "/DSource=$PWD\$folder" 'tools\installer\rewind.iss'
+    if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
+    Write-Hash "$output\rewind-$version-setup.exe"
+}

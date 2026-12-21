@@ -107,6 +107,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     let mut options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("rewind")
+            .with_icon(tray::window_icon())
             .with_inner_size([1100.0, 780.0])
             .with_min_inner_size([560.0, 420.0]),
         ..Default::default()
@@ -164,6 +165,12 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     outcome.transpose()
 }
 
+/// Ends the rewind whose window or icon is open, and waits until it's gone.
+pub fn quit() -> anyhow::Result<()> {
+    // Long enough to finish a clip that is being saved.
+    instance::end_first(&state_folder()?, Duration::from_secs(20))
+}
+
 /// Where rewind keeps what it remembers between two starts.
 fn state_folder() -> anyhow::Result<PathBuf> {
     let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
@@ -201,7 +208,7 @@ fn wait(
     let waited = loop {
         // The icon needs this thread's messages.
         capture::handle_messages(Duration::from_millis(250));
-        if requests.quit() || stop.try_recv().is_ok() {
+        if requests.quit() || stop.try_recv().is_ok() || instance.take_end() {
             break Waited::Quit;
         }
         if requests.take_open() || instance.take_call() {
@@ -310,6 +317,9 @@ impl eframe::App for App {
             ctx.input(|input| (input.viewport().minimized, input.viewport().close_requested()));
         if self.session.is_none() && self.stop.try_recv().is_ok() {
             self.quitting = true;
+        }
+        if self.instance.as_ref().is_some_and(Instance::take_end) {
+            self.requests.stop_and_quit();
         }
         let called = self.instance.as_ref().is_some_and(Instance::take_call);
         if (self.requests.quit() || self.quitting) && ended {

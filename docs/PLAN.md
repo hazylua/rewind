@@ -486,3 +486,18 @@ so it's now at most 120 there. A test for the exact cut found this.
 - **The programs aren't signed**, so Windows may warn at the first start. A certificate
   costs money every year.
 - **A tag only makes a draft release.** Publishing it stays a decision.
+
+## Install wizard
+
+- **Inno Setup makes it**, from one script and the same folder as the zip. GitHub's
+  Windows machines have it already.
+- **rewind is installed for one user**, in `%LOCALAPPDATA%\Programs\rewind`, so Windows
+  doesn't ask for an administrator. Its data is per user too.
+- **`rewind quit` ends a running rewind before its files are replaced.** Closing the
+  window only hides it, and Windows doesn't let anyone write to a program that runs. It
+  leaves a file that the first rewind looks for, and waits for its lock. A rewind in a
+  terminal isn't ended: the wizard says to stop it.
+- **An update leaves the start with Windows and the desktop shortcut as they are.** The
+  wizard only offers what isn't there, because the settings can turn the first one off.
+- **Uninstalling deletes data only after asking**, and only files with rewind's own
+  names. A clips folder could be anywhere, also inside the buffer's.

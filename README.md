@@ -4,6 +4,12 @@ A lightweight replay buffer for Windows. It keeps the last few minutes of a game
 
 It's in development. The specification is in [docs/PROMPT.md](docs/PROMPT.md) and the technical plan in [docs/PLAN.md](docs/PLAN.md).
 
+## Install
+
+Run the setup program from a [release](https://github.com/hazylua/rewind/releases). It installs rewind for your user without asking for an administrator, adds it to the Start menu, and can let it start with Windows. Running a newer one updates rewind and stops it first if it's running. Uninstalling asks whether to delete the buffer and the settings too, and keeps your clips.
+
+rewind isn't signed, so Windows may say that it protected your PC. **More info** and then **Run anyway** starts it. The zip has the same programs without the installer: unpack it and start `rewindw.exe`.
+
 ## Build
 
 You need Visual Studio 2022 or its Build Tools with the C++ workload, LLVM (for `libclang`, with `LIBCLANG_PATH` set to its `bin` folder) and [rustup](https://rustup.rs), which installs the pinned Rust version on the first build. Then, in PowerShell:
@@ -71,7 +77,7 @@ Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--con
 
 ## Test tools
 
-Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml). The tools below need a window, a graphics card or a game, so they only run on a PC:
+Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml), which also installs, updates and uninstalls it there. The tools below need a window, a graphics card or a game, so they only run on a PC:
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
@@ -91,7 +97,7 @@ Every pull request is formatted, linted and tested on GitHub with [checks.yml](.
 
 ## Release
 
-`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into a zip in `target\package`, which runs on a PC without any developer tools. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests and packs rewind and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
+`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into a zip in `target\package`, which runs on a PC without any developer tools. With `-Installer` it also builds the install wizard from [rewind.iss](tools/installer/rewind.iss), which needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests rewind, packs both, and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
 
 ## FFmpeg
 
