@@ -1,6 +1,6 @@
 [package]
 name = "framecounter"
-description = "Test window that draws its own frame number at 60 frames per second"
+description = "Test window that draws its own frame number at 60 frames per second and clicks once a second"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,6 +11,7 @@ publish.workspace = true
 [dependencies]
 eframe = { workspace = true }
 rewind-core = { path = "../rewind-core" }
+wasapi = { workspace = true }
 
 [lints]
 workspace = true

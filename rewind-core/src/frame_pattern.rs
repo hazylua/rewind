@@ -3,6 +3,11 @@
 //! inverted, so a damaged or half-updated row reads as nothing, not as a wrong
 //! number.
 
+/// `framecounter --click` clicks with every frame whose number is a multiple of this.
+pub const CLICK_FRAMES: u32 = 60;
+pub const CLICK_HERTZ: f32 = 2000.0;
+pub const CLICK_SECONDS: f32 = 0.01;
+
 const BITS: usize = 20;
 pub const CELLS: usize = BITS * 2;
 pub const MAX_NUMBER: u32 = (1 << BITS) - 1;
