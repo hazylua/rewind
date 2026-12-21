@@ -9,6 +9,7 @@ pub mod index;
 pub mod placement;
 pub mod repeats;
 pub mod ring;
+pub mod saved_index;
 pub mod selection;
 pub mod settings;
 pub mod snap;

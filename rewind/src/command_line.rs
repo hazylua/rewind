@@ -9,7 +9,7 @@ use anyhow::{Context, bail, ensure};
 use crossbeam_channel::{Receiver, bounded, never};
 use rewind_core::settings::Settings;
 
-use crate::buffer::{BufferView, Controls};
+use crate::buffer::{BufferView, Controls, Earlier};
 use crate::recording::{Report, Request, record};
 use crate::{app, buffer, config};
 
@@ -52,7 +52,7 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
     let report = if options.no_window {
         let view = Arc::new(BufferView::new(|| {}));
         let controls = Controls { stop: stopped, changes: never() };
-        buffer::run(&settings, &options.window, duration, &controls, &view)?
+        buffer::run(&settings, &options.window, Earlier::Continue, duration, &controls, &view)?
     } else {
         app::run(settings, config, &options.window, duration, stopped)?
     };

@@ -5,6 +5,7 @@ mod selection;
 mod session;
 mod settings;
 mod timeline;
+mod tray;
 mod viewer;
 
 use std::path::PathBuf;
@@ -20,17 +21,19 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, notice,
-    sidebar, work_area,
+    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, meter,
+    notice, sidebar, work_area,
 };
 
 use crate::audio::Heard;
-use crate::buffer::{self, BufferFolder, Change, Recording, Report, Segments, Status};
+use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
 use crate::review::{Command, Playback, Review};
 use crate::{capture, config};
 use clips::Clips;
 use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
+use tray::Requests;
+use tray_icon::TrayIcon;
 
 /// How often a window with nothing going on looks whether it is still visible.
 const LOOK: Duration = Duration::from_millis(500);
@@ -67,7 +70,14 @@ pub fn run(
             let ctx = &creation.egui_ctx;
             theme::install(ctx);
             let clips_folder = buffer::clips_folder(&settings)?;
+            let requests = Arc::new(Requests::default());
+            let tray = tray::show(ctx, &requests)
+                .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
+                .ok();
             let mut app = App {
+                tray,
+                requests,
+                hidden: false,
                 page: Page::Buffer,
                 menu_open: false,
                 clips: Clips::new(ctx, clips_folder.clone())?,
@@ -82,7 +92,7 @@ pub fn run(
                 stop,
                 outcome: result,
             };
-            app.start_session(ctx)?;
+            app.start_session(ctx, Earlier::Continue)?;
             Ok(Box::new(app))
         }),
     )
@@ -104,6 +114,11 @@ enum Page {
 }
 
 struct App {
+    /// `None` if Windows couldn't show it. Closing the window minimises it then.
+    tray: Option<TrayIcon>,
+    requests: Arc<Requests>,
+    /// Closed, but still recording.
+    hidden: bool,
     page: Page,
     /// The sidebar of a narrow window lies over the content.
     menu_open: bool,
@@ -157,12 +172,24 @@ impl eframe::App for App {
         }
         let (minimized, closing) =
             ctx.input(|input| (input.viewport().minimized, input.viewport().close_requested()));
-        if closing && !ended {
-            // There is no tray icon to bring a hidden window back with yet.
+        if self.requests.quit() && ended {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
+        } else if self.requests.take_open() {
+            self.hidden = false;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(true));
+            ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+            ctx.send_viewport_cmd(ViewportCommand::Focus);
+        } else if closing && !ended && !self.hidden {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
-            ctx.send_viewport_cmd(ViewportCommand::Minimized(true));
+            // Without the icon a hidden window could never come back.
+            self.hidden = self.tray.is_some();
+            ctx.send_viewport_cmd(if self.hidden {
+                ViewportCommand::Visible(false)
+            } else {
+                ViewportCommand::Minimized(true)
+            });
         }
-        let on_screen = minimized != Some(true);
+        let on_screen = minimized != Some(true) && !self.hidden;
         if on_screen {
             self.clips.update();
         }
@@ -242,15 +269,18 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn start_session(&mut self, ctx: &egui::Context) -> std::io::Result<()> {
+    fn start_session(&mut self, ctx: &egui::Context, earlier: Earlier) -> std::io::Result<()> {
         let start = Start {
             settings: self.settings.clone(),
             window: self.window.clone(),
+            earlier,
             duration: self.end.map(|end| end.saturating_duration_since(Instant::now())),
             stop: self.stop.clone(),
             outcome: Arc::clone(&self.outcome),
         };
-        self.session = Some(Session::start(ctx, start)?);
+        let session = Session::start(ctx, start)?;
+        self.requests.set_recorder(&session.view, session.changes());
+        self.session = Some(session);
         Ok(())
     }
 
@@ -336,7 +366,7 @@ impl App {
             }
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
                 self.renewal = None;
-                if let Err(error) = self.start_session(ctx) {
+                if let Err(error) = self.start_session(ctx, Earlier::Delete) {
                     self.screen.problem = Some(format!("Recording can't start: {error}"));
                 }
             }
@@ -538,6 +568,11 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
     ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
     if status.heard == Some(Heard::Everything) {
         ui.label("Sound of all programs");
+    }
+    if let Some(progress) = status.progress {
+        ui.label("Exporting");
+        meter(ui, progress);
+        return;
     }
     match &status.clip {
         Some(Ok(path)) => {

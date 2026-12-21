@@ -29,6 +29,11 @@ pub struct Cutter {
 }
 
 impl Cutter {
+    /// Goes on counting after an earlier recording that had this many pictures.
+    pub fn after(pictures: u64) -> Self {
+        Self { current: None, pictures }
+    }
+
     /// Adds a frame. If it starts a new segment, returns the one before it.
     pub fn push(&mut self, frame: EncodedFrame) -> Option<SegmentIndex> {
         let closed = match &self.current {

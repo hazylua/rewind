@@ -20,6 +20,7 @@ rewind-core = { path = "../rewind-core" }
 rfd = { workspace = true }
 self-egui = { path = "../self-egui" }
 thiserror = { workspace = true }
+tray-icon = { workspace = true }
 toml = { workspace = true }
 tracing = { workspace = true }
 tracing-appender = { workspace = true }

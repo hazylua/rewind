@@ -403,5 +403,56 @@ Budget, hidden beside Path of Exile 2 at 1080p on a 144 Hz monitor:
 | No lost frames | 12 of 46,728 in one stall, 0 of 81,256 in the longer run. Both before the ring could grow; forced stalls of 140 ms lose none now |
 | Textures without a CPU copy | yes |
 | Steps under 16 ms, 150 ms at worst | median 1.4 ms, longest 25 ms |
-| Game frame times within 1 ms | not measured, needs PresentMon |
+| Game frame times within 1 ms | median the same, slowest 1% not worse, see below |
 | 1440p | not measured, no such monitor here |
+
+Frame times of Path of Exile 2, measured with PresentMon 2.6.1 in four runs of 45 s
+without rewind and four with it hidden, taking turns. The character stood still in a
+town. Ranges are over the four runs:
+
+| | Without rewind | With rewind |
+|---|---|---|
+| Median | 8.91 to 8.97 ms | 8.90 to 8.94 ms |
+| 99th percentile | 19.1 to 19.7 ms | 17.6 to 17.9 ms |
+| Longest | 24.2 to 26.4 ms | 23.7 to 25.7 ms |
+| GPU busy per frame | 8.66 to 8.68 ms | 8.93 to 8.95 ms |
+
+The GPU has about 0.3 ms more to do per frame, which didn't make frames slower here.
+Why the 99th percentile is lower with rewind isn't known.
+
+## Milestone 9 decisions
+
+- **Each segment has its index in a file beside it**, because the video alone has
+  neither the exact times nor the repeats. It's written before the segment gets its
+  final name, so a segment that has its name is complete. Text that was cut off, or a
+  file of another size, is refused.
+- **rewind goes on with an old buffer if it could have recorded it itself:** the same
+  window title, and the same parameter sets for picture and sound. Otherwise it's
+  deleted, as it was at every start before. A new buffer for changed settings always
+  starts empty, because the user was asked.
+- **The gap between two runs is one second on the timeline.** A real gap of a night
+  would make the timeline useless.
+- **A label shows the date and time each run started.** They're in `runs.txt` beside the
+  segments, as local time. A label goes when the run's first segment is deleted.
+- **An exact cut only encodes its start.** The prompt asks for the first and the last
+  group. There are no B-frames, so no frame needs a later one, and the last group can
+  stop at the chosen frame without losing quality.
+- **The start is joined to the copy only if the parameter sets are equal.** Otherwise
+  the whole selection is encoded, with the progress in the footer. With AMF they were
+  equal for H.264 and HEVC. The tests cover the other way with Windows' encoder.
+- **Fast stays the default**, since it doesn't use the encoder beside the game.
+- **The icon beside the clock saves and stops through the recorder**, not through the
+  window's code. Without the icon, closing the window minimises it as before.
+
+Measured on the Radeon RX 7700 XT:
+
+| What | Result |
+|---|---|
+| rewind killed after 11 s | all 5 finished segments back, frame numbers go on |
+| Exact cut, H.264, marked 589 to 734 | those frames, none missing, 45 of 307 encoded |
+| Exact cut, HEVC, marked 566 to 711 | those frames, none missing, 68 of 317 encoded, sound within 9 ms |
+| Exact cut beside Path of Exile 2 | 15 of 146 encoded in about 0.5 s, no frame lost |
+
+**Windows' software encoder doesn't open for 240 frames per second.** On such a monitor
+without a hardware encoder nothing would have been recorded. The rate is only a hint,
+so it's now at most 120 there. A test for the exact cut found this.

@@ -6,17 +6,17 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
-use std::{fs, io, thread};
+use std::{io, thread};
 
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rewind_core::index::SegmentIndex;
 use rewind_core::ring::{Evicted, Lease, Ring, Segment, SegmentId};
-use rewind_core::snap::{ClipRange, snap_outward};
+use rewind_core::snap::{ExactCut, cut_exactly, snap_outward};
 use rewind_core::time::Ticks;
 
-use super::clip::{self, Clip, ClipError, Part, StreamFormats};
+use super::clip::{self, Clip, ClipError, Encoding, Lead, Part, StreamFormats};
 use super::folder::BufferFolder;
-use super::view::BufferView;
+use super::view::{BufferView, Files, Source};
 
 pub enum Message {
     /// A segment is completely written, but still has its unfinished name.
@@ -28,7 +28,7 @@ pub enum Message {
     SaveBuffer,
     Limit(Limits),
     /// Save what was recorded in a range to a file.
-    Export((Ticks, Ticks), PathBuf),
+    Export((Ticks, Ticks), Cut, PathBuf),
     /// Keep what is being looked at, instead of the range before.
     Hold(Option<(Ticks, Ticks)>),
     ClipFinished {
@@ -37,6 +37,16 @@ pub enum Message {
         result: Result<PathBuf, ClipError>,
     },
     Stop,
+}
+
+/// Where an exported clip starts and ends.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Cut {
+    /// At the keyframes around the selection. Everything is copied.
+    #[default]
+    Fast,
+    /// At the selected frames. The start may have to be encoded again.
+    Exact,
 }
 
 /// The settings that apply while recording goes on.
@@ -59,8 +69,11 @@ const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part 
 
 pub struct Keeper {
     pub ring: Ring,
+    /// What an earlier run left, oldest first.
+    pub recovered: Vec<Segment>,
     pub folder: Arc<BufferFolder>,
     pub formats: StreamFormats,
+    pub encoding: Encoding,
     pub limits: Limits,
     /// Names the clips.
     pub title: String,
@@ -98,6 +111,9 @@ impl Keeper {
     /// Runs until `Message::Stop`, and then until every clip is saved.
     pub fn run(mut self) -> io::Result<Kept> {
         let mut work = Work::default();
+        for segment in std::mem::take(&mut self.recovered) {
+            self.keep(segment, &mut work);
+        }
         let mut stopping = false;
         while !stopping || work.saving > 0 {
             let wait = match work.save_by {
@@ -113,7 +129,9 @@ impl Keeper {
                     self.request_clip(&mut work);
                 }
                 Ok(Message::Limit(limits)) => self.limit(limits, &mut work),
-                Ok(Message::Export(range, path)) => self.export(range, path, &mut work)?,
+                Ok(Message::Export(range, cut, path)) => {
+                    self.export(range, cut, path, &mut work)?;
+                }
                 Ok(Message::Hold(range)) => self.hold(range, &mut work),
                 Ok(Message::ClipFinished { lease, whole, result }) => {
                     self.finish_clip(lease, whole, result, &mut work);
@@ -141,17 +159,18 @@ impl Keeper {
     }
 
     fn add(&mut self, id: SegmentId, index: SegmentIndex, work: &mut Work) -> io::Result<()> {
-        let file = self.folder.segment(id);
-        fs::rename(self.folder.unfinished(id), &file)?;
-        let bytes = fs::metadata(&file)?.len();
+        let bytes = self.folder.finish(id, &index)?;
         let (frames, seconds) = (index.frames.len(), index.duration().as_millis_f64() / 1000.0);
         let repeats = index.frames.iter().filter(|frame| frame.repeat).count();
         tracing::debug!(id, bytes, seconds, frames, repeats, audio = ?index.audio, "new segment");
-        let segment = Segment { id, index, bytes };
+        self.keep(Segment { id, index, bytes }, work);
+        Ok(())
+    }
+
+    fn keep(&mut self, segment: Segment, work: &mut Work) {
         self.view.add_segment(Arc::new(segment.clone()));
         let evicted = self.ring.push(segment);
         self.delete(evicted, work);
-        Ok(())
     }
 
     fn limit(&mut self, limits: Limits, work: &mut Work) {
@@ -195,12 +214,12 @@ impl Keeper {
 
     /// Fails while something has the file open.
     fn try_delete(&self, id: SegmentId) -> bool {
-        match fs::remove_file(self.folder.segment(id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+        match self.folder.delete(id) {
+            Err(error) => {
                 tracing::debug!(id, %error, "can't delete a segment yet");
                 false
             }
-            _ => true,
+            Ok(()) => true,
         }
     }
 
@@ -238,44 +257,69 @@ impl Keeper {
             return Ok(());
         };
         let (folder, title) = (self.limits.clips_folder.clone(), self.title.clone());
-        self.save(range, whole, work, move |clip| clip::save(clip, &folder, &title))
+        let cut = ExactCut { lead: None, copied: range };
+        self.save(cut, whole, work, move |clip| clip::save(clip, &folder, &title))
     }
 
     fn export(
         &mut self,
         (from, to): (Ticks, Ticks),
+        cut: Cut,
         path: PathBuf,
         work: &mut Work,
     ) -> io::Result<()> {
-        let range = snap_outward(self.ring.segments(), from, to);
-        let Some(range) = range.filter(|range| range.start <= from && range.end >= to) else {
+        let segments: Vec<&Segment> = self.ring.segments().collect();
+        let range = match cut {
+            Cut::Exact => cut_exactly(segments, from, to),
+            Cut::Fast => snap_outward(segments, from, to)
+                .filter(|range| range.start <= from && range.end >= to)
+                .map(|copied| ExactCut { lead: None, copied }),
+        };
+        let Some(range) = range else {
             let error = "part of the selection isn't in the buffer any more";
             tracing::warn!("{error}");
             self.view.set_clip(false, Err(error.to_owned()));
             return Ok(());
         };
-        self.save(range, false, work, move |clip| clip::save_as(clip, &path).map(|()| path))
+        let view = Arc::clone(&self.view);
+        self.save(range, false, work, move |clip| {
+            clip::save_as(clip, &path, |done| view.set_progress(Some(done))).map(|()| path)
+        })
     }
 
     /// Runs `write` on a thread of its own, since copying a long clip takes longer
     /// than the encoder may wait.
     fn save(
         &mut self,
-        range: ClipRange,
+        ExactCut { lead, copied: range }: ExactCut,
         whole: bool,
         work: &mut Work,
         write: impl FnOnce(&Clip) -> Result<PathBuf, ClipError> + Send + 'static,
     ) -> io::Result<()> {
+        let find = |id| self.ring.segments().find(|segment| segment.id == id);
+        let lead = lead.and_then(|lead| {
+            Some(Lead {
+                segment: Arc::new(find(lead.segment)?.clone()),
+                keyframe: lead.keyframe,
+                frames: lead.frames,
+                source: Source {
+                    files: Files::Buffer(Arc::clone(&self.folder)),
+                    formats: self.formats.clone(),
+                },
+                encoding: self.encoding.clone(),
+            })
+        });
         let parts = range.parts.into_iter().filter_map(|part| {
-            let segment = self.ring.segments().find(|segment| segment.id == part.segment)?;
+            let segment = find(part.segment)?;
             let file = self.folder.segment(segment.id);
-            Some(Part { file, index: segment.index.clone(), frames: part.frames })
+            Some(Part { id: segment.id, file, index: segment.index.clone(), frames: part.frames })
         });
         let clip = Clip {
             start: range.start,
             end: range.end,
             parts: parts.collect(),
             formats: self.formats.clone(),
+            lead,
         };
         let lease = self.ring.lease(range.start, range.end);
         let sender = self.sender.clone();
@@ -296,6 +340,7 @@ impl Keeper {
         work: &mut Work,
     ) {
         work.saving -= 1;
+        self.view.set_progress(None);
         match result {
             Ok(path) => {
                 tracing::info!(path = %path.display(), "saved a clip");
@@ -314,13 +359,16 @@ impl Keeper {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
     use std::path::Path;
 
     use crossbeam_channel::unbounded;
+    use rewind_core::placement::Size;
+    use rewind_core::settings::Settings;
 
     use super::*;
     use crate::buffer::test_segments::{encode_video, write_segments};
-    use crate::encode::AudioEncoder;
+    use crate::encode::{AudioEncoder, EncoderKind, VideoFormat};
 
     fn limits(path: &Path, seconds: i64) -> Limits {
         Limits {
@@ -336,6 +384,15 @@ mod tests {
     fn carry_out(
         path: &Path,
         requests: Vec<Message>,
+    ) -> (Vec<Segment>, Kept, Option<Result<PathBuf, String>>) {
+        carry_out_at(path, requests, 60)
+    }
+
+    /// `rate` only goes into the header of what is encoded again.
+    fn carry_out_at(
+        path: &Path,
+        requests: Vec<Message>,
+        rate: u32,
     ) -> (Vec<Segment>, Kept, Option<Result<PathBuf, String>>) {
         let folder = Arc::new(BufferFolder::open(path).unwrap());
         let (video, packets) = encode_video();
@@ -356,8 +413,14 @@ mod tests {
         let view = Arc::new(BufferView::new(|| {}));
         let keeper = Keeper {
             ring,
+            recovered: Vec::new(),
             folder,
             formats,
+            encoding: Encoding {
+                kind: EncoderKind::MediaFoundation,
+                format: VideoFormat { size: Size { width: 320, height: 240 }, refresh_rate: rate },
+                settings: Settings::default(),
+            },
             limits: limits(path, 60),
             title: "test".to_owned(),
             cut_requested: Arc::default(),
@@ -376,7 +439,8 @@ mod tests {
         fs::create_dir_all(&path).unwrap();
         fs::write(&file, "an older file, which the dialog asked about").unwrap();
         let range = (Ticks::from_millis(1234), Ticks::from_millis(3210));
-        let (segments, kept, clip) = carry_out(&path, vec![Message::Export(range, file.clone())]);
+        let (segments, kept, clip) =
+            carry_out(&path, vec![Message::Export(range, Cut::Fast, file.clone())]);
         assert_eq!(clip, Some(Ok(file.clone())));
         assert_eq!(kept.clips, std::slice::from_ref(&file));
 
@@ -393,12 +457,102 @@ mod tests {
         fs::remove_dir_all(&path).unwrap();
     }
 
+    /// How bright each picture is. Every frame of the test video is a little brighter
+    /// than the one before.
+    fn brightness(file: &Path) -> Vec<f64> {
+        let mut input = ffmpeg_next::format::input(file).unwrap();
+        let stream = input.streams().best(ffmpeg_next::media::Type::Video).unwrap().index();
+        let parameters = input.stream(stream).unwrap().parameters().to_owned();
+        let context = ffmpeg_next::codec::Context::from_parameters(parameters).unwrap();
+        let mut decoder = context.decoder().video().unwrap();
+        let mut found = Vec::new();
+        let mut frame = ffmpeg_next::frame::Video::empty();
+        let mut packet = ffmpeg_next::Packet::empty();
+        let mut more = true;
+        while more {
+            more = packet.read(&mut input).is_ok();
+            if more && packet.stream() == stream {
+                decoder.send_packet(&packet).unwrap();
+            } else if !more {
+                decoder.send_eof().unwrap();
+            }
+            while decoder.receive_frame(&mut frame).is_ok() {
+                let row = &frame.data(0)[..320];
+                found.push(row.iter().map(|pixel| f64::from(*pixel)).sum::<f64>() / 320.0);
+            }
+        }
+        found
+    }
+
+    /// When the test video's frame `n` was recorded.
+    fn recorded_at(n: usize) -> Ticks {
+        Ticks(n as i64 * 166_667 + (n as i64 % 3) * 12_345)
+    }
+
+    fn assert_has_frames(file: &Path, first: usize, last: usize) {
+        let found = brightness(file);
+        assert_eq!(found.len(), last - first + 1, "{first} to {last}");
+        for (found, number) in found.iter().zip(first..) {
+            // Encoding changes the brightness a little.
+            let recorded = number as f64;
+            assert!((found - recorded).abs() < 2.5, "{found} instead of {recorded}");
+        }
+        let times = crate::frame_check::read_frames(file).unwrap();
+        for (frame, number) in times.iter().zip(first..) {
+            let difference = frame.shown_at - (recorded_at(number) - recorded_at(first));
+            assert!(difference.0.abs() <= 2000, "{number}: {difference:?}");
+        }
+    }
+
+    fn header(file: &Path) -> String {
+        let input = ffmpeg_next::format::input(file).unwrap();
+        let video = input.streams().best(ffmpeg_next::media::Type::Video).unwrap();
+        crate::ffi::ffmpeg::describe(&video.parameters().to_owned())
+    }
+
+    #[test]
+    fn an_exact_export_has_exactly_the_selected_frames() {
+        let path = std::env::temp_dir().join(format!("rewind-exact-export-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        // Within a group, across several, from a keyframe, and a single frame.
+        for (number, (first, last)) in
+            [(37, 41), (37, 215), (60, 100), (119, 119)].into_iter().enumerate()
+        {
+            let file = path.join(format!("{number}.mp4"));
+            let range = (recorded_at(first), recorded_at(last + 1));
+            let request = Message::Export(range, Cut::Exact, file.clone());
+            let (_, _, clip) = carry_out(&path, vec![request]);
+            assert_eq!(clip, Some(Ok(file.clone())));
+            assert_has_frames(&file, first, last);
+        }
+        fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn an_exact_export_encodes_everything_if_the_start_cannot_be_joined() {
+        let path = std::env::temp_dir().join(format!("rewind-exact-all-{}", std::process::id()));
+        fs::create_dir_all(&path).unwrap();
+        let range = (recorded_at(37), recorded_at(216));
+        let headers = [60, 25].map(|rate| {
+            let file = path.join(format!("{rate}.mp4"));
+            let request = Message::Export(range, Cut::Exact, file.clone());
+            let (_, _, clip) = carry_out_at(&path, vec![request], rate);
+            assert_eq!(clip, Some(Ok(file.clone())));
+            assert_has_frames(&file, 37, 215);
+            header(&file)
+        });
+        // Otherwise the second one was joined as well.
+        assert_ne!(headers[0], headers[1]);
+        fs::remove_dir_all(&path).unwrap();
+    }
+
     #[test]
     fn an_export_of_something_deleted_fails_and_says_so() {
         let path = std::env::temp_dir().join(format!("rewind-export-old-{}", std::process::id()));
         let file = path.join("clip.mp4");
         let range = (Ticks::from_seconds(-3), Ticks::from_seconds(2));
-        let (_, kept, clip) = carry_out(&path, vec![Message::Export(range, file.clone())]);
+        let (_, kept, clip) =
+            carry_out(&path, vec![Message::Export(range, Cut::Fast, file.clone())]);
         assert!(clip.unwrap().unwrap_err().contains("selection"));
         assert!(kept.clips.is_empty() && !file.exists());
         fs::remove_dir_all(&path).unwrap();

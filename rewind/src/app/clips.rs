@@ -198,7 +198,7 @@ impl OpenClip {
     fn show(&mut self, ui: &mut Ui) {
         let (segments, screen) = (self.view.segments(), self.review.screen());
         self.review.thumbnails.update();
-        self.timeline.show(ui, &segments, &screen, &self.review, None);
+        self.timeline.show(ui, &segments, &[], &screen, &self.review, None);
         self.viewer.show(ui, &screen, &self.review, recorded(&segments), Showing::Clip);
     }
 }

@@ -3,7 +3,7 @@
 
 mod frames;
 mod player;
-mod reader;
+pub(crate) mod reader;
 mod thumbnails;
 
 use std::sync::{Arc, Mutex, PoisonError};

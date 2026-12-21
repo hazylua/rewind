@@ -20,6 +20,7 @@ global-hotkey = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
 rfd = "0.18.0"
 thiserror = "2.0.21"
+tray-icon = { version = "0.28.0", default-features = false }
 toml = "1.2.3"
 tracing = "0.1.45"
 tracing-appender = "0.2.6"

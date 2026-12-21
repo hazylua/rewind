@@ -37,6 +37,12 @@ pub struct Decoded {
     frame: frame::Video,
 }
 
+impl Decoded {
+    pub fn picture(&self) -> &frame::Video {
+        &self.frame
+    }
+}
+
 impl SegmentReader {
     /// Decodes on the CPU. Beside a game the GPU decodes as quickly, but each picture
     /// then waits for the game's graphics work before it can be copied.

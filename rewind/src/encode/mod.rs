@@ -12,4 +12,4 @@ pub use choice::{EncoderKind, HandOff};
 pub use mp4::Mp4Writer;
 pub use segment::SegmentWriter;
 pub use trial::{Trial, try_all};
-pub use video::{EncodeError, TIME_BASE, VideoEncoder, VideoFormat};
+pub use video::{EncodeError, FrameEncoder, TIME_BASE, VideoEncoder, VideoFormat};

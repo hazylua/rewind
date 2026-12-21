@@ -16,7 +16,7 @@ use self_egui::{theme, tokens};
 
 use super::selection::Marks;
 use super::viewer::to_image;
-use crate::buffer::Segments;
+use crate::buffer::{Run, Segments};
 use crate::review::{Command, Playback, Review, Screen};
 
 const RULER: f32 = 20.0;
@@ -70,6 +70,7 @@ impl Timeline {
         &mut self,
         ui: &mut Ui,
         segments: &Segments,
+        runs: &[Run],
         screen: &Screen,
         review: &Review,
         selection: Option<&mut Selection>,
@@ -107,6 +108,7 @@ impl Timeline {
         if let Some(selection) = selection {
             draw_selection(ui, &painter, scale, segments, selection);
         }
+        draw_starts(ui, &painter.with_clip_rect(strip), scale, segments, runs);
         // Follows the pointer at once, and not when the picture is ready.
         let position = self.dragged_to.or(self.handle_at).unwrap_or(screen.position);
         draw_playhead(ui, &painter, ruler, strip, scale.x(position));
@@ -381,6 +383,35 @@ fn draw_selection(
         for y in [strip.top(), strip.bottom() - 2.0] {
             let arm = Rect::from_min_max(pos2(from, y), pos2(to, y + 2.0));
             painter.rect_filled(arm, 0.0, colors.accent);
+        }
+    }
+}
+
+/// Labels where each recording starts with the date and time.
+fn draw_starts(ui: &Ui, painter: &Painter, scale: Scale, segments: &Segments, runs: &[Run]) {
+    let colors = theme::colors(ui);
+    let strip = scale.area.shrink(INSET);
+    let start = |run: &Run| {
+        let position = segments.binary_search_by_key(&run.first, |segment| segment.id).ok()?;
+        Some(scale.x(segments[position].index.start))
+    };
+    let starts: Vec<(f32, &Run)> = runs.iter().filter_map(|run| Some((start(run)?, run))).collect();
+    for (position, (x, run)) in starts.iter().enumerate() {
+        let x = painter.round_to_pixel_center(*x);
+        painter.vline(x, strip.y_range(), Stroke::new(1.0, colors.border_strong));
+        let end = starts.get(position + 1).map_or(f32::INFINITY, |(next, _)| *next);
+        // Seconds don't fit on most timelines and don't help to tell runs apart.
+        let time = run.started.time.get(..5).unwrap_or(&run.started.time);
+        // The time alone if the next recording starts soon after this one.
+        for text in [format!("{} {time}", run.started.date), time.to_owned()] {
+            let font = theme::mono(tokens::SIZE_TYPE_META);
+            let text = painter.layout_no_wrap(text, font, colors.text);
+            let ground = Rect::from_min_size(pos2(x, strip.top()), text.size() + vec2(8.0, 4.0));
+            if ground.right() < end {
+                painter.rect_filled(ground, 0.0, colors.bg);
+                painter.galley(ground.min + vec2(4.0, 2.0), text, colors.text);
+                break;
+            }
         }
     }
 }

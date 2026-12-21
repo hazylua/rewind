@@ -13,7 +13,7 @@ use rewind_core::timeline::recorded;
 use super::selection::Marks;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
-use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Files, Report};
+use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
 use crate::review::{Command, Review};
 
 /// What the last recorder returned in the end. `None` until the first has.
@@ -36,6 +36,7 @@ pub struct Session {
 pub struct Start {
     pub settings: Settings,
     pub window: String,
+    pub earlier: Earlier,
     pub duration: Option<Duration>,
     /// Ends the recorder from outside of the window.
     pub stop: Receiver<()>,
@@ -69,6 +70,11 @@ impl Session {
         }
     }
 
+    /// For whoever changes something without the window.
+    pub fn changes(&self) -> &Sender<Change> {
+        &self.recorder.changes
+    }
+
     pub fn set_visible(&mut self, visible: bool) {
         if visible != self.visible {
             self.visible = visible;
@@ -86,7 +92,7 @@ impl Session {
             self.marks.show(ui, frame, &segments, &screen, clips_folder, &self.view);
             self.marks.keep(&segments, &self.review);
             let selection = Some(&mut self.marks.selection);
-            self.timeline.show(ui, &segments, &screen, &self.review, selection);
+            self.timeline.show(ui, &segments, &status.runs, &screen, &self.review, selection);
             let showing = Showing::Buffer(status.recording);
             self.viewer.show(ui, &screen, &self.review, span, showing);
         });
@@ -118,10 +124,10 @@ impl Recorder {
     fn start(start: Start, view: &Arc<BufferView>) -> std::io::Result<Self> {
         let (changes, changed) = unbounded();
         let view = Arc::clone(view);
-        let Start { settings, window, duration, stop, outcome } = start;
+        let Start { settings, window, earlier, duration, stop, outcome } = start;
         let controls = Controls { stop, changes: changed };
         let record = move || {
-            let mut result = buffer::run(&settings, &window, duration, &controls, &view);
+            let mut result = buffer::run(&settings, &window, earlier, duration, &controls, &view);
             let error = result.as_ref().err().map(|error| format!("Recording stopped: {error:#}"));
             let mut outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner);
             if let (Ok(report), Some(Ok(before))) = (&mut result, &*outcome) {

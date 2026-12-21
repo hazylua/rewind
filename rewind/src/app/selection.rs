@@ -9,16 +9,17 @@ use rewind_core::snap::snap_outward;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::{self, Span, timecode};
 use self_egui::theme;
-use self_egui::widgets::{Button, Variant};
+use self_egui::widgets::{Button, Variant, segmented};
 
 use super::ask_for_path;
 use super::viewer::row;
-use crate::buffer::{BufferView, Segments, clip_name};
+use crate::buffer::{BufferView, Cut, Segments, clip_name};
 use crate::review::{Command, Review, Screen};
 
 #[derive(Default)]
 pub struct Marks {
     pub selection: Selection,
+    cut: Cut,
     /// What the review thread was told to keep.
     kept: Option<Span>,
     asking: Option<Asking>,
@@ -27,6 +28,7 @@ pub struct Marks {
 /// The dialog for the file name is open.
 struct Asking {
     range: Span,
+    cut: Cut,
     /// Receives nothing if the dialog is cancelled.
     answer: Receiver<Option<PathBuf>>,
 }
@@ -91,15 +93,18 @@ impl Marks {
         };
         let export = Button::new(Variant::Secondary, "Export");
         let is_free = self.asking.is_none();
-        if ui
-            .add_enabled(is_free, export)
-            .on_hover_text("Saves an MP4 without quality loss")
-            .clicked()
-        {
+        if ui.add_enabled(is_free, export).on_hover_text("Saves an MP4").clicked() {
             self.ask(ui, frame, span, clips_folder, &view.status().title);
         }
         self.clear_button(ui);
+        segmented(ui, &mut self.cut, &[(Cut::Fast, "Fast"), (Cut::Exact, "Exact")]);
         ui.label(RichText::new(seconds(span)).monospace());
+        if self.cut == Cut::Exact {
+            let text = "The file has exactly these frames";
+            ui.add(Label::new(quiet(text.to_owned())).truncate())
+                .on_hover_text("The start is encoded again unless it's a keyframe");
+            return;
+        }
         // Copying without encoding again can only start at a keyframe.
         let copied = snap_outward(segments.iter().map(|segment| &**segment), span.start, span.end);
         if let Some(copied) = copied {
@@ -128,7 +133,7 @@ impl Marks {
             dialog = dialog.set_directory(folder);
         }
         match ask_for_path(ui.ctx(), move || dialog.save_file()) {
-            Ok(answer) => self.asking = Some(Asking { range, answer }),
+            Ok(answer) => self.asking = Some(Asking { range, cut: self.cut, answer }),
             Err(error) => tracing::error!(%error, "can't open the dialog"),
         }
     }
@@ -137,10 +142,10 @@ impl Marks {
     pub fn finish_asking(&mut self, view: &BufferView) {
         let Some(asking) = &self.asking else { return };
         let Ok(answer) = asking.answer.try_recv() else { return };
-        let range = asking.range;
+        let (range, cut) = (asking.range, asking.cut);
         self.asking = None;
         if let Some(path) = answer
-            && !view.export((range.start, range.end), path)
+            && !view.export((range.start, range.end), cut, path)
         {
             view.add_problem("The clip wasn't exported: the buffer is busy. Try again.".into());
         }

@@ -10,7 +10,7 @@ use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use ffmpeg_next::Packet;
 use rewind_core::cutter::{Cutter, EncodedFrame};
 use rewind_core::index::SegmentIndex;
-use rewind_core::ring::SegmentId;
+use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::settings::Settings;
 use rewind_core::time::Ticks;
 use rewind_core::timing::FrameTimer;
@@ -33,6 +33,9 @@ const QUIET_WAIT: Duration = Duration::from_millis(50);
 const SOUND_WAIT: Ticks = Ticks::from_millis(200);
 /// How often to look for sound when only that is missing.
 const SOUND_CHECK: Duration = Duration::from_millis(5);
+
+/// The gap between an earlier run and this one.
+const BETWEEN_RUNS: Ticks = Ticks::from_seconds(1);
 
 /// A step that takes longer than this is worth knowing about.
 const SLOW: Duration = Duration::from_millis(20);
@@ -158,6 +161,14 @@ impl SegmentEncoder {
             closing: None,
             segment: 0,
         })
+    }
+
+    /// Goes on after a segment of an earlier run. How long ago that was isn't known,
+    /// so the timeline shows a short gap.
+    pub fn continue_after(&mut self, last: &Segment) {
+        self.segment = last.id + 1;
+        self.timer.start_at(last.index.end + BETWEEN_RUNS);
+        self.cutter = Cutter::after(last.index.frames.last().map_or(0, |frame| frame.number + 1));
     }
 
     pub fn encoder(&self) -> EncoderInUse {
