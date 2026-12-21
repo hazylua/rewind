@@ -1,0 +1,189 @@
+# rewind: plan before code
+
+Checked 2026-12-21 against crates.io and the downloaded crate sources.
+Suggested effort for this step: high. Next step (milestone 1): high.
+
+## Decisions that need your reply
+
+1. **Two more crates for the log file:** `tracing-subscriber` 0.3.24 (formatting,
+   filters) and `tracing-appender` 0.2.6 (a non-blocking file writer, so logging
+   never stalls capture). `tracing` alone can't write a file. OK to add?
+2. **Performance budget:** a relative target on whatever machine runs it (CPU
+   under about 3%, game frame times unchanged), no named hardware.
+3. **Approved:** the `core` crate is `rewind-core`, since `core` would shadow
+   Rust's built-in crate.
+
+Everything else below follows the prompt as written.
+
+## Crate versions
+
+| Crate | Version | Note |
+| --- | --- | --- |
+| windows-capture | 2.0.1 | Uses `windows` ^0.62.2 |
+| windows | 0.62.2 | Pinned to match windows-capture and wasapi (newest is 0.101) |
+| wasapi | 0.28.0 | `windows` ^0.62.2; has process loopback and per-packet QPC timestamps |
+| ffmpeg-next | 9.1.0 | Maintenance mode, no safe hardware API |
+| ffmpeg-sys-next | 9.1.1 | Its build script recognizes FFmpeg up to 9.1, though the README still says "3.4 til 8.0"; bindgen 0.73 needs libclang |
+| eframe / egui | 0.38.1 | wgpu ^30 and winit ^0.30.13 come with it |
+| crossbeam-channel | 0.5.17 | |
+| serde | 1.0.230 | |
+| toml | 1.2.3 | |
+| global-hotkey | 0.11.0 | Uses `windows-sys`, a separate crate, so no clash with `windows` |
+| tray-icon | 0.28.0 | Same |
+| rfd | 0.18.0 | Same |
+| tracing | 0.1.45 | |
+| anyhow / thiserror | 1.0.105 / 2.0.21 | |
+| serde_json | latest 1.x | `self-egui/gen` only |
+
+`cargo tree -d` will list duplicate `windows-sys` versions from the tauri
+crates. Those don't cross our API boundary. The check that matters is one
+`windows` version.
+
+## FFmpeg build
+
+- BtbN/FFmpeg-Builds, `ffmpeg-n8.1-latest-win64-lgpl-shared-8.1.zip`, pinned to
+  one dated `autobuild-*` release rather than the rolling `latest` tag.
+  `tools/fetch-ffmpeg.ps1` downloads that exact file, checks its SHA-256,
+  unpacks it to `third_party/ffmpeg/` and sets `FFMPEG_DIR`. The README names
+  the file.
+- Why 8.1: it's the oldest branch BtbN still builds, and the crate's build
+  script recognizes it. The README's "tested up to 8.0" looks stale. If 8.1
+  doesn't build, fall back to an 8.0 autobuild.
+- Their LGPL variant builds with `--enable-version3`, so it's LGPL v3. AMF is in
+  their build scripts. NVENC and QSV are standard in their builds; milestone 1
+  confirms all three with `ffmpeg -hide_banner -encoders`.
+- Media Foundation encoders (`h264_mf`, `hevc_mf`): their build scripts don't
+  name them. FFmpeg detects them by itself when the Windows headers are present,
+  so they're probably in, but this is unverified. Milestone 1 checks with
+  `ffmpeg -hide_banner -encoders | findstr _mf`. If they're missing, there is no
+  software fallback and the UI says so, as the prompt allows.
+- What you install once: Rust stable MSVC, Visual Studio Build Tools (C++
+  workload), LLVM for libclang (`winget install LLVM.LLVM`, then
+  `LIBCLANG_PATH`).
+
+## Capture and the shared device
+
+`windows-capture` can use our device. `graphics_capture_api::GraphicsCaptureApi::new`
+is public and takes an `ID3D11Device`. Only the convenience `start()` makes its
+own device. So:
+
+- We create the device ourselves on the captured monitor's adapter (by LUID),
+  with BGRA, VIDEO_SUPPORT and multithread protection.
+- We run the capture thread ourselves, about 40 lines in `ffi::wgc`: WinRT init,
+  dispatcher queue, message loop. This mirrors what `start()` does.
+- We get the API-support checks for free (`is_border_settings_supported` and
+  others).
+
+Risk: the frame pool is created with one buffer. While our callback holds a
+frame, the compositor has nowhere to put the next one. The callback only queues
+a GPU copy and returns, which takes microseconds, but that has to be measured.
+Milestone 1 records `framecounter` and checks for missing numbers. If frames go
+missing, we create the frame pool ourselves with 2 or 3 buffers through
+`windows`, which costs about 100 more lines in `ffi::wgc`.
+
+## Workspace and modules
+
+```
+rewind/
+  Cargo.toml                 workspace; LICENSE (PolyForm NC); README.md
+  tools/fetch-ffmpeg.ps1
+  rewind-core/src/           no windows or FFmpeg deps; all tests here
+    time.rs                  Ticks (100 ns, QPC-based), conversions to 90 kHz and samples
+    index.rs                 SegmentIndex, FrameEntry { ticks, number, keyframe, repeat }
+    ring.rs                  segment ring, eviction, pin leases, disk cap
+    snap.rs                  keyframe snapping for fast export
+    audio_map.rs             which segment an audio packet belongs to
+    settings.rs              Settings model, validation, disk-size estimate
+  rewind/src/
+    main.rs
+    config.rs                TOML load and save
+    logging.rs               tracing to the log file
+    error.rs                 user-readable error types
+    capture/                 thread, target list, target lifecycle, texture ring
+    encode/                  thread, encoder choice, segment writer (one muxer per segment)
+    buffer/                  thread that owns every file, uses rewind-core::ring; recovery
+    review/                  thread on its own device, decoder, GOP cache, frame-accurate seek
+    export/                  fast.rs, exact.rs
+    audio/                   loopback capture, silence fill, AAC encoder feed
+    hotkeys.rs, tray.rs
+    app/                     eframe App: frame (sidebar), timeline, viewer, clips, settings
+    ffi/                     the only unsafe code: ffmpeg.rs, d3d.rs, wgc.rs
+  framecounter/src/main.rs   eframe window drawing its frame number at vsync
+  self-egui/                 LICENSE, README, DESIGN_SYSTEM_VERSION, fonts/
+    src/                     tokens.rs (generated), theme.rs, widgets/
+    gen/src/main.rs          reads designs/systems/self, writes src/tokens.rs
+```
+
+## Timestamp model
+
+- **One clock.** Ticks of 100 ns on QPC. WGC's `SystemRelativeTime` and WASAPI's
+  per-packet QPC position are both in these units. `wasapi`'s `BufferInfo.timestamp`
+  exposes the second; I checked the source.
+- **Origin.** The first video frame's ticks when the buffer starts, t0. Frame
+  numbers count from there and never change.
+- **Video PTS.** `ticks - t0`, kept at full precision in the index. In MPEG-TS it
+  becomes 90 kHz, which loses nothing that matters because frames are at least
+  about 4 ms apart.
+- **Repeat frames.** Inserted only at a segment boundary with no new frame,
+  flagged `repeat`, and skipped by stepping and numbering.
+- **Audio.** 48 kHz stereo, one AAC encoder for the whole buffer, 1024-sample
+  frames. The first packet's QPC position anchors the sample count to t0.
+  - When a packet's QPC position is more than one AAC frame ahead of the running
+    sample clock (silence or a discontinuity flag), the gap is filled with
+    zeros.
+  - When it's behind by more than 20 ms, samples are dropped. That should be
+    rare and is logged.
+  - The encoder's initial padding goes into the export's edit list.
+- **Segment cuts.** On the first video keyframe at or after 2 s. Audio packets go
+  to the segment their PTS falls in (`rewind-core::audio_map`).
+
+## Pin, eviction and disk cap
+
+Each segment is in one of five states:
+
+| State | Means | Leaves when |
+| --- | --- | --- |
+| Writing | Encoder is filling it; not in the index | Closed and renamed: Live |
+| Live | In the ring, no leases | A lease covers it: Pinned. Oldest and over length: Deleting |
+| Pinned | One or more review leases | Last lease dropped: Live (and evicted at once if over length). Disk cap hit and it's the oldest pinned: Deleting, plus a UI notice |
+| Deleting | Out of the index, file still on disk | Delete succeeds (retried while review has it open): Gone |
+| Gone | File removed | — |
+
+- A lease is held for the in/out selection, or for the playhead segment ±30 s
+  when there is no selection. It is dropped when the selection clears or the
+  window hides.
+- The disk cap counts every file on disk, Deleting ones included.
+
+## Test plan
+
+| Criterion | How it's checked |
+| --- | --- |
+| Ring, eviction, pins, disk cap | `rewind-core` unit tests, including the state machine above |
+| Time-to-frame with variable frame durations | `rewind-core` unit tests on irregular sequences |
+| Keyframe snapping (outward) | `rewind-core` unit tests |
+| Audio packets at segment boundaries | `rewind-core` unit tests |
+| Every frame captured once | `framecounter` recorded 60 s, stepped through by hand; plus a log check counting missing numbers |
+| Frame-accurate seek and export | Same recording: export frame A to B, check first and last numbers |
+| Step timing (16 / 150 ms) | Log timer from keypress to frame on screen, p95 over 200 steps |
+| A/V offset under one frame | Clap-and-flash clip, measured in the export |
+| Lost frames = 0 | Log counters (channel full, encoder late), 5 min recording |
+| CPU under about 3%, PresentMon p99 within 1 ms | Manual A/B runs on your PC (with and without rewind), results in the milestone 8 report |
+| Settings persist and apply | Manual: change, restart, compare; length applies live |
+| Target lifecycle | Manual: minimise, resize, close and reopen the game |
+| Hotkeys hidden, tray quit | Manual |
+| Startup recovery | Manual: kill the process mid-recording, restart, check the index |
+
+## Risks and open questions
+
+- The frame pool has one buffer (above). Measured in milestone 1.
+- Process loopback on Windows 10 before build 20348 isn't documented. We try it
+  at runtime and fall back, so it costs nothing to find out.
+- Hardware encoders' rate control assumes a fixed frame rate. With variable
+  timestamps, NVENC and the others still encode correctly, but bitrate control
+  can drift. We set a 1/10,000,000 time base with a frame-rate hint of the
+  monitor's refresh and watch segment sizes.
+- HEVC exact cut is the most likely to fall back to a full re-encode, because of
+  parameter-set mismatches.
+- `self-egui`'s tokens come from the designs repo, so `gen` needs a local designs
+  checkout path. The generated file is committed, so building rewind doesn't
+  need designs.
