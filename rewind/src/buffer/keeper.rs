@@ -11,7 +11,7 @@ use std::{fs, io, thread};
 use crossbeam_channel::{Receiver, RecvTimeoutError, Sender};
 use rewind_core::index::SegmentIndex;
 use rewind_core::ring::{Evicted, Lease, Ring, Segment, SegmentId};
-use rewind_core::snap::snap_outward;
+use rewind_core::snap::{ClipRange, snap_outward};
 use rewind_core::time::Ticks;
 
 use super::clip::{self, Clip, ClipError, Part, StreamFormats};
@@ -24,6 +24,8 @@ pub enum Message {
     /// Everything recorded before the last request to cut is in closed segments.
     UpToDate,
     SaveClip,
+    /// Save what was recorded in a range to a file.
+    Export((Ticks, Ticks), PathBuf),
     /// Keep what is being looked at, instead of the range before.
     Hold(Option<(Ticks, Ticks)>),
     ClipFinished(Lease, Result<PathBuf, ClipError>),
@@ -88,6 +90,7 @@ impl Keeper {
                 Ok(Message::Closed(id, index)) => self.add(id, index, &mut work)?,
                 Ok(Message::UpToDate) => self.save_requested_clip(&mut work)?,
                 Ok(Message::SaveClip) => self.request_clip(&mut work),
+                Ok(Message::Export(range, path)) => self.export(range, path, &mut work)?,
                 Ok(Message::Hold(range)) => self.hold(range, &mut work),
                 Ok(Message::ClipFinished(lease, result)) => {
                     self.finish_clip(lease, result, &mut work);
@@ -188,8 +191,7 @@ impl Keeper {
         }
     }
 
-    /// Saves the last `clip_length` on a thread of its own, since copying a long
-    /// clip takes longer than the encoder may wait.
+    /// Saves the last `clip_length`.
     fn save_requested_clip(&mut self, work: &mut Work) -> io::Result<()> {
         if work.save_by.take().is_none() {
             return Ok(());
@@ -200,6 +202,34 @@ impl Keeper {
             self.view.set_clip(Err("there is nothing to save yet".to_owned()));
             return Ok(());
         };
+        let (folder, title) = (self.clips_folder.clone(), self.title.clone());
+        self.save(range, work, move |clip| clip::save(clip, &folder, &title))
+    }
+
+    fn export(
+        &mut self,
+        (from, to): (Ticks, Ticks),
+        path: PathBuf,
+        work: &mut Work,
+    ) -> io::Result<()> {
+        let range = snap_outward(self.ring.segments(), from, to);
+        let Some(range) = range.filter(|range| range.start <= from && range.end >= to) else {
+            let error = "part of the selection isn't in the buffer any more";
+            tracing::warn!("{error}");
+            self.view.set_clip(Err(error.to_owned()));
+            return Ok(());
+        };
+        self.save(range, work, move |clip| clip::save_as(clip, &path).map(|()| path))
+    }
+
+    /// Runs `write` on a thread of its own, since copying a long clip takes longer
+    /// than the encoder may wait.
+    fn save(
+        &mut self,
+        range: ClipRange,
+        work: &mut Work,
+        write: impl FnOnce(&Clip) -> Result<PathBuf, ClipError> + Send + 'static,
+    ) -> io::Result<()> {
         let parts = range.parts.into_iter().filter_map(|part| {
             let segment = self.ring.segments().find(|segment| segment.id == part.segment)?;
             let file = self.folder.segment(segment.id);
@@ -212,10 +242,9 @@ impl Keeper {
             formats: self.formats.clone(),
         };
         let lease = self.ring.lease(range.start, range.end);
-        let (folder, title) = (self.clips_folder.clone(), self.title.clone());
         let sender = self.sender.clone();
         thread::Builder::new().name("save clip".to_owned()).spawn(move || {
-            let result = clip::save(&clip, &folder, &title);
+            let result = write(&clip);
             // This thread waits for every clip, so it only fails after an error.
             let _delivered = sender.send(Message::ClipFinished(lease, result));
         })?;
@@ -238,5 +267,90 @@ impl Keeper {
         }
         let evicted = self.ring.release(lease);
         self.delete(evicted, work);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use crossbeam_channel::unbounded;
+
+    use super::*;
+    use crate::buffer::test_segments::{encode_video, write_segments};
+    use crate::encode::SilentAudio;
+
+    /// Runs a keeper that has five seconds recorded until it has carried out
+    /// `requests`, and returns what it kept and what it says about the last clip.
+    fn carry_out(
+        path: &Path,
+        requests: Vec<Message>,
+    ) -> (Vec<Segment>, Kept, Option<Result<PathBuf, String>>) {
+        let folder = Arc::new(BufferFolder::open(path).unwrap());
+        let (video, packets) = encode_video();
+        let mut audio = SilentAudio::new().unwrap();
+        let formats = StreamFormats {
+            video: ffmpeg_next::codec::Parameters::from(&video),
+            audio: audio.parameters(),
+        };
+        let segments = write_segments(path, &video, &mut audio, packets);
+        let mut ring = Ring::new(Ticks::from_seconds(60), u64::MAX);
+        for segment in &segments {
+            assert_eq!(ring.push(segment.clone()), Evicted::default());
+        }
+        let (sender, receiver) = unbounded();
+        for request in requests.into_iter().chain([Message::Stop]) {
+            sender.send(request).unwrap();
+        }
+        let view = Arc::new(BufferView::new(|| {}));
+        let keeper = Keeper {
+            ring,
+            folder,
+            formats,
+            clips_folder: path.join("clips"),
+            clip_length: Ticks::from_seconds(1),
+            title: "test".to_owned(),
+            cut_requested: Arc::default(),
+            view: Arc::clone(&view),
+            sender,
+            receiver,
+        };
+        let kept = keeper.run().unwrap();
+        (segments, kept, view.status().clip)
+    }
+
+    #[test]
+    fn exports_a_selection_with_everything_in_it() {
+        let path = std::env::temp_dir().join(format!("rewind-export-{}", std::process::id()));
+        let file = path.join("chosen name.mp4");
+        fs::create_dir_all(&path).unwrap();
+        fs::write(&file, "an older file, which the dialog asked about").unwrap();
+        let range = (Ticks::from_millis(1234), Ticks::from_millis(3210));
+        let (segments, kept, clip) = carry_out(&path, vec![Message::Export(range, file.clone())]);
+        assert_eq!(clip, Some(Ok(file.clone())));
+        assert_eq!(kept.clips, std::slice::from_ref(&file));
+
+        // Keyframes are half a second apart, and the times a little uneven.
+        let copied = snap_outward(&segments, range.0, range.1).unwrap();
+        let expected = segments
+            .iter()
+            .flat_map(|segment| &segment.index.frames)
+            .filter(|frame| (copied.start..copied.end).contains(&frame.at));
+        let frames = crate::frame_check::read_frames(&file).unwrap();
+        assert_eq!(frames.len(), expected.count());
+        let end = copied.start + frames.last().unwrap().shown_at;
+        assert!(copied.start <= range.0 && end >= range.1, "{copied:?}");
+        fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn an_export_of_something_deleted_fails_and_says_so() {
+        let path = std::env::temp_dir().join(format!("rewind-export-old-{}", std::process::id()));
+        let file = path.join("clip.mp4");
+        let range = (Ticks::from_seconds(-3), Ticks::from_seconds(2));
+        let (_, kept, clip) = carry_out(&path, vec![Message::Export(range, file.clone())]);
+        assert!(clip.unwrap().unwrap_err().contains("selection"));
+        assert!(kept.clips.is_empty() && !file.exists());
+        fs::remove_dir_all(&path).unwrap();
     }
 }

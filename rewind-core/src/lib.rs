@@ -8,6 +8,7 @@ pub mod frame_sequence;
 pub mod index;
 pub mod placement;
 pub mod ring;
+pub mod selection;
 pub mod settings;
 pub mod snap;
 pub mod time;

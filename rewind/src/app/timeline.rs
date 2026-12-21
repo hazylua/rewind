@@ -8,11 +8,13 @@ use eframe::egui::{
     TextureHandle, TextureOptions, Ui, pos2, vec2,
 };
 use rewind_core::ring::{Segment, SegmentId};
+use rewind_core::selection::Selection;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::{Span, TimelineView, gaps, recorded, ruler_label, ruler_step};
 use self_egui::widgets::hatch;
 use self_egui::{theme, tokens};
 
+use super::selection::Marks;
 use super::viewer::to_image;
 use crate::buffer::Segments;
 use crate::review::{Command, Playback, Review, Screen};
@@ -24,6 +26,8 @@ const SCROLLBAR: f32 = 8.0;
 const LABEL: f32 = 72.0;
 /// Between a thumbnail's edge and the strip's.
 const INSET: f32 = 1.0;
+/// How wide a handle of the selection is for the pointer.
+const GRIP: f32 = 10.0;
 /// How much one step of the mouse wheel zooms, per point it scrolls.
 const ZOOM: f64 = 0.004;
 
@@ -33,6 +37,8 @@ pub struct Timeline {
     thumbnails: BTreeMap<SegmentId, TextureHandle>,
     /// Where the last drag asked to go, to ask only once.
     dragged_to: Option<Ticks>,
+    /// The same for a handle of the selection.
+    handle_at: Option<Ticks>,
 }
 
 /// Converts between points on screen and time.
@@ -59,7 +65,15 @@ impl Scale {
 }
 
 impl Timeline {
-    pub fn show(&mut self, ui: &mut Ui, segments: &Segments, screen: &Screen, review: &Review) {
+    /// `selection` can be changed with its handles.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        segments: &Segments,
+        screen: &Screen,
+        review: &Review,
+        selection: Option<&mut Selection>,
+    ) {
         let size = vec2(ui.available_width(), RULER + STRIP + SCROLLBAR);
         let (area, _) = ui.allocate_exact_size(size, Sense::hover());
         let ruler = Rect::from_min_size(area.min, vec2(size.x, RULER));
@@ -82,11 +96,19 @@ impl Timeline {
             review.send(command);
         }
 
+        let selection = selection.map(|selection| {
+            self.drag_handles(ui, scale, segments, review, selection);
+            *selection
+        });
+
         let painter = ui.painter().with_clip_rect(area);
         draw_ruler(ui, &painter, ruler, scale);
         self.draw_strip(ui, &painter.with_clip_rect(strip), segments, scale, review);
+        if let Some(selection) = selection {
+            draw_selection(ui, &painter, scale, segments, selection);
+        }
         // Follows the pointer at once, and not when the picture is ready.
-        let position = self.dragged_to.unwrap_or(screen.position);
+        let position = self.dragged_to.or(self.handle_at).unwrap_or(screen.position);
         draw_playhead(ui, &painter, ruler, strip, scale.x(position));
         track.on_hover_cursor(CursorIcon::PointingHand);
     }
@@ -153,6 +175,47 @@ impl Timeline {
         let released = last.is_some() || track.clicked_by(PointerButton::Primary);
         let time = pointer.or(last).filter(|_| released)?;
         Some(Command::Show { time, exact: true })
+    }
+
+    /// Dragging shows keyframes and letting go the exact frame, like the playhead.
+    fn drag_handles(
+        &mut self,
+        ui: &Ui,
+        scale: Scale,
+        segments: &Segments,
+        review: &Review,
+        selection: &mut Selection,
+    ) {
+        for is_first in [true, false] {
+            let Some(x) = handle_x(scale, segments, *selection, is_first) else { continue };
+            // Outside of the selection, so that both can be reached if it's short.
+            let left = if is_first { x - GRIP } else { x };
+            let grip = Rect::from_min_size(pos2(left, scale.area.top()), vec2(GRIP, STRIP));
+            let id = ui.scope_id().with(("handle", is_first));
+            let handle = ui.interact(grip.intersect(scale.area), id, Sense::drag());
+            if let Some(pointer) = handle.interact_pointer_pos()
+                && handle.dragged()
+                && let Some(time) = Marks::frame_time(segments, scale.time(pointer.x))
+            {
+                if is_first {
+                    selection.move_first(time);
+                } else {
+                    selection.move_last(time);
+                }
+            }
+            let mark = if is_first { selection.first() } else { selection.last() };
+            if let Some(time) = mark {
+                if handle.dragged() && self.handle_at != Some(time) {
+                    self.handle_at = Some(time);
+                    review.send(Command::Show { time, exact: false });
+                }
+                if handle.drag_stopped() {
+                    self.handle_at = None;
+                    review.send(Command::Show { time, exact: true });
+                }
+            }
+            handle.on_hover_cursor(CursorIcon::ResizeHorizontal);
+        }
     }
 
     fn draw_strip(
@@ -258,6 +321,66 @@ fn draw_ruler(ui: &Ui, painter: &Painter, ruler: Rect, scale: Scale) {
             let position = pos2(x + 4.0, ruler.center().y);
             let label = ruler_label(time, step);
             painter.text(position, Align2::LEFT_CENTER, label, font.clone(), colors.text_muted);
+        }
+    }
+}
+
+/// Where a mark is: the first frame's start or the last frame's end.
+fn handle_x(
+    scale: Scale,
+    segments: &Segments,
+    selection: Selection,
+    is_first: bool,
+) -> Option<f32> {
+    let time = match selection.span(segments) {
+        Some(span) => {
+            if is_first {
+                span.start
+            } else {
+                span.end
+            }
+        }
+        None => {
+            if is_first {
+                selection.first()?
+            } else {
+                selection.last()?
+            }
+        }
+    };
+    Some(scale.x(time))
+}
+
+fn draw_selection(
+    ui: &Ui,
+    painter: &Painter,
+    scale: Scale,
+    segments: &Segments,
+    selection: Selection,
+) {
+    let colors = theme::colors(ui);
+    let strip = scale.area;
+    if let Some(span) = selection.span(segments) {
+        // What isn't selected steps back.
+        let veil = colors.bg.gamma_multiply(0.6);
+        let (start, end) = (scale.x(span.start), scale.x(span.end));
+        for (left, right) in [(strip.left(), start), (end, strip.right())] {
+            let outside = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
+            if outside.width() > 0.0 {
+                painter.rect_filled(outside.intersect(strip), 0.0, veil);
+            }
+        }
+    }
+    for is_first in [true, false] {
+        let Some(x) = handle_x(scale, segments, selection, is_first) else { continue };
+        let (left, right) = if is_first { (x - 3.0, x) } else { (x, x + 3.0) };
+        let bar = Rect::from_min_max(pos2(left, strip.top()), pos2(right, strip.bottom()));
+        painter.rect_filled(bar, 0.0, colors.accent);
+        // Short arms point into the selection.
+        let (from, to) = if is_first { (x, x + 5.0) } else { (x - 5.0, x) };
+        for y in [strip.top(), strip.bottom() - 2.0] {
+            let arm = Rect::from_min_max(pos2(from, y), pos2(to, y + 2.0));
+            painter.rect_filled(arm, 0.0, colors.accent);
         }
     }
 }

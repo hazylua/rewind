@@ -28,10 +28,12 @@ use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
 #[cfg(test)]
 pub use clip::StreamFormats;
+pub use clip::name as clip_name;
 use encoding::{EncodeCounters, Links, SegmentEncoder};
 pub use folder::BufferFolder;
 use follower::WindowFollower;
-use keeper::{Keeper, Kept, Message};
+pub(crate) use keeper::Message;
+use keeper::{Keeper, Kept};
 pub use view::{BufferView, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
@@ -182,7 +184,7 @@ fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(local).join("rewind").join("buffer"))
 }
 
-fn clips_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
+pub fn clips_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     if let Some(folder) = &settings.clips_folder {
         return Ok(folder.clone());
     }

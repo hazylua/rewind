@@ -25,8 +25,6 @@ pub enum ClipError {
     Ffmpeg(#[from] ffmpeg_next::Error),
     #[error("{path} has {found} frames, but {expected} were recorded")]
     Damaged { path: PathBuf, found: usize, expected: usize },
-    #[error("can't read the date: {0}")]
-    Date(#[from] windows::core::Error),
 }
 
 /// The formats of the two streams, the same in every segment.
@@ -55,18 +53,35 @@ pub struct Part {
 pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipError> {
     fs::create_dir_all(folder)
         .map_err(|source| ClipError::File { path: folder.to_owned(), source })?;
-    let path = unused_path(folder, &format!("{} {}", file_name(title), date_and_time()?));
+    let path = unused_path(folder, &name(title));
+    save_as(clip, &path).map(|()| path)
+}
+
+/// What a clip is called: `title` and the current time.
+pub fn name(title: &str) -> String {
+    let title = file_name(title);
+    match date_and_time() {
+        Ok(now) => format!("{title} {now}"),
+        Err(error) => {
+            tracing::warn!(%error, "can't read the date");
+            title
+        }
+    }
+}
+
+/// Writes the clip to `path`, instead of a file that is already there.
+pub fn save_as(clip: &Clip, path: &Path) -> Result<(), ClipError> {
     let unfinished = path.with_extension("mp4.part");
     let written = write(clip, &unfinished).and_then(|()| {
-        fs::rename(&unfinished, &path)
-            .map_err(|source| ClipError::File { path: path.clone(), source })
+        fs::rename(&unfinished, path)
+            .map_err(|source| ClipError::File { path: path.to_owned(), source })
     });
     if written.is_err()
         && let Err(error) = fs::remove_file(&unfinished)
     {
         tracing::warn!(path = %unfinished.display(), %error, "can't delete the unfinished clip");
     }
-    written.map(|()| path)
+    written
 }
 
 fn write(clip: &Clip, path: &Path) -> Result<(), ClipError> {

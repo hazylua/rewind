@@ -101,6 +101,12 @@ impl BufferView {
         self.request(Message::SaveClip)
     }
 
+    /// Saves what was recorded in `range` to `path`, from keyframe to keyframe.
+    /// Returns whether the buffer thread could take the request.
+    pub fn export(&self, range: (Ticks, Ticks), path: PathBuf) -> bool {
+        self.request(Message::Export(range, path))
+    }
+
     /// Keeps the segments in `range` while they are being looked at, instead of the
     /// range before. Returns whether the buffer thread could take the request.
     pub fn hold(&self, range: Option<(Ticks, Ticks)>) -> bool {

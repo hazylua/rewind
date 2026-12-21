@@ -18,6 +18,7 @@ ffmpeg-next = { version = "9.1.0", default-features = false, features = ["codec"
 ffmpeg-sys-next = { version = "9.1.1", default-features = false, features = ["avcodec", "avformat", "swscale"] }
 global-hotkey = "0.11.0"
 serde = { version = "1.0.230", features = ["derive"] }
+rfd = "0.18.0"
 thiserror = "2.0.21"
 toml = "1.2.3"
 tracing = "0.1.45"

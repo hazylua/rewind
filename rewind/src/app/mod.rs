@@ -1,8 +1,10 @@
 //! The window: shows the buffer and plays it back.
 
+mod selection;
 mod timeline;
 mod viewer;
 
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
@@ -20,6 +22,7 @@ use self_egui::widgets::{Button, Tone, Variant, dot, footer, header, main_area, 
 use crate::buffer::{self, BufferView, Recording, Report, Segments, Status};
 use crate::capture;
 use crate::review::{Command, Playback, Review, Screen};
+use selection::Marks;
 use timeline::Timeline;
 use viewer::Viewer;
 
@@ -68,6 +71,7 @@ pub fn run(
             let view = Arc::new(BufferView::new(repaint.clone()));
             let review = Review::start(&view, repaint)?;
             review.send(Command::Live);
+            let clips_folder = buffer::clips_folder(&settings)?;
             let save_label = format!("Save last {} s", settings.hotkey_save_seconds);
             let recorder = Recorder::start(settings, window, duration, stopped, &view, result)?;
             Ok(Box::new(App {
@@ -79,6 +83,8 @@ pub fn run(
                 visible: false,
                 viewer: Viewer::default(),
                 timeline: Timeline::default(),
+                marks: Marks::default(),
+                clips_folder,
             }))
         }),
     )
@@ -126,6 +132,8 @@ struct App {
     visible: bool,
     viewer: Viewer,
     timeline: Timeline,
+    marks: Marks,
+    clips_folder: PathBuf,
 }
 
 impl eframe::App for App {
@@ -151,7 +159,7 @@ impl eframe::App for App {
         ctx.request_repaint_after(LOOK);
     }
 
-    fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let (status, segments) = (self.view.status(), self.view.segments());
         let screen = self.review.screen();
         self.review.thumbnails.update();
@@ -169,7 +177,11 @@ impl eframe::App for App {
             let span = recorded(&segments);
             // The timeline takes what it needs at the bottom, the picture the rest.
             ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
-                self.timeline.show(ui, &segments, &screen, &self.review);
+                let (folder, view) = (&self.clips_folder, &self.view);
+                self.marks.show(ui, frame, &segments, &screen, folder, view);
+                self.marks.keep(&segments, &self.review);
+                let selection = Some(&mut self.marks.selection);
+                self.timeline.show(ui, &segments, &screen, &self.review, selection);
                 self.viewer.show(ui, &screen, &self.review, span, status.recording);
             });
         });

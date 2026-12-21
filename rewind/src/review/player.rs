@@ -58,11 +58,19 @@ pub struct Player {
     /// When the key was pressed, if it's a step that is wanted.
     asked: Option<Instant>,
     playing: Option<Playing>,
-    /// The middle of the range of segments that is held.
-    held: Option<Ticks>,
+    /// Selected in the window, and kept as long as it's visible.
+    selected: Option<Span>,
+    held: Option<Held>,
     /// The frame on screen.
     shown: Option<Shown>,
     since_previous: Option<Ticks>,
+}
+
+/// The part of the buffer that can't be deleted.
+#[derive(Clone, Copy)]
+enum Held {
+    Around(Ticks),
+    Selected(Span),
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -140,6 +148,7 @@ impl Player {
             wanted: None,
             asked: None,
             playing: None,
+            selected: None,
             held: None,
             shown: None,
             since_previous: None,
@@ -175,7 +184,7 @@ impl Player {
     /// Whether to give up on a picture because something else is wanted by now.
     fn is_interrupted(commands: &Receiver<Command>, queue: &mut VecDeque<Command>) -> bool {
         queue.extend(commands.try_iter());
-        queue.iter().any(|command| !matches!(command, Command::Step { .. }))
+        queue.iter().any(|command| !matches!(command, Command::Step { .. } | Command::Keep(_)))
     }
 
     fn take(&mut self, command: Command) {
@@ -192,6 +201,7 @@ impl Player {
                 self.wanted = Some((self.position, true));
             }
             Command::Live => self.go_live(),
+            Command::Keep(selected) => self.selected = selected,
             Command::Resize(room) => {
                 self.room = room;
                 if let Some(frames) = &mut self.frames {
@@ -310,7 +320,7 @@ impl Player {
                 (RETRY, Some(format!("This moment can't be shown: {error}")))
             }
         };
-        if !self.hold_around_position() {
+        if !self.hold() {
             wait = wait.min(RETRY);
         }
         self.publish(error);
@@ -529,16 +539,21 @@ impl Player {
         Ok(if all_loaded { LOAD } else { Duration::ZERO })
     }
 
-    /// Asks to keep what is around the playhead. Returns false if that has to be
-    /// tried again.
-    fn hold_around_position(&mut self) -> bool {
+    /// Asks to keep the selection, or else what is around the playhead. Returns
+    /// false if that has to be tried again.
+    fn hold(&mut self) -> bool {
         let position = self.position;
-        if self.held.is_some_and(|held| (held - position).0.abs() < HOLD_STEP.0) {
-            return true;
-        }
-        let asked = self.view.hold(Some((position - HELD, position + HELD)));
+        let (wanted, range) = match (self.selected, self.held) {
+            (Some(selected), Some(Held::Selected(held))) if held == selected => return true,
+            (Some(selected), _) => (Held::Selected(selected), (selected.start, selected.end)),
+            (None, Some(Held::Around(held))) if (held - position).0.abs() < HOLD_STEP.0 => {
+                return true;
+            }
+            (None, _) => (Held::Around(position), (position - HELD, position + HELD)),
+        };
+        let asked = self.view.hold(Some(range));
         if asked {
-            self.held = Some(position);
+            self.held = Some(wanted);
         }
         asked
     }
