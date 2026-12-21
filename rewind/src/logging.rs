@@ -10,10 +10,12 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
-/// Starts logging. `RUST_LOG` changes the level. Lines reach the file from a
+/// Starts logging, and has FFmpeg describe its errors. `RUST_LOG` changes the level. Lines reach the file from a
 /// background thread, so logging never holds up the capture. Keep the returned
 /// guard until the program ends, or the last lines are lost.
 pub fn start() -> anyhow::Result<WorkerGuard> {
+    // Without this, every error from FFmpeg is an empty text.
+    ffmpeg_next::init()?;
     let folder = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
     let folder = PathBuf::from(folder).join("rewind").join("logs");
     let file = RollingFileAppender::builder()
