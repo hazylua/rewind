@@ -70,6 +70,11 @@ impl Session {
         }
     }
 
+    /// For whoever changes something without the window.
+    pub fn changes(&self) -> &Sender<Change> {
+        &self.recorder.changes
+    }
+
     pub fn set_visible(&mut self, visible: bool) {
         if visible != self.visible {
             self.visible = visible;
