@@ -403,8 +403,22 @@ Budget, hidden beside Path of Exile 2 at 1080p on a 144 Hz monitor:
 | No lost frames | 12 of 46,728 in one stall, 0 of 81,256 in the longer run. Both before the ring could grow; forced stalls of 140 ms lose none now |
 | Textures without a CPU copy | yes |
 | Steps under 16 ms, 150 ms at worst | median 1.4 ms, longest 25 ms |
-| Game frame times within 1 ms | not measured, needs PresentMon |
+| Game frame times within 1 ms | median the same, slowest 1% not worse, see below |
 | 1440p | not measured, no such monitor here |
+
+Frame times of Path of Exile 2, measured with PresentMon 2.6.1 in four runs of 45 s
+without rewind and four with it hidden, taking turns. The character stood still in a
+town. Ranges are over the four runs:
+
+| | Without rewind | With rewind |
+|---|---|---|
+| Median | 8.91 to 8.97 ms | 8.90 to 8.94 ms |
+| 99th percentile | 19.1 to 19.7 ms | 17.6 to 17.9 ms |
+| Longest | 24.2 to 26.4 ms | 23.7 to 25.7 ms |
+| GPU busy per frame | 8.66 to 8.68 ms | 8.93 to 8.95 ms |
+
+The GPU has about 0.3 ms more to do per frame, which didn't make frames slower here.
+Why the 99th percentile is lower with rewind isn't known.
 
 ## Milestone 9 decisions
 
