@@ -5,6 +5,9 @@ mod encoding;
 mod folder;
 mod follower;
 mod keeper;
+#[cfg(test)]
+pub mod test_segments;
+mod view;
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -23,10 +26,13 @@ use crate::capture::{self, CaptureCounters};
 use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
+#[cfg(test)]
+pub use clip::StreamFormats;
 use encoding::{EncodeCounters, Links, SegmentEncoder};
-use folder::BufferFolder;
+pub use folder::BufferFolder;
 use follower::WindowFollower;
 use keeper::{Keeper, Kept, Message};
+pub use view::{BufferView, Recording, Segments, Source, Status};
 
 /// How often to check that the window is still open and whether to stop.
 const CHECK: Duration = Duration::from_millis(250);
@@ -51,12 +57,13 @@ pub struct Report {
 
 /// Fills the buffer from the window whose title contains `window` until something
 /// arrives on `stop`, or for `duration`. The save hotkey works meanwhile, through
-/// this thread's window messages.
+/// this thread's window messages. `view` shows how it goes.
 pub fn run(
     settings: &Settings,
     window: &str,
     duration: Option<Duration>,
     stop: &Receiver<()>,
+    view: &Arc<BufferView>,
 ) -> anyhow::Result<Report> {
     let (title, window) = capture::find_window(window)?;
     if !capture::is_showing(window) {
@@ -80,19 +87,23 @@ pub fn run(
         counters: Arc::clone(&encoded),
     };
     let encoder = SegmentEncoder::new(&gpu, format, settings, links)?;
+    let formats = encoder.stream_formats();
+    let source = Source { folder: Arc::clone(&folder), formats: formats.clone() };
+    view.start(title.clone(), source, messages.clone());
     let video_size = encoded_size(format.size, settings.output_scale);
     let keeper = Keeper {
         ring: Ring::new(seconds(settings.buffer_seconds), settings.max_disk_bytes(video_size)),
         folder,
-        formats: encoder.stream_formats(),
+        formats,
         clips_folder,
         clip_length: seconds(settings.hotkey_save_seconds),
         title: title.clone(),
         cut_requested,
+        view: Arc::clone(view),
         sender: messages.clone(),
         receiver: inbox,
     };
-    let _hotkey = register_hotkey(settings, messages.clone());
+    let _hotkey = register_hotkey(settings, messages.clone(), view);
 
     // The encoder is open before the capture starts. Opening can take longer than
     // the texture ring covers, and the first frames would be lost.
@@ -112,6 +123,7 @@ pub fn run(
         let left = end.map_or(CHECK, |end| end.saturating_duration_since(Instant::now()));
         capture::handle_messages(CHECK.min(left));
         follower.check();
+        view.set_recording(follower.recording());
     }
 
     // In the order the frames travel, so that nothing is left behind.
@@ -138,7 +150,11 @@ pub fn run(
 }
 
 /// The buffer works without the hotkey, so a failure is only reported.
-fn register_hotkey(settings: &Settings, messages: Sender<Message>) -> Option<Hotkey> {
+fn register_hotkey(
+    settings: &Settings,
+    messages: Sender<Message>,
+    view: &BufferView,
+) -> Option<Hotkey> {
     let save = move || {
         // Never waits: this runs on the thread that handles window messages.
         if messages.try_send(Message::SaveClip).is_err() {
@@ -147,7 +163,10 @@ fn register_hotkey(settings: &Settings, messages: Sender<Message>) -> Option<Hot
     };
     hotkeys::register(&settings.save_hotkey, save)
         .inspect(|_| tracing::info!(keys = settings.save_hotkey, "the save hotkey is ready"))
-        .inspect_err(|error| tracing::error!("{error}. Clips can't be saved"))
+        .inspect_err(|error| {
+            tracing::error!("{error}. Clips can't be saved with it");
+            view.add_problem(format!("{error}. Clips can't be saved with it."));
+        })
         .ok()
 }
 

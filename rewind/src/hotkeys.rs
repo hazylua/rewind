@@ -1,10 +1,10 @@
 //! The global hotkey that saves a clip.
 
 use global_hotkey::hotkey::HotKey;
-use global_hotkey::{GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
+use global_hotkey::{Error, GlobalHotKeyEvent, GlobalHotKeyManager, HotKeyState};
 
 #[derive(Debug, thiserror::Error)]
-#[error("the hotkey {keys} can't be used: {source}")]
+#[error("The hotkey {keys} can't be used: {source}")]
 pub struct HotkeyError {
     keys: String,
     source: Box<dyn std::error::Error + Send + Sync>,
@@ -25,7 +25,10 @@ pub fn register(
     let failed = |source| HotkeyError { keys: keys.to_owned(), source };
     let hotkey: HotKey = keys.parse().map_err(|error| failed(Box::new(error)))?;
     let manager = GlobalHotKeyManager::new().map_err(|error| failed(Box::new(error)))?;
-    manager.register(hotkey).map_err(|error| failed(Box::new(error)))?;
+    manager.register(hotkey).map_err(|error| match error {
+        Error::AlreadyRegistered(_) => failed("another program uses it".into()),
+        error => failed(Box::new(error)),
+    })?;
     GlobalHotKeyEvent::set_event_handler(Some(move |event: GlobalHotKeyEvent| {
         if event.id() == hotkey.id() && event.state() == HotKeyState::Pressed {
             on_press();

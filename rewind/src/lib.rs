@@ -1,5 +1,6 @@
 //! The recorder behind the `rewind` app and its test tools.
 
+pub mod app;
 pub mod buffer;
 pub mod capture;
 pub mod command_line;
@@ -10,3 +11,4 @@ pub mod frame_check;
 pub mod hotkeys;
 pub mod logging;
 pub mod recording;
+pub mod review;

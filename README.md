@@ -22,12 +22,23 @@ target\release\rewind list
 target\release\rewind run --window "part of the title"
 ```
 
-This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. There is no sound yet. Press Enter in the terminal to stop.
+This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. There is no sound yet. A window shows the buffer. To stop, use its Stop and quit button or press Enter in the terminal.
 
 - **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
 - While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
 - Starting again empties the buffer. Saved clips stay.
 - The buffer takes at most twice its estimated size on disk: about 2.3 GB for five minutes of 1080p at high quality.
+
+In the window:
+
+- Click or drag on the timeline to go to a moment. Dragging shows the nearest keyframe, letting go the exact frame.
+- The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
+- Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Backwards and above 2x, only keyframes are shown for now.
+- **Live** follows the newest frames, about two to four seconds behind the game.
+- What you are looking at, and 30 seconds on either side, isn't deleted until you move on or minimise the window.
+- Closing the window minimises it, and recording goes on. Minimised, it uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
+
+`--no-window` records without the window.
 
 These settings are for the buffer: `buffer_seconds`, `hotkey_save_seconds`, `save_hotkey`, `buffer_folder`, `clips_folder` and `max_disk_gb`. See below for the settings file.
 

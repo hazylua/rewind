@@ -16,6 +16,7 @@ use rewind_core::time::Ticks;
 
 use super::clip::{self, Clip, ClipError, Part, StreamFormats};
 use super::folder::BufferFolder;
+use super::view::BufferView;
 
 pub enum Message {
     /// A segment is completely written, but still has its unfinished name.
@@ -23,6 +24,8 @@ pub enum Message {
     /// Everything recorded before the last request to cut is in closed segments.
     UpToDate,
     SaveClip,
+    /// Keep what is being looked at, instead of the range before.
+    Hold(Option<(Ticks, Ticks)>),
     ClipFinished(Lease, Result<PathBuf, ClipError>),
     Stop,
 }
@@ -31,6 +34,9 @@ pub enum Message {
 const RETRY: Duration = Duration::from_secs(1);
 /// How long a save waits for the newest frames before it does without them.
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
+
+const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part of what \
+    you were looking at was deleted.";
 
 pub struct Keeper {
     pub ring: Ring,
@@ -41,6 +47,7 @@ pub struct Keeper {
     /// Names the clips.
     pub title: String,
     pub cut_requested: Arc<AtomicBool>,
+    pub view: Arc<BufferView>,
     pub sender: Sender<Message>,
     pub receiver: Receiver<Message>,
 }
@@ -60,6 +67,8 @@ struct Work {
     /// When to save even without the newest frames.
     save_by: Option<Instant>,
     saving: usize,
+    /// On what the window shows.
+    held: Option<Lease>,
     clips: Vec<PathBuf>,
     /// Segments whose files couldn't be deleted yet.
     undeleted: BTreeSet<SegmentId>,
@@ -79,6 +88,7 @@ impl Keeper {
                 Ok(Message::Closed(id, index)) => self.add(id, index, &mut work)?,
                 Ok(Message::UpToDate) => self.save_requested_clip(&mut work)?,
                 Ok(Message::SaveClip) => self.request_clip(&mut work),
+                Ok(Message::Hold(range)) => self.hold(range, &mut work),
                 Ok(Message::ClipFinished(lease, result)) => {
                     self.finish_clip(lease, result, &mut work);
                 }
@@ -111,7 +121,9 @@ impl Keeper {
         let (frames, seconds) = (index.frames.len(), index.duration().as_millis_f64() / 1000.0);
         let repeats = index.frames.iter().filter(|frame| frame.repeat).count();
         tracing::debug!(id, bytes, seconds, frames, repeats, audio = ?index.audio, "new segment");
-        let evicted = self.ring.push(Segment { id, index, bytes });
+        let segment = Segment { id, index, bytes };
+        self.view.add_segment(Arc::new(segment.clone()));
+        let evicted = self.ring.push(segment);
         self.delete(evicted, work);
         Ok(())
     }
@@ -121,7 +133,9 @@ impl Keeper {
         while let Some(evicted) = waiting.pop() {
             if evicted.took_pinned {
                 tracing::warn!("the disk limit was reached, so the oldest pinned part was deleted");
+                self.view.add_problem(DISK_LIMIT.to_owned());
             }
+            self.view.remove_segments(&evicted.segments);
             for id in evicted.segments {
                 if self.try_delete(id) {
                     self.ring.deleted(id);
@@ -155,6 +169,15 @@ impl Keeper {
         }
     }
 
+    /// The new lease comes first, so that nothing both ranges share is lost.
+    fn hold(&mut self, range: Option<(Ticks, Ticks)>, work: &mut Work) {
+        let lease = range.map(|(from, to)| self.ring.lease(from, to));
+        if let Some(before) = std::mem::replace(&mut work.held, lease) {
+            let evicted = self.ring.release(before);
+            self.delete(evicted, work);
+        }
+    }
+
     /// Asks for the newest frames first. Pressing the key again before they arrive
     /// changes nothing.
     fn request_clip(&self, work: &mut Work) {
@@ -174,6 +197,7 @@ impl Keeper {
         let to = self.ring.segments().next_back().map_or(Ticks(0), |newest| newest.index.end);
         let Some(range) = snap_outward(self.ring.segments(), to - self.clip_length, to) else {
             tracing::warn!("there is nothing to save yet");
+            self.view.set_clip(Err("there is nothing to save yet".to_owned()));
             return Ok(());
         };
         let parts = range.parts.into_iter().filter_map(|part| {
@@ -204,9 +228,13 @@ impl Keeper {
         match result {
             Ok(path) => {
                 tracing::info!(path = %path.display(), "saved a clip");
+                self.view.set_clip(Ok(path.clone()));
                 work.clips.push(path);
             }
-            Err(error) => tracing::error!(%error, "couldn't save the clip"),
+            Err(error) => {
+                tracing::error!(%error, "couldn't save the clip");
+                self.view.set_clip(Err(error.to_string()));
+            }
         }
         let evicted = self.ring.release(lease);
         self.delete(evicted, work);

@@ -1,0 +1,17 @@
+[package]
+name = "self-egui"
+description = "SELF, hazylua's design system, for egui"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "PolyForm-Noncommercial-1.0.0 AND OFL-1.1"
+publish = false
+
+[dependencies]
+egui = { version = "0.38.1", default-features = false }
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+unwrap_used = "deny"

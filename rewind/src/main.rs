@@ -5,7 +5,7 @@ use rewind::{capture, command_line, logging};
 
 const USAGE: &str = "\
 rewind list
-rewind run --window <title or part of it> [--seconds <until it stops>] [--config <file.toml>]
+rewind run --window <title or part of it> [--seconds <until it stops>] [--config <file.toml>] [--no-window]
 rewind record --window <title or part of it> --out <file.mp4> [--seconds 60] [--config <file.toml>]";
 
 fn main() -> anyhow::Result<()> {

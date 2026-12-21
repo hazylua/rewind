@@ -1,15 +1,17 @@
 //! Command-line options shared by the app and the zero-copy test.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Duration;
 use std::{io, thread};
 
 use anyhow::{Context, bail, ensure};
-use crossbeam_channel::{Receiver, bounded};
+use crossbeam_channel::{Receiver, Sender, bounded};
 use rewind_core::settings::Settings;
 
+use crate::buffer::BufferView;
 use crate::recording::{Report, Request, record};
-use crate::{buffer, config};
+use crate::{app, buffer, config};
 
 #[derive(Debug, PartialEq, Eq)]
 struct Options {
@@ -17,6 +19,7 @@ struct Options {
     output: Option<PathBuf>,
     seconds: Option<u64>,
     config: Option<PathBuf>,
+    no_window: bool,
 }
 
 /// Runs a recording described by command-line options and prints the result.
@@ -45,21 +48,29 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
     let settings = load_settings(options.config)?;
     let duration = options.seconds.map(Duration::from_secs);
     println!("Press Enter in this window to stop.");
-    let report = buffer::run(&settings, &options.window, duration, &enter_pressed()?)?;
+    let (stop, stopped) = enter_pressed()?;
+    let report = if options.no_window {
+        let view = Arc::new(BufferView::new(|| {}));
+        buffer::run(&settings, &options.window, duration, &stopped, &view)?
+    } else {
+        app::run(&settings, &options.window, duration, (stop, stopped))?
+    };
     print_buffer_report(&report);
     Ok(())
 }
 
-/// Receives once Enter is pressed. Stays silent without a terminal to press it in.
-fn enter_pressed() -> io::Result<Receiver<()>> {
-    let (pressed, receiver) = bounded(1);
+/// Receives once Enter is pressed, or something is sent. Stays silent without a
+/// terminal to press Enter in.
+fn enter_pressed() -> io::Result<(Sender<()>, Receiver<()>)> {
+    let (sender, receiver) = bounded(1);
+    let pressed = sender.clone();
     thread::Builder::new().name("terminal".to_owned()).spawn(move || {
         if io::stdin().read_line(&mut String::new()).is_ok_and(|bytes| bytes > 0) {
             // Fails if the recording has ended by itself.
             let _delivered = pressed.send(());
         }
     })?;
-    Ok(receiver)
+    Ok((sender, receiver))
 }
 
 fn print_buffer_report(report: &buffer::Report) {
@@ -98,6 +109,7 @@ fn print_report(report: &Report, request: &Request) {
 
 fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {
     let (mut window, mut output, mut seconds, mut config) = (None, None, None, None);
+    let mut no_window = false;
     while let Some(name) = options.next() {
         let mut value = || options.next().with_context(|| format!("{name} needs a value"));
         match name.as_str() {
@@ -110,6 +122,7 @@ fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {
                     number.with_context(|| format!("--seconds {text} isn't a positive number"))?,
                 );
             }
+            "--no-window" => no_window = true,
             "--config" => config = Some(PathBuf::from(value()?)),
             _ => bail!("unknown option {name}"),
         }
@@ -119,6 +132,7 @@ fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {
         output,
         seconds,
         config,
+        no_window,
     })
 }
 
@@ -132,14 +146,15 @@ mod tests {
 
     #[test]
     fn reads_options_in_any_order() {
-        let options = parse_text("--out a.mp4 --seconds 10 --window game").unwrap();
+        let options = parse_text("--out a.mp4 --no-window --seconds 10 --window game").unwrap();
         assert_eq!(
             options,
             Options {
                 window: "game".to_owned(),
                 output: Some(PathBuf::from("a.mp4")),
                 seconds: Some(10),
-                config: None
+                config: None,
+                no_window: true,
             }
         );
     }

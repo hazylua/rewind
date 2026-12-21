@@ -1,3 +1,5 @@
+mod decode;
+
 use std::ptr::NonNull;
 
 use ffmpeg_next::codec::encoder;
@@ -8,6 +10,8 @@ use windows::Win32::Graphics::Direct3D11::{
     D3D11_BIND_RENDER_TARGET, D3D11_RESOURCE_MISC_SHARED, ID3D11Texture2D,
 };
 use windows::core::Interface;
+
+pub use decode::{Scaler, open_known};
 
 use super::d3d::Gpu;
 
