@@ -48,6 +48,7 @@ fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
         frame.number = number - 1;
     }
     let part = |segment: &Segment| Part {
+        id: segment.id,
         file: buffer.join(format!("segment-{:08}.ts", segment.id)),
         index: segment.index.clone(),
         frames: 0..segment.index.frames.len(),
@@ -57,6 +58,7 @@ fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
         end: segments[segments.len() - 1].index.end,
         parts: segments.iter().map(part).collect(),
         formats,
+        lead: None,
     };
     (save_clip(&clip, &folder.0.join("clips"), "test").unwrap(), segments)
 }

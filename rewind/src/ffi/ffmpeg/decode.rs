@@ -119,6 +119,12 @@ impl Scaler {
         Self::new(from, Shape { format: format::Pixel::YUV420P, size: to }, threads)
     }
 
+    /// To what the encoders take, with the same size and colors.
+    pub fn to_nv12(from: &frame::Video) -> Result<Self, Error> {
+        let size = Shape::of(from).size;
+        Self::new(from, Shape { format: format::Pixel::NV12, size }, 1)
+    }
+
     fn new(from: &frame::Video, to: Shape, threads: u32) -> Result<Self, Error> {
         let from = Shape::of(from);
         let length = |length: u32| i32::try_from(length).map_err(|_| Error::InvalidData);

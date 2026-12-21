@@ -26,12 +26,14 @@ use crate::capture::{self, CaptureCounters};
 use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
+use clip::Encoding;
 #[cfg(test)]
 pub use clip::{Clip, Part, save as save_clip};
 pub use clip::{REPEATS_TAG, StreamFormats, name as clip_name};
 use encoding::{EncodeCounters, Links, SegmentEncoder};
 pub use folder::BufferFolder;
 use follower::WindowFollower;
+pub use keeper::Cut;
 pub(crate) use keeper::Message;
 use keeper::{Keeper, Kept, Limits};
 pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status};
@@ -129,6 +131,14 @@ pub fn run(
         recovered,
         folder,
         formats,
+        encoding: Encoding {
+            kind: in_use.kind,
+            format: VideoFormat {
+                size: encoded_size(format.size, settings.output_scale),
+                ..format
+            },
+            settings: settings.clone(),
+        },
         limits,
         title: title.clone(),
         cut_requested,

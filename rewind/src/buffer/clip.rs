@@ -1,4 +1,7 @@
-//! Copies part of the buffer into an MP4 file without encoding it again.
+//! Copies part of the buffer into an MP4 file. Only an exact cut encodes again what
+//! can't be copied.
+
+mod transcode;
 
 use std::fs;
 use std::ops::Range;
@@ -9,7 +12,9 @@ use ffmpeg_next::{Dictionary, Packet, Rational, format, media};
 use rewind_core::audio_map::{PACKET_SAMPLES, SAMPLE_RATE, sample_at, sample_time};
 use rewind_core::index::SegmentIndex;
 use rewind_core::repeats;
+use rewind_core::ring::SegmentId;
 use rewind_core::time::Ticks;
+pub use transcode::{Encoding, Lead};
 use windows::Globalization::Calendar;
 use windows::core::h;
 
@@ -29,6 +34,8 @@ pub enum ClipError {
     Ffmpeg(#[from] ffmpeg_next::Error),
     #[error("{path} has {found} frames, but {expected} were recorded")]
     Damaged { path: PathBuf, found: usize, expected: usize },
+    #[error("the encoder lost a frame or changed the order")]
+    Order,
 }
 
 /// The formats of the two streams, the same in every segment.
@@ -50,9 +57,12 @@ pub struct Clip {
     pub end: Ticks,
     pub parts: Vec<Part>,
     pub formats: StreamFormats,
+    /// What comes before the parts and has to be encoded again.
+    pub lead: Option<Lead>,
 }
 
 pub struct Part {
+    pub id: SegmentId,
     pub file: PathBuf,
     pub index: SegmentIndex,
     /// The frames to copy, as positions in `index.frames`.
@@ -65,7 +75,7 @@ pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipErro
     fs::create_dir_all(folder)
         .map_err(|source| ClipError::File { path: folder.to_owned(), source })?;
     let path = unused_path(folder, &name(title));
-    save_as(clip, &path).map(|()| path)
+    save_as(clip, &path, |_| {}).map(|()| path)
 }
 
 /// What a clip is called: `title` and the current time.
@@ -80,10 +90,11 @@ pub fn name(title: &str) -> String {
     }
 }
 
-/// Writes the clip to `path`, instead of a file that is already there.
-pub fn save_as(clip: &Clip, path: &Path) -> Result<(), ClipError> {
+/// Writes the clip to `path`, instead of a file that is already there. `progress` is
+/// told how much is encoded, from 0 to 1, if anything has to be.
+pub fn save_as(clip: &Clip, path: &Path, progress: impl Fn(f32)) -> Result<(), ClipError> {
     let unfinished = path.with_extension("mp4.part");
-    let written = write(clip, &unfinished).and_then(|()| {
+    let written = write(clip, &unfinished, &progress).and_then(|()| {
         fs::rename(&unfinished, path)
             .map_err(|source| ClipError::File { path: path.to_owned(), source })
     });
@@ -95,11 +106,17 @@ pub fn save_as(clip: &Clip, path: &Path) -> Result<(), ClipError> {
     written
 }
 
-fn write(clip: &Clip, path: &Path) -> Result<(), ClipError> {
-    let mut writer = ClipWriter::create(path, clip)?;
-    for part in &clip.parts {
-        writer.copy(part)?;
-    }
+fn write(clip: &Clip, path: &Path, progress: &dyn Fn(f32)) -> Result<(), ClipError> {
+    let mut writer = match &clip.lead {
+        None => {
+            let mut writer = ClipWriter::create(path, clip, &clip.formats.video)?;
+            for part in &clip.parts {
+                writer.copy(part, true)?;
+            }
+            writer
+        }
+        Some(lead) => transcode::write(clip, lead, path, progress)?,
+    };
     Ok(writer.output.write_trailer()?)
 }
 
@@ -112,17 +129,19 @@ struct ClipWriter {
 }
 
 impl ClipWriter {
-    fn create(path: &Path, clip: &Clip) -> Result<Self, ffmpeg_next::Error> {
+    fn create(path: &Path, clip: &Clip, video: &Parameters) -> Result<Self, ffmpeg_next::Error> {
         let mut output = format::output_as(path, "mp4")?;
         let audio_time_base = Rational(1, SAMPLE_RATE as i32);
-        for (parameters, time_base) in
-            [(&clip.formats.video, TIME_BASE), (&clip.formats.audio, audio_time_base)]
+        for (parameters, time_base) in [(video, TIME_BASE), (&clip.formats.audio, audio_time_base)]
         {
             let mut stream = output.add_stream(parameters.id())?;
             stream.set_parameters(parameters.clone());
             stream.set_time_base(time_base);
         }
-        let frames = clip.parts.iter().flat_map(|part| &part.index.frames[part.frames.clone()]);
+        let lead =
+            clip.lead.iter().flat_map(|lead| &lead.segment.index.frames[lead.frames.clone()]);
+        let copied = clip.parts.iter().flat_map(|part| &part.index.frames[part.frames.clone()]);
+        let frames = lead.chain(copied);
         let repeats: Vec<bool> = frames.map(|frame| frame.repeat).collect();
         let mut metadata = Dictionary::new();
         metadata.set(REPEATS_TAG, &repeats::to_text(&repeats));
@@ -141,8 +160,8 @@ impl ClipWriter {
     }
 
     /// Copies a segment's packets. Their times come from the index, which is more
-    /// exact than the file.
-    fn copy(&mut self, part: &Part) -> Result<(), ClipError> {
+    /// exact than the file. Without `pictures` only the sound is copied.
+    fn copy(&mut self, part: &Part, pictures: bool) -> Result<(), ClipError> {
         let mut input = format::input(&part.file)?;
         let (mut video, mut audio) = (0, 0);
         let mut packet = Packet::empty();
@@ -155,7 +174,9 @@ impl ClipWriter {
             let medium = input.stream(packet.stream()).map(|stream| stream.parameters().medium());
             match medium {
                 Some(media::Type::Video) => {
-                    self.write_video(part, video, &mut packet)?;
+                    if pictures {
+                        self.write_video(part, video, &mut packet)?;
+                    }
                     video += 1;
                 }
                 Some(media::Type::Audio) => {
@@ -290,6 +311,7 @@ mod tests {
         let range =
             snap_outward(&segments, Ticks::from_millis(1200), Ticks::from_millis(4200)).unwrap();
         let part = |part: &rewind_core::snap::ClipPart| Part {
+            id: part.segment,
             file: folder.join(format!("segment-{:08}.ts", part.segment)),
             index: segments[part.segment as usize].index.clone(),
             frames: part.frames.clone(),
@@ -305,6 +327,7 @@ mod tests {
             end: range.end,
             parts: range.parts.iter().map(part).collect(),
             formats,
+            lead: None,
         };
         let path = save(&clip, &folder, "test").unwrap();
 

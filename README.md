@@ -22,11 +22,11 @@ target\release\rewind list
 target\release\rewind run --window "part of the title"
 ```
 
-This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. The game's sound is recorded with it. A window shows the buffer. To stop, use its Stop and quit button or press Enter in the terminal.
+This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. The game's sound is recorded with it. A window shows the buffer. To stop, use its Stop and quit button, the menu of the icon beside the clock, or Enter in the terminal.
 
 - **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
 - While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
-- Starting again empties the buffer. Saved clips stay.
+- Starting again goes on with the buffer that is there, also after a crash. The timeline shows a short gap in between, however long it was. If the last recording was of another program, or its format was different, its buffer is deleted. Saved clips stay.
 - The buffer takes at most twice its estimated size on disk: about 2.3 GB for five minutes of 1080p at high quality.
 
 In the window:
@@ -35,11 +35,11 @@ In the window:
 - The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
 - Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Above 2x only keyframes are shown.
 - `,` and `.` step one frame back and forward. Frames that only repeat the picture before them are skipped. Next to the frame's number and time is how long after the frame before it appeared.
-- I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose, without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked.
+- I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose. **Fast** copies it without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked. **Exact** saves exactly the frames you marked, and encodes the ones before the first keyframe again.
 - **Live** follows the newest frames, about two to four seconds behind the game.
 - **Clips** lists the MP4 files in the clips folder, also those from before. Choose one to play it and step through it with the same keys. A paused clip can be renamed, moved or deleted in Explorer while it's open.
 - What you are looking at, and 30 seconds on either side, isn't deleted until you move on, switch to the clips or minimise the window. If a part is marked, that part is kept instead.
-- Closing the window minimises it, and recording goes on. Minimised, it uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
+- Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
 
 `--no-window` records without the window.
 

@@ -102,10 +102,53 @@ impl PacketStream {
     }
 }
 
+/// Encodes frames that were recorded before, for a clip.
+pub struct FrameEncoder {
+    stream: PacketStream,
+}
+
+impl FrameEncoder {
+    /// `format` has the size that is encoded, not the one that was captured.
+    pub fn open(
+        kind: EncoderKind,
+        format: VideoFormat,
+        settings: &Settings,
+    ) -> Result<Self, ffmpeg_next::Error> {
+        let encoder = open_encoder(kind, format, settings, None)?;
+        Ok(Self { stream: PacketStream { encoder, finished: VecDeque::new() } })
+    }
+
+    pub fn parameters(&self) -> codec::Parameters {
+        codec::Parameters::from(&self.stream.encoder)
+    }
+
+    /// Queues an NV12 frame that has its time.
+    pub fn send(
+        &mut self,
+        mut frame: frame::Video,
+        keyframe: bool,
+    ) -> Result<(), ffmpeg_next::Error> {
+        frame.set_kind(if keyframe { picture::Type::I } else { picture::Type::None });
+        self.stream.send(&frame)
+    }
+
+    pub fn finish(&mut self) -> Result<(), ffmpeg_next::Error> {
+        self.stream.end()
+    }
+
+    pub fn receive(&mut self) -> Result<Option<Packet>, ffmpeg_next::Error> {
+        self.stream.receive()
+    }
+}
+
 enum FrameSource {
     Cpu(Nv12Readback),
     Gpu(HardwareFrames, SharedTextures),
 }
+
+/// Windows' software encoder doesn't open for 240 frames per second. It encodes that many
+/// if they come, because the rate is only a hint.
+const FASTEST_SOFTWARE: u32 = 120;
 
 /// How long to wait before asking a full encoder again.
 const POLL: Duration = Duration::from_micros(200);
@@ -242,7 +285,11 @@ fn start(
     hand_off: HandOff,
 ) -> Result<(PacketStream, FrameSource), EncodeError> {
     let frames = frame_source(gpu, converter, format.size, hand_off)?;
-    let encoder = open_encoder(kind, format, settings, &frames)?;
+    let pool = match &frames {
+        FrameSource::Cpu(_) => None,
+        FrameSource::Gpu(pool, _) => Some(pool),
+    };
+    let encoder = open_encoder(kind, format, settings, pool)?;
     Ok((PacketStream { encoder, finished: VecDeque::new() }, frames))
 }
 
@@ -264,7 +311,7 @@ fn open_encoder(
     kind: EncoderKind,
     format: VideoFormat,
     settings: &Settings,
-    frames: &FrameSource,
+    pool: Option<&HardwareFrames>,
 ) -> Result<encoder::video::Encoder, ffmpeg_next::Error> {
     let codec = encoder::find_by_name(kind.ffmpeg_name(settings.codec))
         .ok_or(ffmpeg_next::Error::EncoderNotFound)?;
@@ -273,7 +320,11 @@ fn open_encoder(
     video.set_height(format.size.height);
     video.set_format(format::Pixel::NV12);
     video.set_time_base(TIME_BASE);
-    video.set_frame_rate(Some(Rational(format.refresh_rate as i32, 1)));
+    let rate = match kind {
+        EncoderKind::MediaFoundation => format.refresh_rate.min(FASTEST_SOFTWARE),
+        _ => format.refresh_rate,
+    };
+    video.set_frame_rate(Some(Rational(rate as i32, 1)));
     // Keyframes are requested by time. A long group size keeps the encoder from
     // adding its own in between.
     video.set_gop(format.refresh_rate * 10);
@@ -293,7 +344,7 @@ fn open_encoder(
         video.set_bit_rate(limit);
         video.set_max_bit_rate(limit);
     }
-    if let FrameSource::Gpu(pool, _) = frames {
+    if let Some(pool) = pool {
         pool.attach(&mut video)?;
     }
 
@@ -315,4 +366,19 @@ fn to_frame(size: Size, planes: &Nv12Planes) -> frame::Video {
         }
     }
     frame
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_software_encoder_opens_for_fast_monitors() {
+        for refresh_rate in [30, 144, 240, 500] {
+            let format = VideoFormat { size: Size { width: 1920, height: 1080 }, refresh_rate };
+            let encoder =
+                FrameEncoder::open(EncoderKind::MediaFoundation, format, &Settings::default());
+            assert!(encoder.is_ok(), "{refresh_rate}");
+        }
+    }
 }

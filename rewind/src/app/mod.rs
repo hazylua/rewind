@@ -21,8 +21,8 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, notice,
-    sidebar, work_area,
+    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, meter,
+    notice, sidebar, work_area,
 };
 
 use crate::audio::Heard;
@@ -568,6 +568,11 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
     ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
     if status.heard == Some(Heard::Everything) {
         ui.label("Sound of all programs");
+    }
+    if let Some(progress) = status.progress {
+        ui.label("Exporting");
+        meter(ui, progress);
+        return;
     }
     match &status.clip {
         Some(Ok(path)) => {

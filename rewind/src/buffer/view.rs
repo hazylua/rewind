@@ -11,7 +11,7 @@ use rewind_core::time::Ticks;
 
 use super::clip::StreamFormats;
 use super::folder::BufferFolder;
-use super::keeper::Message;
+use super::keeper::{Cut, Message};
 use crate::audio::Heard;
 use crate::encode::{EncoderKind, HandOff, TIME_BASE};
 
@@ -79,6 +79,8 @@ pub struct Status {
     pub recording: Recording,
     /// The clip saved last, or why saving it failed.
     pub clip: Option<Result<PathBuf, String>>,
+    /// How much of a clip is encoded, from 0 to 1, while that goes on.
+    pub progress: Option<f32>,
     /// How saving the whole buffer ended, if that was asked for.
     pub saved_buffer: Option<Result<PathBuf, String>>,
     /// The size of the window's picture, once that is known.
@@ -174,10 +176,10 @@ impl BufferView {
         self.request(Message::SaveBuffer)
     }
 
-    /// Saves what was recorded in `range` to `path`, from keyframe to keyframe.
+    /// Saves what was recorded in `range` to `path`.
     /// Returns whether the buffer thread could take the request.
-    pub fn export(&self, range: (Ticks, Ticks), path: PathBuf) -> bool {
-        self.request(Message::Export(range, path))
+    pub fn export(&self, range: (Ticks, Ticks), cut: Cut, path: PathBuf) -> bool {
+        self.request(Message::Export(range, cut, path))
     }
 
     /// Keeps the segments in `range` while they are being looked at, instead of the
@@ -198,6 +200,10 @@ impl BufferView {
         if let Some(problem) = problem {
             self.add_problem(problem);
         }
+    }
+
+    pub(super) fn set_progress(&self, progress: Option<f32>) {
+        self.change(|state| state.status.progress = progress);
     }
 
     pub(super) fn set_captured(&self, size: Size) {
