@@ -36,8 +36,7 @@ use clips::Clips;
 use instance::Instance;
 use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
-use tray::Requests;
-use tray_icon::TrayIcon;
+use tray::{Requests, Tray};
 
 const NAME: &str = "rewind";
 
@@ -79,11 +78,11 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             return Ok(None);
         }
     }
-    let tray = tray::show(&requests)
+    let mut tray = tray::show(&requests)
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
     let chooser = Chooser::new(&folder);
-    if let (First::Wait, Some(tray), Some(instance)) = (&first, &tray, &instance) {
+    if let (First::Wait, Some(tray), Some(instance)) = (&first, &mut tray, &instance) {
         match wait(&chooser, tray, &requests, instance, &stop) {
             Waited::Found => {
                 wanted = chooser.last().cloned().map(Wanted::Program);
@@ -178,7 +177,7 @@ enum Waited {
 
 fn wait(
     chooser: &Chooser,
-    tray: &TrayIcon,
+    tray: &mut Tray,
     requests: &Requests,
     instance: &Instance,
     stop: &Receiver<()>,
@@ -187,13 +186,14 @@ fn wait(
         Some(last) => message!("tray.waitsFor", title = last.title),
         None => message!("tray.chooseWhatToRecord").to_owned(),
     };
-    if let Err(error) = tray.set_tooltip(Some(&text)) {
+    if let Err(error) = tray.set_tooltip(&text) {
         tracing::warn!(%error, "the icon can't say what rewind waits for");
     }
     tracing::info!("{text}");
     let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
     let waited = loop {
         capture::handle_messages(Duration::from_millis(250));
+        tray.follow_taskbar();
         if requests.quit() || stop.try_recv().is_ok() || instance.take_end() {
             break Waited::Quit;
         }
@@ -211,7 +211,7 @@ fn wait(
             break Waited::Found;
         }
     };
-    if let Err(error) = tray.set_tooltip(Some("rewind")) {
+    if let Err(error) = tray.set_tooltip("rewind") {
         tracing::warn!(%error, "the icon still says that rewind waits");
     }
     waited
@@ -225,7 +225,7 @@ enum Page {
 }
 
 struct App {
-    tray: Option<TrayIcon>,
+    tray: Option<Tray>,
     requests: Arc<Requests>,
     instance: Option<Instance>,
     hidden: bool,
@@ -298,6 +298,9 @@ enum Decision {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(tray) = &mut self.tray {
+            tray.follow_taskbar();
+        }
         self.renew(ctx);
         let recording = self.session.as_ref().map(|session| session.view.status().recording);
         let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));

@@ -7,6 +7,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::buffer::{BufferView, Change};
+use crate::ffi::shell;
 use crate::messages::message;
 
 const OPEN: &str = "open";
@@ -71,16 +72,17 @@ impl Requests {
     }
 }
 
-pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
+pub fn show(requests: &Arc<Requests>) -> anyhow::Result<Tray> {
     let menu = Menu::with_items(&[
         &MenuItem::with_id(OPEN, message!("tray.open"), true, None),
         &MenuItem::with_id(SAVE, message!("tray.saveClip"), true, None),
         &PredefinedMenuItem::separator(),
         &MenuItem::with_id(QUIT, message!("app.stopAndQuit"), true, None),
     ])?;
+    let look = TrayLook::now();
     let icon = TrayIconBuilder::new()
         .with_tooltip("rewind")
-        .with_icon(Icon::from_rgba(TRAY_ICON.to_vec(), TRAY_SIZE, TRAY_SIZE)?)
+        .with_icon(tray_icon(look)?)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()?;
@@ -103,15 +105,76 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
             on_click.handle(OPEN);
         }
     }));
-    Ok(icon)
+    Ok(Tray { icon, look })
 }
 
 pub fn window_icon() -> IconData {
     IconData { rgba: WINDOW_ICON.to_vec(), width: WINDOW_SIZE, height: WINDOW_SIZE }
 }
 
-const TRAY_SIZE: u32 = 32;
-const TRAY_ICON: &[u8] = include_bytes!("../../assets/icon/icon-32.rgba");
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct TrayLook {
+    is_light: bool,
+    size: u32,
+}
+
+impl TrayLook {
+    fn now() -> Self {
+        Self { is_light: shell::is_taskbar_light(), size: shell::small_icon_size() }
+    }
+}
+
+pub struct Tray {
+    icon: TrayIcon,
+    look: TrayLook,
+}
+
+impl Tray {
+    pub fn set_tooltip(&self, text: &str) -> tray_icon::Result<()> {
+        self.icon.set_tooltip(Some(text))
+    }
+
+    pub fn follow_taskbar(&mut self) {
+        let look = TrayLook::now();
+        if look == self.look {
+            return;
+        }
+        self.look = look;
+        match tray_icon(look) {
+            Ok(icon) => {
+                if let Err(error) = self.icon.set_icon(Some(icon)) {
+                    tracing::warn!(%error, "can't change the icon beside the clock");
+                }
+            }
+            Err(error) => tracing::warn!(%error, "can't draw the icon beside the clock"),
+        }
+    }
+}
+
+fn tray_icon(look: TrayLook) -> Result<Icon, tray_icon::BadIcon> {
+    let (size, pixels) = tray_pixels(look);
+    Icon::from_rgba(pixels.to_vec(), size, size)
+}
+
+fn tray_pixels(look: TrayLook) -> (u32, &'static [u8]) {
+    let drawings = if look.is_light { &INK } else { &CREAM };
+    let fits = drawings.iter().find(|(size, _)| *size >= look.size);
+    let &(size, pixels) = fits.unwrap_or(&drawings[drawings.len() - 1]);
+    (size, pixels)
+}
+
+const CREAM: [(u32, &[u8]); 4] = [
+    (16, include_bytes!("../../assets/icon/tray-cream-16.rgba")),
+    (20, include_bytes!("../../assets/icon/tray-cream-20.rgba")),
+    (24, include_bytes!("../../assets/icon/tray-cream-24.rgba")),
+    (32, include_bytes!("../../assets/icon/tray-cream-32.rgba")),
+];
+const INK: [(u32, &[u8]); 4] = [
+    (16, include_bytes!("../../assets/icon/tray-ink-16.rgba")),
+    (20, include_bytes!("../../assets/icon/tray-ink-20.rgba")),
+    (24, include_bytes!("../../assets/icon/tray-ink-24.rgba")),
+    (32, include_bytes!("../../assets/icon/tray-ink-32.rgba")),
+];
 const WINDOW_SIZE: u32 = 64;
 const WINDOW_ICON: &[u8] = include_bytes!("../../assets/icon/icon-64.rgba");
 
@@ -120,11 +183,24 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_icons_hold_one_rgba_pixel_per_point() {
-        assert_eq!(TRAY_ICON.len(), (TRAY_SIZE * TRAY_SIZE * 4) as usize);
+    fn every_icon_holds_one_rgba_pixel_per_point() {
         assert_eq!(WINDOW_ICON.len(), (WINDOW_SIZE * WINDOW_SIZE * 4) as usize);
-        assert!(TRAY_ICON.chunks(4).any(|pixel| pixel[3] == 0));
-        assert!(TRAY_ICON.chunks(4).any(|pixel| pixel[3] == 255));
+        for (size, pixels) in CREAM.iter().chain(&INK) {
+            assert_eq!(pixels.len(), (size * size * 4) as usize);
+            assert!(pixels.chunks(4).any(|pixel| pixel[3] == 0));
+        }
+    }
+
+    #[test]
+    fn the_tray_takes_the_smallest_drawing_that_fills_it() {
+        let dark = |size| tray_pixels(TrayLook { is_light: false, size });
+        let light = |size| tray_pixels(TrayLook { is_light: true, size });
+        assert_eq!(dark(16), (16, CREAM[0].1));
+        assert_eq!(dark(18).0, 20);
+        assert_eq!(dark(24), (24, CREAM[2].1));
+        assert_eq!(dark(40).0, 32);
+        assert_eq!(dark(0).0, 16);
+        assert_eq!(light(20), (20, INK[1].1));
     }
 
     #[test]
