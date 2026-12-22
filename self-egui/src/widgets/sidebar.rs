@@ -1,49 +1,148 @@
-use egui::{Align2, Area, Frame, Id, Margin, Modal, Order, Panel, Stroke, Ui, UiKind, vec2};
+use egui::{
+    Align, Align2, Area, Frame, Id, Layout, Margin, Modal, Order, Panel, Sense, Stroke, Ui,
+    UiBuilder, UiKind, vec2,
+};
 
-use super::{Button, Variant};
+use super::frame::wordmark;
+use super::{Button, Icon, Variant};
 use crate::{theme, tokens};
 
-const WIDTH: f32 = 184.0;
+const WIDTH: f32 = 248.0;
+const HEAD: f32 = 56.0;
+const TOP_BAR: f32 = 52.0;
 const WINDOW_CUT: f32 = 1024.0;
 
 pub fn has_sidebar(ui: &Ui) -> bool {
     ui.ctx().content_rect().width() >= WINDOW_CUT
 }
 
-pub fn sidebar(ui: &mut Ui, open: &mut bool, content: impl FnOnce(&mut Ui)) {
+pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mut Ui)) {
+    if has_sidebar(ui) {
+        return;
+    }
+    let margin = Margin { left: 16, right: 8, top: 0, bottom: 0 };
+    let frame = Frame::new().fill(theme::colors(ui).surface).inner_margin(margin);
+    let panel = Panel::top("self-top-bar").resizable(false).exact_size(TOP_BAR);
+    panel.frame(frame).show(ui, |ui| {
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 4.0 * tokens::SIZE_SPACE;
+            ui.label(wordmark(ui, tool));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if ui.add(Button::new(Variant::Ghost, theme::labels(ui).menu)).clicked() {
+                    *open = true;
+                }
+                ui.with_layout(Layout::left_to_right(Align::Center), status);
+            });
+        });
+    });
+}
+
+pub fn sidebar(
+    ui: &mut Ui,
+    tool: &str,
+    open: &mut bool,
+    places: impl FnOnce(&mut Ui),
+    foot: impl FnOnce(&mut Ui),
+) {
     let colors = theme::colors(ui);
-    let frame = Frame::new().fill(colors.room).inner_margin(Margin::same(8));
+    let frame = Frame::new().fill(colors.room);
     if has_sidebar(ui) {
         *open = false;
         let panel = Panel::left("self-sidebar").resizable(false).exact_size(WIDTH);
-        panel.frame(frame).show(ui, |ui| list(ui, content));
+        panel.frame(frame).show(ui, |ui| parts(ui, tool, false, places, foot));
         return;
     }
     if !*open {
         return;
     }
     let id = Id::unique("self-sidebar-drawer");
-    let height = ui.ctx().content_rect().height() - f32::from(frame.inner_margin.top) * 2.0;
+    let size = vec2(WIDTH, ui.ctx().content_rect().height());
     let area = Area::new(id)
         .kind(UiKind::Modal)
         .order(Order::Foreground)
         .anchor(Align2::RIGHT_TOP, vec2(0.0, 0.0));
     let drawer = Modal::new(id)
         .area(area)
+        .backdrop_color(colors.scrim)
         .frame(frame.stroke(Stroke::new(1.0, colors.border)))
         .show(ui.ctx(), |ui| {
-            ui.set_width(WIDTH);
-            ui.set_min_height(height);
-            let close = ui.add(Button::new(Variant::Ghost, theme::labels(ui).close)).clicked();
-            list(ui, content);
-            close
+            let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
+            let whole = UiBuilder::new().max_rect(rect);
+            ui.scope_builder(whole, |ui| parts(ui, tool, true, places, foot)).inner
         });
     if drawer.inner || drawer.should_close() {
         *open = false;
     }
 }
 
-fn list(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
-    ui.spacing_mut().item_spacing.y = tokens::SIZE_SPACE / 2.0;
-    content(ui);
+fn parts(
+    ui: &mut Ui,
+    tool: &str,
+    closable: bool,
+    places: impl FnOnce(&mut Ui),
+    foot: impl FnOnce(&mut Ui),
+) -> bool {
+    let head = Frame::new().inner_margin(Margin { left: 16, right: 8, top: 0, bottom: 0 });
+    let head = Panel::top("self-sidebar-head").exact_size(HEAD).frame(head);
+    let closed = head.resizable(false).show_separator_line(false).show(ui, |ui| {
+        ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.label(wordmark(ui, tool));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                closable && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
+            })
+            .inner
+        })
+        .inner
+    });
+    let frame = Frame::new().inner_margin(Margin::same(12));
+    let bottom = ui.max_rect().bottom();
+    let shown = Panel::bottom("self-sidebar-foot").resizable(false).frame(frame).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.visuals_mut().override_text_color = Some(theme::colors(ui).text_muted);
+        let small = theme::sans(tokens::SIZE_TYPE_SMALL);
+        ui.style_mut().text_styles.insert(egui::TextStyle::Body, small);
+        foot(ui);
+    });
+    if (shown.response.rect.bottom() - bottom).abs() > 1.0 {
+        ui.ctx().request_discard("the sidebar's foot changed height");
+    }
+    Frame::new().inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
+        ui.spacing_mut().item_spacing.y = tokens::SIZE_SPACE / 2.0;
+        places(ui);
+    });
+    closed.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Context, RawInput, Rect, pos2};
+
+    use super::*;
+    use crate::theme::Labels;
+
+    #[test]
+    fn a_foot_that_changes_height_stays_at_the_bottom() {
+        let ctx = Context::default();
+        theme::install(&ctx, Labels { close: "Close", menu: "Menu" });
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1264.0, 761.0));
+        for lines in [3, 3, 4, 3] {
+            let input = RawInput { screen_rect: Some(window), ..RawInput::default() };
+            let mut last = 0.0;
+            let mut output = ctx.run_ui(input, |ui| {
+                sidebar(
+                    ui,
+                    "tool",
+                    &mut false,
+                    |_| {},
+                    |ui| {
+                        for _ in 0..lines {
+                            last = ui.label("A line").rect.bottom();
+                        }
+                    },
+                );
+            });
+            output.textures_delta.clear();
+            assert!((window.bottom() - 12.0 - last).abs() <= 1.0, "{lines} lines end at {last}");
+        }
+    }
 }

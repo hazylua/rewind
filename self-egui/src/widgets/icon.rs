@@ -1,0 +1,69 @@
+use std::f32::consts::TAU;
+
+use egui::{Color32, Painter, Pos2, Rect, Shape, Stroke, Vec2, vec2};
+
+use crate::tokens;
+
+const GRID: f32 = 24.0;
+const DOT_RADIUS: f32 = 1.0;
+const ARC_POINTS: u8 = 8;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Icon {
+    Info,
+    Check,
+    Warning,
+    Failure,
+    Close,
+}
+
+impl Icon {
+    pub const SIZE: Vec2 = Vec2::splat(16.0);
+
+    pub fn paint(self, painter: &Painter, rect: Rect, color: Color32) {
+        let scale = rect.width() / GRID;
+        let stroke = Stroke::new(tokens::SIZE_ICON_STROKE, color);
+        let at = |x: f32, y: f32| rect.min + vec2(x, y) * scale;
+        let line = |points: &[(f32, f32)]| {
+            painter.line(points.iter().map(|&(x, y)| at(x, y)).collect(), stroke);
+        };
+        let dot = |x, y| painter.circle_filled(at(x, y), DOT_RADIUS * scale, color);
+        match self {
+            Icon::Info => {
+                painter.circle_stroke(at(12.0, 12.0), 10.0 * scale, stroke);
+                line(&[(12.0, 16.0), (12.0, 12.0)]);
+                dot(12.0, 8.0);
+            }
+            Icon::Check => {
+                painter.circle_stroke(at(12.0, 12.0), 10.0 * scale, stroke);
+                line(&[(16.0, 9.0), (10.5, 14.5), (8.0, 12.0)]);
+            }
+            Icon::Failure => {
+                painter.circle_stroke(at(12.0, 12.0), 10.0 * scale, stroke);
+                line(&[(12.0, 8.0), (12.0, 12.0)]);
+                dot(12.0, 16.0);
+            }
+            Icon::Warning => {
+                let corners = [(12.0, 5.0, -150.0), (20.0, 19.0, -30.0), (4.0, 19.0, 90.0)];
+                let outline = corners
+                    .into_iter()
+                    .flat_map(|(x, y, from)| corner(at(x, y), 2.0 * scale, from))
+                    .collect();
+                painter.add(Shape::closed_line(outline, stroke));
+                line(&[(12.0, 9.0), (12.0, 13.0)]);
+                dot(12.0, 17.0);
+            }
+            Icon::Close => {
+                line(&[(18.0, 6.0), (6.0, 18.0)]);
+                line(&[(6.0, 6.0), (18.0, 18.0)]);
+            }
+        }
+    }
+}
+
+fn corner(center: Pos2, radius: f32, from_degrees: f32) -> impl Iterator<Item = Pos2> {
+    (0..=ARC_POINTS).map(move |point| {
+        let turned = 120.0 * f32::from(point) / f32::from(ARC_POINTS);
+        center + radius * Vec2::angled((from_degrees + turned) / 360.0 * TAU)
+    })
+}

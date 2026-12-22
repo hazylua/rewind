@@ -21,8 +21,8 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme::{self, Labels};
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, meter,
-    notice, sidebar, work_area,
+    Button, NavItem, Tone, Variant, dialog, dot, main_area, meter, notice, page_head, sidebar,
+    top_bar, work_area,
 };
 
 use crate::audio::Heard;
@@ -36,14 +36,16 @@ use clips::Clips;
 use instance::Instance;
 use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
-use tray::Requests;
-use tray_icon::TrayIcon;
+use tray::{Requests, Tray};
+
+const NAME: &str = "rewind";
 
 const LOOK: Duration = Duration::from_millis(500);
 
 const SEARCH: Duration = Duration::from_secs(2);
 
 const CLIP_SAVE_PATIENCE: Duration = Duration::from_secs(20);
+const BUTTONS_SETTLE: Duration = Duration::from_millis(600);
 
 pub struct Launch {
     pub settings: Settings,
@@ -76,11 +78,11 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             return Ok(None);
         }
     }
-    let tray = tray::show(&requests)
+    let mut tray = tray::show(&requests)
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
     let chooser = Chooser::new(&folder);
-    if let (First::Wait, Some(tray), Some(instance)) = (&first, &tray, &instance) {
+    if let (First::Wait, Some(tray), Some(instance)) = (&first, &mut tray, &instance) {
         match wait(&chooser, tray, &requests, instance, &stop) {
             Waited::Found => {
                 wanted = chooser.last().cloned().map(Wanted::Program);
@@ -98,7 +100,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             .with_title("rewind")
             .with_icon(tray::window_icon())
             .with_inner_size([1100.0, 780.0])
-            .with_min_inner_size([560.0, 420.0]),
+            .with_min_inner_size([640.0, 420.0]),
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);
@@ -113,7 +115,10 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
         options,
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
-            theme::install(ctx, Labels { close: message!("app.close") });
+            theme::install(
+                ctx,
+                Labels { close: message!("app.close"), menu: message!("app.menu") },
+            );
             let clips_folder = buffer::clips_folder(&settings)?;
             requests.set_window(ctx);
             let mut app = App {
@@ -172,7 +177,7 @@ enum Waited {
 
 fn wait(
     chooser: &Chooser,
-    tray: &TrayIcon,
+    tray: &mut Tray,
     requests: &Requests,
     instance: &Instance,
     stop: &Receiver<()>,
@@ -181,13 +186,14 @@ fn wait(
         Some(last) => message!("tray.waitsFor", title = last.title),
         None => message!("tray.chooseWhatToRecord").to_owned(),
     };
-    if let Err(error) = tray.set_tooltip(Some(&text)) {
+    if let Err(error) = tray.set_tooltip(&text) {
         tracing::warn!(%error, "the icon can't say what rewind waits for");
     }
     tracing::info!("{text}");
     let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
     let waited = loop {
         capture::handle_messages(Duration::from_millis(250));
+        tray.follow_taskbar();
         if requests.quit() || stop.try_recv().is_ok() || instance.take_end() {
             break Waited::Quit;
         }
@@ -205,7 +211,7 @@ fn wait(
             break Waited::Found;
         }
     };
-    if let Err(error) = tray.set_tooltip(Some("rewind")) {
+    if let Err(error) = tray.set_tooltip("rewind") {
         tracing::warn!(%error, "the icon still says that rewind waits");
     }
     waited
@@ -219,7 +225,7 @@ enum Page {
 }
 
 struct App {
-    tray: Option<TrayIcon>,
+    tray: Option<Tray>,
     requests: Arc<Requests>,
     instance: Option<Instance>,
     hidden: bool,
@@ -246,6 +252,30 @@ struct App {
 struct Renewal {
     next: Next,
     step: Step,
+    offered: Option<Offer>,
+    changed: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Offer {
+    can_save: bool,
+    can_start: bool,
+}
+
+impl Renewal {
+    fn new(next: Next, step: Step) -> Self {
+        Self { next, step, offered: None, changed: None }
+    }
+
+    fn are_buttons_settled(&mut self, offer: Offer, now: Instant) -> bool {
+        if self.offered != Some(offer) {
+            if self.offered.is_some() {
+                self.changed = Some(now);
+            }
+            self.offered = Some(offer);
+        }
+        self.changed.is_none_or(|changed| now.duration_since(changed) >= BUTTONS_SETTLE)
+    }
 }
 
 enum Next {
@@ -268,6 +298,9 @@ enum Decision {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(tray) = &mut self.tray {
+            tray.follow_taskbar();
+        }
         self.renew(ctx);
         let recording = self.session.as_ref().map(|session| session.view.status().recording);
         let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));
@@ -334,16 +367,15 @@ impl eframe::App for App {
             Page::Buffer if status.title.is_empty() => message!("buffer.title"),
             Page::Buffer => &status.title,
         };
-        header(ui, "rewind", title, |ui| self.actions(ui, &status));
-        footer(ui, |ui| {
-            if self.is_choosing() {
-                dot(ui, Tone::Neutral, message!("recording.notRecording"));
-            } else {
-                show_status(ui, &status, &segments);
+        let is_choosing = self.is_choosing();
+        top_bar(ui, NAME, &mut self.menu_open, |ui| {
+            if !show_result(ui, &status) {
+                show_recording(ui, &status, is_choosing);
             }
         });
         self.show_sidebar(ui, &status, &segments);
         main_area(ui, |ui| {
+            page_head(ui, title, |ui| self.actions(ui, &status));
             for (index, problem) in status.problems.iter().enumerate() {
                 if notice(ui, Tone::Danger, problem)
                     && let Some(session) = &self.session
@@ -446,7 +478,7 @@ impl App {
 
     fn start_renewal(&mut self, next: Next, segments: &Segments) {
         let step = if segments.is_empty() { Step::Stopping } else { Step::Asking };
-        self.renewal = Some(Renewal { next, step });
+        self.renewal = Some(Renewal::new(next, step));
     }
 
     fn use_settings(&mut self, ctx: &egui::Context, settings: Settings) {
@@ -525,6 +557,14 @@ impl App {
         let can_save = status.recording == Recording::Running;
         let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
         let can_start = can_save || status.recording == Recording::Failed || is_choice;
+        let offer = Offer { can_save, can_start };
+        let settled = self
+            .renewal
+            .as_mut()
+            .is_none_or(|renewal| renewal.are_buttons_settled(offer, Instant::now()));
+        if !settled {
+            ui.ctx().request_repaint_after(BUTTONS_SETTLE);
+        }
         let (title, go_on) = if is_choice {
             (message!("buffer.recordSomethingElse"), message!("buffer.stopRecording"))
         } else {
@@ -539,14 +579,16 @@ impl App {
                     message!("buffer.choosingDeletes", length = length, title = status.title)
                 } else if can_start {
                     message!("buffer.startingDeletes", length = length)
+                } else if status.title.is_empty() {
+                    message!("settings.windowNotOpen").to_owned()
                 } else {
-                    message!("settings.gameNotOpen").to_owned()
+                    message!("settings.titledWindowNotOpen", title = status.title)
                 });
             },
             |ui| {
                 let mut decision = None;
                 let mut offer = |variant, label, choice| {
-                    if ui.add(Button::new(variant, label)).clicked() {
+                    if ui.add_enabled(settled, Button::new(variant, label)).clicked() {
                         decision = Some(choice);
                     }
                 };
@@ -579,24 +621,19 @@ impl App {
     }
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status, segments: &Segments) {
-        let game = match status.recording {
-            _ if self.is_choosing() => message!("recording.notRecording"),
-            Recording::Failed => message!("recording.notRecording"),
-            _ if status.title.is_empty() => message!("recording.starting"),
-            _ => &status.title,
-        };
-        let clips = message!("clips.count", count = self.clips.count());
+        let clips = self.clips.count().to_string();
+        let is_choosing = self.is_choosing();
         let can_change = self.session.is_some() && self.renewal.is_none();
         let (mut chosen, mut change) = (None, false);
-        sidebar(ui, &mut self.menu_open, |ui| {
-            for (page, name, meta) in [
-                (Page::Buffer, message!("buffer.title"), Some(game)),
+        let places = |ui: &mut egui::Ui| {
+            for (page, name, count) in [
+                (Page::Buffer, message!("buffer.title"), None),
                 (Page::Clips, message!("clips.title"), Some(&*clips)),
                 (Page::Settings, message!("settings.title"), None),
             ] {
                 let mut item = NavItem::new(name).selected(self.page == page);
-                if let Some(meta) = meta {
-                    item = item.meta(meta);
+                if let Some(count) = count {
+                    item = item.count(count);
                 }
                 if ui.add(item).clicked() {
                     chosen = Some(page);
@@ -605,6 +642,16 @@ impl App {
             if can_change {
                 ui.add_space(12.0);
                 change = ui.add(NavItem::new(message!("buffer.recordSomethingElse"))).clicked();
+            }
+        };
+        sidebar(ui, NAME, &mut self.menu_open, places, |ui| {
+            show_result(ui, status);
+            if status.heard == Some(Heard::Everything) {
+                ui.label(message!("sound.allPrograms"));
+            }
+            show_recording(ui, status, is_choosing);
+            if !is_choosing {
+                show_buffer(ui, &status.title, segments);
             }
         });
         if change {
@@ -620,9 +667,6 @@ impl App {
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, status: &Status) {
-        if !has_sidebar(ui) && ui.add(Button::new(Variant::Ghost, message!("app.menu"))).clicked() {
-            self.menu_open = true;
-        }
         if ui.add(Button::new(Variant::Ghost, message!("app.stopAndQuit"))).clicked() {
             self.renewal = None;
             match &self.session {
@@ -694,7 +738,11 @@ fn shuttle(speed: f64, direction: f64) -> f64 {
     if speed * direction > 0.0 { (speed * 2.0).clamp(-8.0, 8.0) } else { direction }
 }
 
-fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
+fn show_recording(ui: &mut egui::Ui, status: &Status, is_choosing: bool) {
+    if is_choosing {
+        dot(ui, Tone::Neutral, message!("recording.notRecording"));
+        return;
+    }
     let (tone, word) = match status.recording {
         Recording::Starting => (Tone::Neutral, message!("recording.starting")),
         Recording::Running => (Tone::Success, message!("recording.running")),
@@ -704,6 +752,10 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Recording::Failed => (Tone::Danger, message!("recording.failed")),
     };
     dot(ui, tone, word);
+}
+
+fn show_buffer(ui: &mut egui::Ui, title: &str, segments: &Segments) {
+    ui.add(egui::Label::new(if title.is_empty() { " " } else { title }).truncate());
     let bytes: u64 = segments.iter().map(|segment| segment.bytes).sum();
     let length = duration_text(recorded_seconds(segments));
     ui.label(message!(
@@ -711,13 +763,15 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         length = length,
         megabytes = format!("{:.0}", bytes as f64 / 1e6)
     ));
-    if status.heard == Some(Heard::Everything) {
-        ui.label(message!("sound.allPrograms"));
-    }
+}
+
+fn show_result(ui: &mut egui::Ui, status: &Status) -> bool {
     if let Some(progress) = status.progress {
-        ui.label(message!("clips.exporting"));
-        meter(ui, progress);
-        return;
+        ui.horizontal(|ui| {
+            ui.label(message!("clips.exporting"));
+            meter(ui, progress);
+        });
+        return true;
     }
     match &status.clip {
         Some(Ok(path)) => {
@@ -728,8 +782,9 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Some(Err(error)) => {
             dot(ui, Tone::Danger, &message!("clips.notSaved", error = error));
         }
-        None => {}
+        None => return false,
     }
+    true
 }
 
 fn recorded_seconds(segments: &Segments) -> u64 {
@@ -754,5 +809,19 @@ mod tests {
         assert_eq!(shuttle(4.0, -1.0), -1.0);
         assert_eq!(shuttle(-1.0, -1.0), -2.0);
         assert_eq!(shuttle(-8.0, -1.0), -8.0);
+    }
+
+    #[test]
+    fn buttons_wait_after_the_choice_changes_under_the_pointer() {
+        let mut renewal = Renewal::new(Next::Choose, Step::Asking);
+        let start = Instant::now();
+        let cancel_only = Offer { can_save: false, can_start: false };
+        let all = Offer { can_save: true, can_start: true };
+        assert!(renewal.are_buttons_settled(cancel_only, start));
+        assert!(renewal.are_buttons_settled(cancel_only, start + Duration::from_secs(5)));
+        let changed = start + Duration::from_secs(6);
+        assert!(!renewal.are_buttons_settled(all, changed));
+        assert!(!renewal.are_buttons_settled(all, changed + BUTTONS_SETTLE / 2));
+        assert!(renewal.are_buttons_settled(all, changed + BUTTONS_SETTLE));
     }
 }

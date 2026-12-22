@@ -96,7 +96,7 @@ impl Marks {
             &mut self.cut,
             &[(Cut::Fast, message!("selection.fast")), (Cut::Exact, message!("selection.exact"))],
         );
-        ui.label(RichText::new(seconds(span)).monospace());
+        ui.label(seconds(span));
         if self.cut == Cut::Exact {
             let text = message!("selection.exactFrames");
             ui.add(Label::new(quiet(text.to_owned())).truncate())

@@ -9,11 +9,15 @@ use egui::{
 use crate::tokens::{self, Colors};
 
 const SANS: &str = "IBM Plex Sans";
+const SANS_MEDIUM: &str = "IBM Plex Sans Medium";
+const SANS_SEMIBOLD: &str = "IBM Plex Sans SemiBold";
+const DISPLAY: &str = "IBM Plex Serif";
 const MONO: &str = "Lilex";
 
 #[derive(Clone, Copy)]
 pub struct Labels {
     pub close: &'static str,
+    pub menu: &'static str,
 }
 
 pub fn install(ctx: &Context, labels: Labels) {
@@ -37,6 +41,22 @@ pub fn sans(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
 }
 
+pub fn medium(size: f32) -> FontId {
+    named(SANS_MEDIUM, size)
+}
+
+pub fn semibold(size: f32) -> FontId {
+    named(SANS_SEMIBOLD, size)
+}
+
+pub fn display(size: f32) -> FontId {
+    named(DISPLAY, size)
+}
+
+fn named(name: &'static str, size: f32) -> FontId {
+    FontId::new(size, FontFamily::Name(name.into()))
+}
+
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
@@ -54,6 +74,17 @@ pub fn mix(color: Color32, over: Color32, amount: f32) -> Color32 {
 
 fn fonts() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
+    let fallbacks = fonts.families.get(&FontFamily::Proportional).cloned().unwrap_or_default();
+    let medium = include_bytes!("../fonts/ibm-plex-sans/IBMPlexSans-Medium.ttf");
+    let semibold = include_bytes!("../fonts/ibm-plex-sans/IBMPlexSans-SemiBold.ttf");
+    let display = include_bytes!("../fonts/ibm-plex-serif/IBMPlexSerif-Regular.ttf");
+    for (name, data) in
+        [(SANS_MEDIUM, &medium[..]), (SANS_SEMIBOLD, &semibold[..]), (DISPLAY, &display[..])]
+    {
+        fonts.font_data.insert(name.to_owned(), Arc::new(FontData::from_static(data)));
+        let family = [name.to_owned()].into_iter().chain(fallbacks.clone()).collect();
+        fonts.families.insert(FontFamily::Name(name.into()), family);
+    }
     let sans = include_bytes!("../fonts/ibm-plex-sans/IBMPlexSans-Regular.ttf");
     let mono = include_bytes!("../fonts/lilex/Lilex-Regular.ttf");
     for (name, family, data) in
@@ -97,8 +128,8 @@ fn apply(style: &mut Style, colors: &Colors) {
     };
     let visuals = &mut style.visuals;
     visuals.widgets.noninteractive = control(colors.surface, colors.border, colors.text);
-    visuals.widgets.inactive = control(colors.surface_2, colors.border, colors.text);
-    visuals.widgets.hovered = control(colors.surface_2, colors.border_strong, colors.text);
+    visuals.widgets.inactive = control(colors.surface, colors.border, colors.text);
+    visuals.widgets.hovered = control(colors.surface, colors.border_strong, colors.text);
     visuals.widgets.active = visuals.widgets.hovered;
     visuals.widgets.open = visuals.widgets.hovered;
     visuals.selection.bg_fill = mix(colors.surface, colors.accent, 0.2);
@@ -125,13 +156,30 @@ fn apply(style: &mut Style, colors: &Colors) {
 mod tests {
     use super::*;
 
+    const LABELS: Labels = Labels { close: "Close", menu: "Menu" };
+
     #[test]
-    fn both_fonts_load_and_have_what_a_timecode_needs() {
+    fn every_font_loads_and_has_what_a_timecode_needs() {
         let ctx = Context::default();
-        install(&ctx, Labels { close: "Close" });
+        install(&ctx, LABELS);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            for font in [sans(14.0), mono(14.0)] {
+            for font in [sans(14.0), medium(14.0), semibold(14.0), display(14.0), mono(14.0)] {
                 ui.fonts_mut(|fonts| assert!(fonts.has_glyphs(&font, "0123456789:.-abc")));
+            }
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn digits_share_one_width() {
+        let ctx = Context::default();
+        install(&ctx, LABELS);
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            for font in [sans(14.0), medium(14.0), mono(14.0)] {
+                let widths = ui.fonts_mut(|fonts| {
+                    ('0'..='9').map(|digit| fonts.glyph_width(&font, digit)).collect::<Vec<_>>()
+                });
+                assert!(widths.iter().all(|width| *width == widths[0]));
             }
         });
         output.textures_delta.clear();

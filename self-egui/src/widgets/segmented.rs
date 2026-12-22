@@ -9,7 +9,7 @@ const PADDING: f32 = 12.0;
 
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
     let colors = theme::colors(ui);
-    let font = theme::sans(tokens::SIZE_TYPE_SMALL);
+    let font = theme::medium(tokens::SIZE_TYPE_SMALL);
     let layout = |label: &str| {
         ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
     };

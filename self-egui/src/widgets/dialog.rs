@@ -1,5 +1,6 @@
-use egui::{Align, Frame, Id, Layout, Margin, Modal, RichText, Stroke, Ui};
+use egui::{Align, Color32, Frame, Id, Layout, Margin, Modal, Sense, Stroke, Ui, UiBuilder, vec2};
 
+use super::{Button, Icon};
 use crate::{theme, tokens};
 
 const WIDTH: f32 = 520.0;
@@ -19,17 +20,33 @@ pub fn dialog<R>(
         .corner_radius(tokens::COMPACT.size_radius_card)
         .shadow(ui.visuals().window_shadow)
         .inner_margin(Margin::same(INNER_MARGIN));
-    let shown = Modal::new(Id::unique("self-dialog")).frame(frame).show(ui.ctx(), |ui| {
+    let modal = Modal::new(Id::unique("self-dialog")).backdrop_color(colors.scrim).frame(frame);
+    let shown = modal.show(ui.ctx(), |ui| {
         ui.set_width(
             (ui.ctx().content_rect().width() - OUTER_MARGINS)
                 .min(WIDTH - 2.0 * f32::from(INNER_MARGIN)),
         );
-        ui.label(RichText::new(title).size(tokens::SIZE_TYPE_TITLE));
+        let closed = head(ui, title);
         ui.add_space(8.0);
         content(ui);
         ui.add_space(8.0);
-        ui.with_layout(Layout::right_to_left(Align::Center), actions).inner
+        (closed, ui.with_layout(Layout::right_to_left(Align::Center), actions).inner)
     });
+    let (closed, decision) = shown.inner;
     let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
-    (!escaped).then_some(shown.inner)
+    (!escaped && !closed).then_some(decision)
+}
+
+fn head(ui: &mut Ui, title: &str) -> bool {
+    let font = theme::semibold(tokens::SIZE_TYPE_TITLE);
+    let width = ui.available_width() - tokens::SIZE_CONTROL_H - 8.0;
+    let title = ui.painter().layout(title.to_owned(), font, theme::colors(ui).text, width);
+    let height = title.size().y.max(tokens::SIZE_CONTROL_H);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    ui.painter().galley(rect.min, title, Color32::PLACEHOLDER);
+    let layout = Layout::right_to_left(Align::Min);
+    ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), |ui| {
+        ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
+    })
+    .inner
 }

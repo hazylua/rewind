@@ -149,7 +149,7 @@ fn controls(
     let paused = screen.playback == Playback::Paused;
     let frame = screen.picture.as_ref().filter(|_| paused);
     let time = frame.map_or(screen.position, |picture| picture.at);
-    ui.label(RichText::new(timecode(time)).monospace());
+    ui.label(timecode(time));
     let (text, hint) = match showing {
         Showing::Clip => {
             (format!("/ {}", timecode(recorded.end)), message!("viewer.clipLengthHint"))
@@ -162,18 +162,15 @@ fn controls(
             )
         }
     };
-    ui.label(RichText::new(text).monospace().color(muted)).on_hover_text(hint);
+    ui.label(RichText::new(text).color(muted)).on_hover_text(hint);
     if let Playback::Playing(speed) = screen.playback
         && speed != 1.0
     {
-        ui.label(RichText::new(format!("{speed}x")).monospace());
+        ui.label(format!("{speed}x"));
     }
     if let Some(picture) = &screen.picture {
-        ui.label(
-            RichText::new(message!("viewer.frameNumber", number = picture.number))
-                .monospace()
-                .color(muted),
-        );
+        let number = message!("viewer.frameNumber", number = picture.number);
+        ui.label(RichText::new(number).color(muted));
     }
     if let Some(gap) = screen.since_previous
         && paused
@@ -184,7 +181,7 @@ fn controls(
             milliseconds = format!("{ms:.1}"),
             frames = format!("{:.1}", ms * 60.0 / 1000.0)
         );
-        ui.add(Label::new(RichText::new(text).monospace().color(muted)).truncate())
+        ui.add(Label::new(RichText::new(text).color(muted)).truncate())
             .on_hover_text(message!("viewer.sincePreviousHint"));
     }
 }

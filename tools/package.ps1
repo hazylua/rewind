@@ -78,6 +78,8 @@ Copy-Item 'tools\licenses\GPL-3.0.txt' "$folder\licenses\GPL-3.0.txt"
 Copy-Item 'tools\licenses\Apache-2.0.txt' "$folder\licenses\Apache-2.0.txt"
 Copy-Item 'third_party\ffmpeg\LICENSE.txt' "$folder\licenses\FFmpeg-LGPL-3.0.txt"
 Copy-Item 'self-egui\fonts\ibm-plex-sans\OFL.txt' "$folder\licenses\IBM-Plex-Sans-OFL.txt"
+Copy-Item 'self-egui\fonts\ibm-plex-serif\OFL.txt' "$folder\licenses\IBM-Plex-Serif-OFL.txt"
+Copy-Item 'self-egui\icons\LICENSE' "$folder\licenses\Lucide-LICENSE.txt"
 Copy-Item 'self-egui\fonts\lilex\OFL.txt' "$folder\licenses\Lilex-OFL.txt"
 $licenses = Get-CrateLicenses $metadata
 [IO.File]::WriteAllLines("$PWD\$folder\licenses\Rust-crates.txt", [string[]]$licenses)
