@@ -36,8 +36,7 @@ use clips::Clips;
 use instance::Instance;
 use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
-use tray::Requests;
-use tray_icon::TrayIcon;
+use tray::{Requests, Tray};
 
 const NAME: &str = "rewind";
 
@@ -46,6 +45,7 @@ const LOOK: Duration = Duration::from_millis(500);
 const SEARCH: Duration = Duration::from_secs(2);
 
 const CLIP_SAVE_PATIENCE: Duration = Duration::from_secs(20);
+const BUTTONS_SETTLE: Duration = Duration::from_millis(600);
 
 pub struct Launch {
     pub settings: Settings,
@@ -78,11 +78,11 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             return Ok(None);
         }
     }
-    let tray = tray::show(&requests)
+    let mut tray = tray::show(&requests)
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
     let chooser = Chooser::new(&folder);
-    if let (First::Wait, Some(tray), Some(instance)) = (&first, &tray, &instance) {
+    if let (First::Wait, Some(tray), Some(instance)) = (&first, &mut tray, &instance) {
         match wait(&chooser, tray, &requests, instance, &stop) {
             Waited::Found => {
                 wanted = chooser.last().cloned().map(Wanted::Program);
@@ -177,7 +177,7 @@ enum Waited {
 
 fn wait(
     chooser: &Chooser,
-    tray: &TrayIcon,
+    tray: &mut Tray,
     requests: &Requests,
     instance: &Instance,
     stop: &Receiver<()>,
@@ -186,13 +186,14 @@ fn wait(
         Some(last) => message!("tray.waitsFor", title = last.title),
         None => message!("tray.chooseWhatToRecord").to_owned(),
     };
-    if let Err(error) = tray.set_tooltip(Some(&text)) {
+    if let Err(error) = tray.set_tooltip(&text) {
         tracing::warn!(%error, "the icon can't say what rewind waits for");
     }
     tracing::info!("{text}");
     let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
     let waited = loop {
         capture::handle_messages(Duration::from_millis(250));
+        tray.follow_taskbar();
         if requests.quit() || stop.try_recv().is_ok() || instance.take_end() {
             break Waited::Quit;
         }
@@ -210,7 +211,7 @@ fn wait(
             break Waited::Found;
         }
     };
-    if let Err(error) = tray.set_tooltip(Some("rewind")) {
+    if let Err(error) = tray.set_tooltip("rewind") {
         tracing::warn!(%error, "the icon still says that rewind waits");
     }
     waited
@@ -224,7 +225,7 @@ enum Page {
 }
 
 struct App {
-    tray: Option<TrayIcon>,
+    tray: Option<Tray>,
     requests: Arc<Requests>,
     instance: Option<Instance>,
     hidden: bool,
@@ -251,6 +252,30 @@ struct App {
 struct Renewal {
     next: Next,
     step: Step,
+    offered: Option<Offer>,
+    changed: Option<Instant>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct Offer {
+    can_save: bool,
+    can_start: bool,
+}
+
+impl Renewal {
+    fn new(next: Next, step: Step) -> Self {
+        Self { next, step, offered: None, changed: None }
+    }
+
+    fn are_buttons_settled(&mut self, offer: Offer, now: Instant) -> bool {
+        if self.offered != Some(offer) {
+            if self.offered.is_some() {
+                self.changed = Some(now);
+            }
+            self.offered = Some(offer);
+        }
+        self.changed.is_none_or(|changed| now.duration_since(changed) >= BUTTONS_SETTLE)
+    }
 }
 
 enum Next {
@@ -273,6 +298,9 @@ enum Decision {
 
 impl eframe::App for App {
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if let Some(tray) = &mut self.tray {
+            tray.follow_taskbar();
+        }
         self.renew(ctx);
         let recording = self.session.as_ref().map(|session| session.view.status().recording);
         let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));
@@ -450,7 +478,7 @@ impl App {
 
     fn start_renewal(&mut self, next: Next, segments: &Segments) {
         let step = if segments.is_empty() { Step::Stopping } else { Step::Asking };
-        self.renewal = Some(Renewal { next, step });
+        self.renewal = Some(Renewal::new(next, step));
     }
 
     fn use_settings(&mut self, ctx: &egui::Context, settings: Settings) {
@@ -529,6 +557,14 @@ impl App {
         let can_save = status.recording == Recording::Running;
         let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
         let can_start = can_save || status.recording == Recording::Failed || is_choice;
+        let offer = Offer { can_save, can_start };
+        let settled = self
+            .renewal
+            .as_mut()
+            .is_none_or(|renewal| renewal.are_buttons_settled(offer, Instant::now()));
+        if !settled {
+            ui.ctx().request_repaint_after(BUTTONS_SETTLE);
+        }
         let (title, go_on) = if is_choice {
             (message!("buffer.recordSomethingElse"), message!("buffer.stopRecording"))
         } else {
@@ -543,14 +579,16 @@ impl App {
                     message!("buffer.choosingDeletes", length = length, title = status.title)
                 } else if can_start {
                     message!("buffer.startingDeletes", length = length)
+                } else if status.title.is_empty() {
+                    message!("settings.windowNotOpen").to_owned()
                 } else {
-                    message!("settings.gameNotOpen").to_owned()
+                    message!("settings.titledWindowNotOpen", title = status.title)
                 });
             },
             |ui| {
                 let mut decision = None;
                 let mut offer = |variant, label, choice| {
-                    if ui.add(Button::new(variant, label)).clicked() {
+                    if ui.add_enabled(settled, Button::new(variant, label)).clicked() {
                         decision = Some(choice);
                     }
                 };
@@ -771,5 +809,19 @@ mod tests {
         assert_eq!(shuttle(4.0, -1.0), -1.0);
         assert_eq!(shuttle(-1.0, -1.0), -2.0);
         assert_eq!(shuttle(-8.0, -1.0), -8.0);
+    }
+
+    #[test]
+    fn buttons_wait_after_the_choice_changes_under_the_pointer() {
+        let mut renewal = Renewal::new(Next::Choose, Step::Asking);
+        let start = Instant::now();
+        let cancel_only = Offer { can_save: false, can_start: false };
+        let all = Offer { can_save: true, can_start: true };
+        assert!(renewal.are_buttons_settled(cancel_only, start));
+        assert!(renewal.are_buttons_settled(cancel_only, start + Duration::from_secs(5)));
+        let changed = start + Duration::from_secs(6);
+        assert!(!renewal.are_buttons_settled(all, changed));
+        assert!(!renewal.are_buttons_settled(all, changed + BUTTONS_SETTLE / 2));
+        assert!(renewal.are_buttons_settled(all, changed + BUTTONS_SETTLE));
     }
 }
