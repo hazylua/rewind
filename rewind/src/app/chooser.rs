@@ -5,7 +5,7 @@ use std::{fs, io};
 use eframe::egui::{Label, RichText, ScrollArea, Ui};
 use rewind_core::placement::Size;
 use self_egui::theme;
-use self_egui::widgets::{NavItem, Tone, notice, work_area};
+use self_egui::widgets::{Row, Tone, notice, rows, work_area};
 
 use crate::capture::{self, Choice, Target};
 
@@ -65,15 +65,16 @@ impl Chooser {
                 }
                 ui.add_space(12.0);
                 ui.label(RichText::new(heading).color(muted));
-                ui.spacing_mut().item_spacing.y = 2.0;
-                for choice in choices {
-                    let id = (&choice.target.title, &choice.target.program);
-                    let meta = describe(choice);
-                    let item = NavItem::new(&choice.target.title).meta(&meta);
-                    if ui.push_id(id, |ui| ui.add(item).clicked()).inner {
-                        chosen = Some(choice.target.clone());
+                rows(ui, |ui| {
+                    for (index, choice) in choices.into_iter().enumerate() {
+                        let id = (&choice.target.title, &choice.target.program);
+                        let meta = describe(choice);
+                        let row = Row::new(&choice.target.title, &meta).first(index == 0);
+                        if ui.push_id(id, |ui| ui.add(row).clicked()).inner {
+                            chosen = Some(choice.target.clone());
+                        }
                     }
-                }
+                });
             }
         });
         if let Some(target) = &chosen {

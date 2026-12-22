@@ -13,52 +13,64 @@ pub struct Colors {
     pub accent: Color32,
     pub accent_hover: Color32,
     pub accent_contrast: Color32,
+    pub accent_fill: Color32,
+    pub accent_fill_hover: Color32,
     pub success: Color32,
     pub warning: Color32,
     pub danger: Color32,
     pub brand: Color32,
     pub brand_haze: Color32,
+    pub brand_tint: Color32,
     pub shadow_pop: Color32,
+    pub scrim: Color32,
 }
 
 pub const LIGHT: Colors = Colors {
-    bg: Color32::from_rgb(240, 240, 243),
+    bg: Color32::from_rgb(245, 240, 233),
     surface: Color32::from_rgb(255, 255, 255),
-    surface_2: Color32::from_rgb(228, 229, 232),
-    room: Color32::from_rgb(240, 240, 243),
-    border: Color32::from_rgb(211, 212, 215),
-    border_strong: Color32::from_rgb(129, 135, 141),
-    text: Color32::from_rgb(15, 17, 19),
-    text_muted: Color32::from_rgb(91, 98, 103),
-    accent: Color32::from_rgb(6, 18, 26),
-    accent_hover: Color32::from_rgb(47, 59, 68),
+    surface_2: Color32::from_rgb(240, 234, 227),
+    room: Color32::from_rgb(245, 240, 233),
+    border: Color32::from_rgb(225, 220, 213),
+    border_strong: Color32::from_rgb(139, 134, 122),
+    text: Color32::from_rgb(33, 31, 27),
+    text_muted: Color32::from_rgb(98, 94, 83),
+    accent: Color32::from_rgb(34, 31, 27),
+    accent_hover: Color32::from_rgb(13, 11, 7),
     accent_contrast: Color32::from_rgb(255, 255, 255),
-    success: Color32::from_rgb(0, 105, 78),
-    warning: Color32::from_rgb(117, 94, 0),
-    danger: Color32::from_rgb(181, 31, 71),
-    brand: Color32::from_rgb(191, 90, 0),
-    brand_haze: Color32::from_rgb(91, 103, 113),
+    accent_fill: Color32::from_rgb(34, 31, 27),
+    accent_fill_hover: Color32::from_rgb(51, 48, 43),
+    success: Color32::from_rgb(44, 106, 61),
+    warning: Color32::from_rgb(128, 86, 0),
+    danger: Color32::from_rgb(173, 31, 56),
+    brand: Color32::from_rgb(211, 89, 17),
+    brand_haze: Color32::from_rgb(73, 70, 66),
+    brand_tint: Color32::from_rgb(255, 230, 220),
     shadow_pop: Color32::from_black_alpha(41),
+    scrim: Color32::from_black_alpha(115),
 };
 
 pub const DARK: Colors = Colors {
-    bg: Color32::from_rgb(6, 8, 9),
-    surface: Color32::from_rgb(17, 20, 22),
-    surface_2: Color32::from_rgb(34, 36, 38),
-    room: Color32::from_rgb(6, 8, 9),
-    border: Color32::from_rgb(36, 38, 40),
-    border_strong: Color32::from_rgb(116, 122, 128),
-    text: Color32::from_rgb(223, 223, 226),
-    text_muted: Color32::from_rgb(160, 167, 173),
-    accent: Color32::from_rgb(240, 247, 255),
+    bg: Color32::from_rgb(12, 11, 8),
+    surface: Color32::from_rgb(25, 23, 20),
+    surface_2: Color32::from_rgb(35, 33, 29),
+    room: Color32::from_rgb(12, 11, 8),
+    border: Color32::from_rgb(50, 48, 44),
+    border_strong: Color32::from_rgb(121, 116, 105),
+    text: Color32::from_rgb(240, 234, 227),
+    text_muted: Color32::from_rgb(177, 171, 158),
+    accent: Color32::from_rgb(242, 234, 227),
     accent_hover: Color32::from_rgb(255, 255, 255),
-    accent_contrast: Color32::from_rgb(6, 18, 26),
-    success: Color32::from_rgb(112, 195, 163),
-    warning: Color32::from_rgb(212, 182, 86),
-    danger: Color32::from_rgb(255, 115, 138),
-    brand: Color32::from_rgb(218, 109, 25),
-    brand_haze: Color32::from_rgb(202, 214, 225),
+    accent_contrast: Color32::from_rgb(26, 23, 19),
+    accent_fill: Color32::from_rgb(242, 234, 227),
+    accent_fill_hover: Color32::from_rgb(216, 208, 202),
+    success: Color32::from_rgb(153, 219, 164),
+    warning: Color32::from_rgb(255, 200, 118),
+    danger: Color32::from_rgb(255, 145, 151),
+    brand: Color32::from_rgb(218, 94, 23),
+    brand_haze: Color32::from_rgb(168, 163, 150),
+    brand_tint: Color32::from_rgb(35, 33, 29),
     shadow_pop: Color32::from_black_alpha(153),
+    scrim: Color32::from_black_alpha(115),
 };
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -66,44 +78,35 @@ pub struct Density {
     pub size_type_base: f32,
     pub line_height_type_base: f32,
     pub size_radius_card: f32,
-    pub size_rail_edge: f32,
-    pub size_rail_bar: f32,
-    pub size_notice_start: f32,
 }
 
-pub const COMPACT: Density = Density {
-    size_type_base: 14.0,
-    line_height_type_base: 1.45,
-    size_radius_card: 2.0,
-    size_rail_edge: 3.0,
-    size_rail_bar: 0.0,
-    size_notice_start: 12.0,
-};
+pub const COMPACT: Density =
+    Density { size_type_base: 14.0, line_height_type_base: 1.45, size_radius_card: 6.0 };
 
-pub const ROOMY: Density = Density {
-    size_type_base: 16.0,
-    line_height_type_base: 1.55,
-    size_radius_card: 4.0,
-    size_rail_edge: 0.0,
-    size_rail_bar: 3.0,
-    size_notice_start: 32.0,
-};
+pub const ROOMY: Density =
+    Density { size_type_base: 16.0, line_height_type_base: 1.55, size_radius_card: 8.0 };
 
+pub const SIZE_TYPE_OVERLINE: f32 = 11.0;
 pub const SIZE_TYPE_META: f32 = 12.0;
 pub const SIZE_TYPE_SMALL: f32 = 13.0;
 pub const SIZE_TYPE_BODY: f32 = 14.0;
 pub const SIZE_TYPE_PROSE: f32 = 16.0;
-pub const SIZE_TYPE_TITLE: f32 = 18.0;
+pub const SIZE_TYPE_TITLE: f32 = 20.0;
+pub const SIZE_TYPE_HEADLINE: f32 = 28.0;
 pub const SIZE_TYPE_DISPLAY: f32 = 40.0;
+pub const LINE_HEIGHT_TYPE_OVERLINE: f32 = 1.4;
 pub const LINE_HEIGHT_TYPE_META: f32 = 1.4;
 pub const LINE_HEIGHT_TYPE_SMALL: f32 = 1.45;
 pub const LINE_HEIGHT_TYPE_BODY: f32 = 1.45;
 pub const LINE_HEIGHT_TYPE_PROSE: f32 = 1.55;
 pub const LINE_HEIGHT_TYPE_TITLE: f32 = 1.3;
+pub const LINE_HEIGHT_TYPE_HEADLINE: f32 = 1.25;
 pub const LINE_HEIGHT_TYPE_DISPLAY: f32 = 1.2;
 pub const SIZE_SPACE: f32 = 4.0;
-pub const SIZE_RADIUS_CTL: f32 = 2.0;
-pub const SIZE_CONTROL_H: f32 = 28.0;
+pub const SIZE_RADIUS_CTL: f32 = 4.0;
+pub const SIZE_CONTROL_H: f32 = 32.0;
+pub const SIZE_CONTROL_H_SM: f32 = 24.0;
+pub const SIZE_ICON_STROKE: f32 = 1.25;
 pub const SIZE_RAIL: f32 = 3.0;
 pub const OPACITY_DISABLED: f32 = 0.55;
 pub const OPACITY_FADED: f32 = 0.7;

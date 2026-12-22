@@ -287,7 +287,7 @@ fn draw_ruler(ui: &Ui, painter: &Painter, ruler: Rect, scale: Scale) {
     let step = ruler_step(scale.visible, f64::from(ruler.width() / LABEL));
     let first = scale.visible.start.0.div_euclid(step.0);
     let last = scale.visible.end.0.div_euclid(step.0);
-    let font = theme::mono(tokens::SIZE_TYPE_META);
+    let font = theme::sans(tokens::SIZE_TYPE_META);
     for mark in first..=last {
         let time = Ticks(mark * step.0);
         let x = painter.round_to_pixel_center(scale.x(time));
@@ -375,7 +375,7 @@ fn draw_starts(ui: &Ui, painter: &Painter, scale: Scale, segments: &Segments, ru
         let end = starts.get(position + 1).map_or(f32::INFINITY, |(next, _)| *next);
         let time = run.started.time.get(..HOURS_AND_MINUTES).unwrap_or(&run.started.time);
         for text in [format!("{} {time}", run.started.date), time.to_owned()] {
-            let font = theme::mono(tokens::SIZE_TYPE_META);
+            let font = theme::sans(tokens::SIZE_TYPE_META);
             let text = painter.layout_no_wrap(text, font, colors.text);
             let ground = Rect::from_min_size(pos2(x, strip.top()), text.size() + vec2(8.0, 4.0));
             if ground.right() < end {

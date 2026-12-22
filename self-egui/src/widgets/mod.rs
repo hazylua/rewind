@@ -3,9 +3,11 @@ mod dialog;
 mod dot;
 mod form;
 mod frame;
+mod icon;
 mod meter;
 mod nav_item;
 mod notice;
+mod rows;
 mod segmented;
 mod sidebar;
 mod work_area;
@@ -14,12 +16,14 @@ pub use button::{Button, Variant};
 pub use dialog::dialog;
 pub use dot::dot;
 pub use form::{checkbox, field, fieldset, text_input};
-pub use frame::{footer, header, main_area};
+pub use frame::{main_area, page_head};
+pub use icon::Icon;
 pub use meter::meter;
 pub use nav_item::NavItem;
 pub use notice::notice;
+pub use rows::{Row, rows};
 pub use segmented::segmented;
-pub use sidebar::{has_sidebar, sidebar};
+pub use sidebar::{has_sidebar, sidebar, top_bar};
 pub use work_area::{hatch, work_area};
 
 use egui::{Color32, Response};
@@ -49,6 +53,15 @@ impl Tone {
             Tone::Success => colors.success,
             Tone::Warning => colors.warning,
             Tone::Danger => colors.danger,
+        }
+    }
+
+    fn icon(self) -> Icon {
+        match self {
+            Tone::Neutral | Tone::Accent => Icon::Info,
+            Tone::Success => Icon::Check,
+            Tone::Warning => Icon::Warning,
+            Tone::Danger => Icon::Failure,
         }
     }
 }

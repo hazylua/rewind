@@ -11,7 +11,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
 - `theme` loads the fonts and sets egui's own styles. egui follows the system's choice of light or dark.
-- `widgets` has the workbench frame (`header`, `sidebar`, `main_area`, `footer`), `Button`, `NavItem`, `dialog`, `dot`, `notice`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
+- `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
 
 ## Update to a new SELF version
 
@@ -24,7 +24,10 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files.
 ## Differences from SELF
 
 - The Room (header, sidebar and footer) is opaque. egui can't blur what is behind it.
-- The wordmark is set in IBM Plex Sans, not in Ubuntu 500, which isn't bundled.
+- The wordmark is set in IBM Plex Sans 500, not in Ubuntu 500, which isn't bundled.
+- A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
+- The main area ends 24 above the window's edge, not 40, because its content fills the window instead of scrolling.
+- A one-line notice is 48 high, with its text centered on the close button.
 - egui places text by its own baseline rules.
 
 ## License
@@ -33,4 +36,4 @@ Anyone may use, change and share this for free for noncommercial purposes. Selli
 
 Companies can ask for a commercial license at [hazylua@proton.me](mailto:hazylua@proton.me).
 
-The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt).
+The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt), [IBM Plex Serif 3.006](fonts/ibm-plex-serif/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt). The icons are drawn after [Lucide](https://lucide.dev), under the [ISC License](icons/LICENSE).

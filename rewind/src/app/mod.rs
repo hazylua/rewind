@@ -21,8 +21,8 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, meter,
-    notice, sidebar, work_area,
+    Button, NavItem, Tone, Variant, dialog, dot, main_area, meter, notice, page_head, sidebar,
+    top_bar, work_area,
 };
 
 use crate::audio::Heard;
@@ -37,6 +37,8 @@ use session::{Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
 use tray::Requests;
 use tray_icon::TrayIcon;
+
+const NAME: &str = "rewind";
 
 const LOOK: Duration = Duration::from_millis(500);
 
@@ -332,16 +334,15 @@ impl eframe::App for App {
             Page::Buffer if status.title.is_empty() => "Buffer",
             Page::Buffer => &status.title,
         };
-        header(ui, "rewind", title, |ui| self.actions(ui, &status));
-        footer(ui, |ui| {
-            if self.is_choosing() {
-                dot(ui, Tone::Neutral, "Not recording");
-            } else {
-                show_status(ui, &status, &segments);
+        let is_choosing = self.is_choosing();
+        top_bar(ui, NAME, &mut self.menu_open, |ui| {
+            if !show_result(ui, &status) {
+                show_recording(ui, &status, is_choosing);
             }
         });
         self.show_sidebar(ui, &status, &segments);
         main_area(ui, |ui| {
+            page_head(ui, title, |ui| self.actions(ui, &status));
             for (index, problem) in status.problems.iter().enumerate() {
                 if notice(ui, Tone::Danger, problem)
                     && let Some(session) = &self.session
@@ -588,27 +589,19 @@ impl App {
     }
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status, segments: &Segments) {
-        let game = match status.recording {
-            _ if self.is_choosing() => "Not recording",
-            Recording::Failed => "Not recording",
-            _ if status.title.is_empty() => "Starting",
-            _ => &status.title,
-        };
-        let clips = match self.clips.count() {
-            1 => "1 clip".to_owned(),
-            count => format!("{count} clips"),
-        };
+        let clips = self.clips.count().to_string();
+        let is_choosing = self.is_choosing();
         let can_change = self.session.is_some() && self.renewal.is_none();
         let (mut chosen, mut change) = (None, false);
-        sidebar(ui, &mut self.menu_open, |ui| {
-            for (page, name, meta) in [
-                (Page::Buffer, "Buffer", Some(game)),
+        let places = |ui: &mut egui::Ui| {
+            for (page, name, count) in [
+                (Page::Buffer, "Buffer", None),
                 (Page::Clips, "Clips", Some(&*clips)),
                 (Page::Settings, "Settings", None),
             ] {
                 let mut item = NavItem::new(name).selected(self.page == page);
-                if let Some(meta) = meta {
-                    item = item.meta(meta);
+                if let Some(count) = count {
+                    item = item.count(count);
                 }
                 if ui.add(item).clicked() {
                     chosen = Some(page);
@@ -617,6 +610,16 @@ impl App {
             if can_change {
                 ui.add_space(12.0);
                 change = ui.add(NavItem::new("Record something else")).clicked();
+            }
+        };
+        sidebar(ui, NAME, &mut self.menu_open, places, |ui| {
+            show_result(ui, status);
+            if status.heard == Some(Heard::Everything) {
+                ui.label("Sound of all programs");
+            }
+            show_recording(ui, status, is_choosing);
+            if !is_choosing {
+                show_buffer(ui, &status.title, segments);
             }
         });
         if change {
@@ -632,9 +635,6 @@ impl App {
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, status: &Status) {
-        if !has_sidebar(ui) && ui.add(Button::new(Variant::Ghost, "Menu")).clicked() {
-            self.menu_open = true;
-        }
         if ui.add(Button::new(Variant::Ghost, "Stop and quit")).clicked() {
             self.renewal = None;
             match &self.session {
@@ -706,7 +706,11 @@ fn shuttle(speed: f64, direction: f64) -> f64 {
     if speed * direction > 0.0 { (speed * 2.0).clamp(-8.0, 8.0) } else { direction }
 }
 
-fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
+fn show_recording(ui: &mut egui::Ui, status: &Status, is_choosing: bool) {
+    if is_choosing {
+        dot(ui, Tone::Neutral, "Not recording");
+        return;
+    }
     let (tone, word) = match status.recording {
         Recording::Starting => (Tone::Neutral, "Starting"),
         Recording::Running => (Tone::Success, "Recording"),
@@ -716,16 +720,22 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Recording::Failed => (Tone::Danger, "Recording failed"),
     };
     dot(ui, tone, word);
+}
+
+fn show_buffer(ui: &mut egui::Ui, title: &str, segments: &Segments) {
+    ui.add(egui::Label::new(if title.is_empty() { " " } else { title }).truncate());
     let bytes: u64 = segments.iter().map(|segment| segment.bytes).sum();
     let length = duration_text(recorded_seconds(segments));
     ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
-    if status.heard == Some(Heard::Everything) {
-        ui.label("Sound of all programs");
-    }
+}
+
+fn show_result(ui: &mut egui::Ui, status: &Status) -> bool {
     if let Some(progress) = status.progress {
-        ui.label("Exporting");
-        meter(ui, progress);
-        return;
+        ui.horizontal(|ui| {
+            ui.label("Exporting");
+            meter(ui, progress);
+        });
+        return true;
     }
     match &status.clip {
         Some(Ok(path)) => {
@@ -736,8 +746,9 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Some(Err(error)) => {
             dot(ui, Tone::Danger, &format!("The clip wasn't saved: {error}"));
         }
-        None => {}
+        None => return false,
     }
+    true
 }
 
 fn recorded_seconds(segments: &Segments) -> u64 {

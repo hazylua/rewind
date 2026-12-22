@@ -10,7 +10,7 @@ const BOX: f32 = 16.0;
 pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnce(&mut Ui)) {
     ui.vertical(|ui| {
         ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(legend);
+        ui.label(RichText::new(legend).font(theme::semibold(tokens::SIZE_TYPE_BODY)));
         if !description.is_empty() {
             ui.label(small(description, theme::colors(ui).text_muted));
         }
@@ -29,8 +29,8 @@ pub fn field<R>(
 ) -> R {
     let colors = theme::colors(ui);
     ui.vertical(|ui| {
-        ui.spacing_mut().item_spacing.y = 2.0;
-        ui.label(small(label, colors.text));
+        ui.spacing_mut().item_spacing.y = 4.0;
+        ui.label(RichText::new(label).font(theme::medium(tokens::SIZE_TYPE_SMALL)));
         if !description.is_empty() {
             ui.label(small(description, colors.text_muted));
         }
@@ -63,14 +63,14 @@ pub fn text_input(
         .fill(colors.surface)
         .stroke(Stroke::new(1.0, border))
         .corner_radius(tokens::SIZE_RADIUS_CTL)
-        .inner_margin(Margin::symmetric(8, 0))
+        .inner_margin(Margin::symmetric(12, 0))
         .show(ui, |ui| {
             let edit = TextEdit::singleline(text)
                 .frame(Frame::NONE)
                 .margin(Margin::ZERO)
                 .align(egui::Align2::LEFT_CENTER)
                 .min_size(vec2(0.0, inner))
-                .desired_width(width - 18.0);
+                .desired_width(width - 26.0);
             ui.add(edit)
         });
     let response = shown.inner;
@@ -104,7 +104,9 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     let square =
         Rect::from_min_size(pos2(rect.left(), rect.center().y - BOX / 2.0), vec2(BOX, BOX));
     let (fill, border) = if *checked {
-        (colors.accent, colors.accent)
+        (colors.accent_fill, colors.accent_fill)
+    } else if response.hovered() {
+        (colors.surface, colors.text_muted)
     } else {
         (colors.surface, colors.border_strong)
     };

@@ -8,7 +8,7 @@ use eframe::egui::{Align, Context, Layout, ScrollArea, Ui, vec2};
 use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
-use self_egui::widgets::{NavItem, Tone, notice, work_area};
+use self_egui::widgets::{Row, Tone, has_sidebar, notice, rows, work_area};
 
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
@@ -16,7 +16,8 @@ use crate::buffer::{BufferView, Source};
 use crate::clips::{self, Clip, ClipList, OpenError};
 use crate::review::{Command, Review};
 
-const LIST_WIDTH: f32 = 240.0;
+const LIST_WIDTH: f32 = 340.0;
+const SMALL_LIST_WIDTH: f32 = 240.0;
 
 pub struct Clips {
     list: ClipList,
@@ -87,10 +88,11 @@ impl Clips {
             return;
         }
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
-            let size = vec2(LIST_WIDTH, ui.available_height());
+            let width = if has_sidebar(ui) { LIST_WIDTH } else { SMALL_LIST_WIDTH };
+            let size = vec2(width, ui.available_height());
             ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                ui.set_width(LIST_WIDTH);
-                self.show_list(ui, &clips);
+                ui.set_width(width);
+                rows(ui, |ui| self.show_list(ui, &clips));
             });
             let size = ui.available_size();
             ui.allocate_ui_with_layout(size, Layout::bottom_up(Align::Min), |ui| {
@@ -108,12 +110,11 @@ impl Clips {
     fn show_list(&mut self, ui: &mut Ui, clips: &[Clip]) {
         let now = SystemTime::now();
         let mut chosen = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 2.0;
-            for clip in clips {
+        ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
+            for (index, clip) in clips.iter().enumerate() {
                 let is_open = self.is_current(&clip.path);
                 let meta = describe(clip, now);
-                let item = NavItem::new(&clip.name).meta(&meta).selected(is_open);
+                let item = Row::new(&clip.name, &meta).first(index == 0).selected(is_open);
                 let path = clip.path.display().to_string();
                 if ui.add(item).on_hover_text(path).clicked() && !is_open {
                     chosen = Some(clip.clone());

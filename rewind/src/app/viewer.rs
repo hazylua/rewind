@@ -140,7 +140,7 @@ fn controls(
     let paused = screen.playback == Playback::Paused;
     let frame = screen.picture.as_ref().filter(|_| paused);
     let time = frame.map_or(screen.position, |picture| picture.at);
-    ui.label(RichText::new(timecode(time)).monospace());
+    ui.label(timecode(time));
     let (text, hint) = match showing {
         Showing::Clip => (format!("/ {}", timecode(recorded.end)), "The clip's length"),
         Showing::Buffer(_) => {
@@ -148,21 +148,21 @@ fn controls(
             (format!("-{behind:.1} s"), "Behind the newest recorded frame")
         }
     };
-    ui.label(RichText::new(text).monospace().color(muted)).on_hover_text(hint);
+    ui.label(RichText::new(text).color(muted)).on_hover_text(hint);
     if let Playback::Playing(speed) = screen.playback
         && speed != 1.0
     {
-        ui.label(RichText::new(format!("{speed}x")).monospace());
+        ui.label(format!("{speed}x"));
     }
     if let Some(picture) = &screen.picture {
-        ui.label(RichText::new(format!("frame {}", picture.number)).monospace().color(muted));
+        ui.label(RichText::new(format!("frame {}", picture.number)).color(muted));
     }
     if let Some(gap) = screen.since_previous
         && paused
     {
         let ms = gap.as_millis_f64();
         let text = format!("+{ms:.1} ms, {:.1} frames at 60 Hz", ms * 60.0 / 1000.0);
-        ui.add(Label::new(RichText::new(text).monospace().color(muted)).truncate())
+        ui.add(Label::new(RichText::new(text).color(muted)).truncate())
             .on_hover_text("Since the frame before");
     }
 }

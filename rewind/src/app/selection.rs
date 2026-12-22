@@ -90,7 +90,7 @@ impl Marks {
         }
         self.clear_button(ui);
         segmented(ui, &mut self.cut, &[(Cut::Fast, "Fast"), (Cut::Exact, "Exact")]);
-        ui.label(RichText::new(seconds(span)).monospace());
+        ui.label(seconds(span));
         if self.cut == Cut::Exact {
             let text = "The file has exactly these frames";
             ui.add(Label::new(quiet(text.to_owned())).truncate())
