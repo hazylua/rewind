@@ -150,7 +150,7 @@ impl SettingsScreen {
             let problem = find(problems, "buffer_seconds");
             number(ui, name, "", problem, &mut draft.buffer_seconds);
             let name = "Disk limit in GB";
-            let hint = format!("Leave empty for {}, twice the estimate.", file_size(automatic));
+            let hint = format!("Default: {}", file_size(automatic));
             let problem = find(problems, "max_disk_gb");
             number(ui, name, &hint, problem, &mut draft.max_disk_gb);
             let default = buffer::buffer_folder(&Settings::default());
@@ -172,7 +172,7 @@ impl SettingsScreen {
                 segmented(ui, &mut draft.rest.quality, &options);
             });
             let name = "Bitrate limit in Mbit/s";
-            let hint = "Leave empty for the quality's own limit.";
+            let hint = "Default: set by the quality";
             let problem = find(problems, "custom_bitrate_mbps");
             number(ui, name, hint, problem, &mut draft.custom_bitrate_mbps);
             let hint = "HEVC files are smaller, but fewer programs open them.";
@@ -203,7 +203,7 @@ impl SettingsScreen {
             let problem = find(problems, "keyframe_interval_ms");
             number(ui, name, hint, problem, &mut draft.keyframe_interval_ms);
             checkbox(ui, &mut draft.rest.capture_cursor, "Record the mouse pointer");
-            let hint = "Part of its name. Leave empty for the one that drives the game's monitor.";
+            let hint = "Part of its name. Default: the one that drives the game's monitor";
             field(ui, "Graphics adapter", hint, None, |ui| {
                 let adapter = draft.rest.capture_adapter.get_or_insert_default();
                 text_input(ui, "Graphics adapter", adapter, TEXT, false);
@@ -390,7 +390,7 @@ fn folder(ui: &mut Ui, name: &str, hint: &str, text: &mut String) -> bool {
 }
 
 fn describe_default(folder: Option<&Path>) -> String {
-    folder.map(|folder| format!("Leave empty for {}.", folder.display())).unwrap_or_default()
+    folder.map(|folder| format!("Default: {}", folder.display())).unwrap_or_default()
 }
 
 fn file_size(bytes: u64) -> String {

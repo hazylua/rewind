@@ -456,9 +456,7 @@ impl App {
         self.screen = SettingsScreen::new(&settings);
         if let Err(error) = saved {
             tracing::error!(error, "can't save the settings");
-            self.screen.problem = Some(format!(
-                "Settings applied but not saved, so they end with this session: {error}"
-            ));
+            self.screen.problem = Some(format!("Settings applied but not saved: {error}"));
         }
         if let Err(error) = self.follow_clips_folder(ctx, &settings) {
             tracing::error!(%error, "can't list the clips");
@@ -487,9 +485,8 @@ impl App {
             (Step::Saving, Some(session)) => match session.view.status().saved_buffer {
                 Some(Ok(_)) => renewal.step = Step::Stopping,
                 Some(Err(error)) => {
-                    self.screen.problem = Some(format!(
-                        "Couldn't save the buffer. Your settings haven't changed: {error}"
-                    ));
+                    self.screen.problem =
+                        Some(format!("Couldn't save the buffer: {error}. Settings not saved."));
                     self.renewal = None;
                 }
                 None => {}
@@ -542,14 +539,13 @@ impl App {
                 let length = duration_text(recorded_seconds(segments));
                 ui.label(if is_choice {
                     let what = &status.title;
-                    format!("Choosing another program deletes {length} of {what}.")
-                } else if can_save {
-                    format!("This deletes the current {length} unless you save it first.")
+                    format!(
+                        "Choosing another program will delete {length} of {what}. Are you sure?"
+                    )
                 } else if can_start {
-                    format!("This deletes the current {length}.")
+                    format!("Starting a new buffer will delete {length}.")
                 } else {
-                    "The game's window isn't open. Open it, then apply the settings again."
-                        .to_owned()
+                    "Can't apply settings: the game's window isn't open.".to_owned()
                 });
             },
             |ui| {
@@ -578,7 +574,7 @@ impl App {
                     renewal.step = Step::Saving;
                 } else {
                     self.renewal = None;
-                    let busy = "The buffer is busy, so nothing changed. Try again.";
+                    let busy = "The buffer is busy. Try again.";
                     self.screen.problem = Some(busy.to_owned());
                 }
             }
@@ -654,7 +650,7 @@ impl App {
             && let Some(session) = &self.session
             && !session.view.save_clip()
         {
-            let busy = "The buffer is busy, so the clip wasn't saved. Try again.";
+            let busy = "The clip wasn't saved: the buffer is busy. Try again.";
             session.view.add_problem(busy.to_owned());
         }
     }
@@ -710,8 +706,8 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
     let (tone, word) = match status.recording {
         Recording::Starting => (Tone::Neutral, "Starting"),
         Recording::Running => (Tone::Success, "Recording"),
-        Recording::Paused => (Tone::Neutral, "Paused while the game is minimised"),
-        Recording::TargetLost => (Tone::Warning, "Paused until the game's window is back"),
+        Recording::Paused => (Tone::Neutral, "Paused while minimised"),
+        Recording::TargetLost => (Tone::Warning, "Paused while the game is closed"),
         Recording::Stopped => (Tone::Neutral, "Stopped"),
         Recording::Failed => (Tone::Danger, "Recording failed"),
     };

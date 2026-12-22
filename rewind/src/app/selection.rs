@@ -136,7 +136,7 @@ impl Marks {
         if let Some(path) = answer
             && !view.export((range.start, range.end), cut, path)
         {
-            view.add_problem("The buffer is busy, so the clip wasn't exported. Try again.".into());
+            view.add_problem("The clip wasn't exported: the buffer is busy. Try again.".into());
         }
     }
 
