@@ -79,7 +79,7 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     ])?;
     let icon = TrayIconBuilder::new()
         .with_tooltip("rewind")
-        .with_icon(Icon::from_rgba(draw(), SIZE, SIZE)?)
+        .with_icon(Icon::from_rgba(TRAY_ICON.to_vec(), TRAY_SIZE, TRAY_SIZE)?)
         .with_menu(Box::new(menu))
         .with_menu_on_left_click(false)
         .build()?;
@@ -106,36 +106,24 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
 }
 
 pub fn window_icon() -> IconData {
-    IconData { rgba: draw(), width: SIZE, height: SIZE }
+    IconData { rgba: WINDOW_ICON.to_vec(), width: WINDOW_SIZE, height: WINDOW_SIZE }
 }
 
-const SIZE: u32 = 32;
-
-fn draw() -> Vec<u8> {
-    let mut pixels = Vec::with_capacity((SIZE * SIZE * 4) as usize);
-    for y in 0..SIZE as i32 {
-        for x in 0..SIZE as i32 {
-            let twice_from_middle = (2 * y + 1 - SIZE as i32).abs();
-            let in_triangle =
-                |tip: i32| (tip..tip + 10).contains(&x) && twice_from_middle <= (x - tip) * 2;
-            let lit = in_triangle(5) || in_triangle(16);
-            pixels.extend(if lit { [240, 246, 252, 255] } else { [13, 17, 23, 255] });
-        }
-    }
-    pixels
-}
+const TRAY_SIZE: u32 = 32;
+const TRAY_ICON: &[u8] = include_bytes!("../../assets/icon/icon-32.rgba");
+const WINDOW_SIZE: u32 = 64;
+const WINDOW_ICON: &[u8] = include_bytes!("../../assets/icon/icon-64.rgba");
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn the_icon_is_the_same_above_and_below_the_middle() {
-        let pixels = draw();
-        let rows: Vec<&[u8]> = pixels.chunks(SIZE as usize * 4).collect();
-        assert_eq!(rows.len(), SIZE as usize);
-        assert!(rows.iter().eq(rows.iter().rev()));
-        assert!(pixels.chunks(4).any(|pixel| pixel[0] == 240));
+    fn the_icons_hold_one_rgba_pixel_per_point() {
+        assert_eq!(TRAY_ICON.len(), (TRAY_SIZE * TRAY_SIZE * 4) as usize);
+        assert_eq!(WINDOW_ICON.len(), (WINDOW_SIZE * WINDOW_SIZE * 4) as usize);
+        assert!(TRAY_ICON.chunks(4).any(|pixel| pixel[3] == 0));
+        assert!(TRAY_ICON.chunks(4).any(|pixel| pixel[3] == 255));
     }
 
     #[test]
