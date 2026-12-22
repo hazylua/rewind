@@ -49,7 +49,7 @@ impl Viewer {
         let message = match (&screen.error, showing) {
             (Some(error), _) if recorded.is_some() => error,
             (_, Showing::Clip) => "Opening the clip…",
-            (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => "Nothing was recorded.",
+            (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => "Nothing recorded",
             _ => "Waiting for the first picture…",
         };
         match (&self.texture, &screen.picture) {

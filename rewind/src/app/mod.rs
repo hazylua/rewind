@@ -358,8 +358,7 @@ impl eframe::App for App {
                     if let Some(target) = self.chooser.show(ui) {
                         self.wanted = Some(Wanted::Program(target));
                         if let Err(error) = self.start_session(ui.ctx(), Earlier::Continue) {
-                            self.chooser
-                                .say(format!("Couldn't start recording. Try again: {error}"));
+                            self.chooser.say(format!("Couldn't start recording: {error}"));
                         }
                     }
                 }
@@ -460,8 +459,7 @@ impl App {
         }
         if let Err(error) = self.follow_clips_folder(ctx, &settings) {
             tracing::error!(%error, "can't list the clips");
-            self.screen.problem =
-                Some(format!("Can't read the new clips folder. Choose another: {error}"));
+            self.screen.problem = Some(format!("Can't read the new clips folder: {error}"));
         }
         self.settings = settings;
     }
@@ -514,8 +512,7 @@ impl App {
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
                 self.renewal = None;
                 if let Err(error) = self.start_session(ctx, Earlier::Delete) {
-                    self.screen.problem =
-                        Some(format!("Couldn't start recording. Try again: {error}"));
+                    self.screen.problem = Some(format!("Couldn't start recording: {error}"));
                 }
             }
             (Step::Emptying(_), _) => ctx.request_repaint_after(Duration::from_millis(10)),
@@ -528,9 +525,9 @@ impl App {
         let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
         let can_start = can_save || status.recording == Recording::Failed || is_choice;
         let (title, go_on) = if is_choice {
-            ("Record something else?", "Stop recording")
+            ("Record something else", "Stop recording")
         } else {
-            ("Start a new buffer?", "Delete buffer")
+            ("Start a new buffer", "Delete buffer")
         };
         let decision = dialog(
             ui,

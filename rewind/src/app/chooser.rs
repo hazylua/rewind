@@ -46,7 +46,7 @@ impl Chooser {
         }
         if self.choices.is_empty() {
             let area = ui.available_rect_before_wrap();
-            work_area(ui, area, "No windows to record. Open the game.");
+            work_area(ui, area, "No open windows");
             return None;
         }
         let last = self.last.as_ref();

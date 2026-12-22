@@ -83,7 +83,7 @@ impl Clips {
             self.problem = None;
         }
         if clips.is_empty() {
-            work_area(ui, ui.available_rect_before_wrap(), "No clips yet");
+            work_area(ui, ui.available_rect_before_wrap(), "No clips");
             return;
         }
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {

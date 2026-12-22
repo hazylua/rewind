@@ -252,8 +252,7 @@ impl SettingsScreen {
                     Ok(()) => self.starts = starts,
                     Err(error) => {
                         tracing::error!(%error, "can't change whether Windows starts rewind");
-                        self.problem =
-                            Some(format!("Couldn't change Start with Windows. Try again: {error}"));
+                        self.problem = Some(format!("Couldn't change Start with Windows: {error}"));
                     }
                 }
             }
