@@ -73,9 +73,9 @@ impl Marks {
         let quiet = |text: String| RichText::new(text).color(muted);
         let Some(span) = self.selection.span(segments) else {
             let hint = match (self.selection.first(), self.selection.last()) {
-                (Some(first), _) => format!("From {}. Now mark the end.", timecode(first)),
-                (_, Some(last)) => format!("Until {}. Now mark the start.", timecode(last)),
-                _ => "Mark the start and the end of a clip to export it.".to_owned(),
+                (Some(first), _) => format!("From {}. Mark the end.", timecode(first)),
+                (_, Some(last)) => format!("Until {}. Mark the start.", timecode(last)),
+                _ => "Mark a start and an end to export a clip.".to_owned(),
             };
             if !self.selection.is_empty() {
                 self.clear_button(ui);
@@ -108,7 +108,7 @@ impl Marks {
     }
 
     fn clear_button(&mut self, ui: &mut Ui) {
-        if ui.add(Button::new(Variant::Ghost, "Clear")).clicked() {
+        if ui.add(Button::new(Variant::Ghost, "Clear selection")).clicked() {
             self.selection = Selection::default();
         }
     }
@@ -136,7 +136,7 @@ impl Marks {
         if let Some(path) = answer
             && !view.export((range.start, range.end), cut, path)
         {
-            view.add_problem("The clip wasn't exported: the buffer is busy. Try again.".into());
+            view.add_problem("The buffer is busy, so the clip wasn't exported. Try again.".into());
         }
     }
 

@@ -38,8 +38,8 @@ OutputBaseFilename=rewind-{#Version}-setup
 
 [Tasks]
 ; Both are only offered while they aren't there already, so an update changes neither.
-Name: autostart; Description: "Start with &Windows, and record the program chosen last once it opens"; Flags: unchecked; Check: not StartsWithWindows
-Name: desktop; Description: "Put a shortcut on the &desktop"; Flags: unchecked; Check: not HasDesktopShortcut
+Name: autostart; Description: "Start with &Windows"; Flags: unchecked; Check: not StartsWithWindows
+Name: desktop; Description: "Add a &desktop shortcut"; Flags: unchecked; Check: not HasDesktopShortcut
 
 [InstallDelete]
 ; Crates come and go between versions.

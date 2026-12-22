@@ -83,7 +83,7 @@ impl Clips {
             self.problem = None;
         }
         if clips.is_empty() {
-            work_area(ui, ui.available_rect_before_wrap(), "Clips you save are listed here.");
+            work_area(ui, ui.available_rect_before_wrap(), "No clips yet");
             return;
         }
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
@@ -98,7 +98,7 @@ impl Clips {
                     Some(open) => open.show(ui),
                     None => {
                         let area = ui.available_rect_before_wrap();
-                        work_area(ui, area, "Choose a clip from the list.");
+                        work_area(ui, area, "No clip selected");
                     }
                 }
             });

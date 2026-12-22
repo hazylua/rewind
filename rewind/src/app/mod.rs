@@ -358,12 +358,13 @@ impl eframe::App for App {
                     if let Some(target) = self.chooser.show(ui) {
                         self.wanted = Some(Wanted::Program(target));
                         if let Err(error) = self.start_session(ui.ctx(), Earlier::Continue) {
-                            self.chooser.say(format!("Recording can't start: {error}"));
+                            self.chooser
+                                .say(format!("Couldn't start recording. Try again: {error}"));
                         }
                     }
                 }
                 (Page::Buffer, None) => {
-                    work_area(ui, ui.available_rect_before_wrap(), "A new buffer is starting.");
+                    work_area(ui, ui.available_rect_before_wrap(), "Starting a new buffer…");
                 }
                 (Page::Clips, _) => {
                     if let Some(review) = self.clips.review() {
@@ -456,12 +457,13 @@ impl App {
         if let Err(error) = saved {
             tracing::error!(error, "can't save the settings");
             self.screen.problem = Some(format!(
-                "The settings are in use, but the next start won't have them: {error}"
+                "Settings applied but not saved, so they end with this session: {error}"
             ));
         }
         if let Err(error) = self.follow_clips_folder(ctx, &settings) {
             tracing::error!(%error, "can't list the clips");
-            self.screen.problem = Some(format!("The new clips folder can't be listed: {error}"));
+            self.screen.problem =
+                Some(format!("Can't read the new clips folder. Choose another: {error}"));
         }
         self.settings = settings;
     }
@@ -486,7 +488,7 @@ impl App {
                 Some(Ok(_)) => renewal.step = Step::Stopping,
                 Some(Err(error)) => {
                     self.screen.problem = Some(format!(
-                        "The buffer couldn't be saved, so nothing was changed: {error}"
+                        "Couldn't save the buffer. Your settings haven't changed: {error}"
                     ));
                     self.renewal = None;
                 }
@@ -515,7 +517,8 @@ impl App {
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
                 self.renewal = None;
                 if let Err(error) = self.start_session(ctx, Earlier::Delete) {
-                    self.screen.problem = Some(format!("Recording can't start: {error}"));
+                    self.screen.problem =
+                        Some(format!("Couldn't start recording. Try again: {error}"));
                 }
             }
             (Step::Emptying(_), _) => ctx.request_repaint_after(Duration::from_millis(10)),
@@ -530,7 +533,7 @@ impl App {
         let (title, go_on) = if is_choice {
             ("Record something else?", "Stop recording")
         } else {
-            ("Start a new buffer?", "Discard")
+            ("Start a new buffer?", "Delete buffer")
         };
         let decision = dialog(
             ui,
@@ -539,23 +542,13 @@ impl App {
                 let length = duration_text(recorded_seconds(segments));
                 ui.label(if is_choice {
                     let what = &status.title;
-                    format!(
-                        "Recording stops, and you choose what comes next. The buffer has \
-                         {length} of {what}. It's deleted if you choose another program."
-                    )
+                    format!("Choosing another program deletes {length} of {what}.")
                 } else if can_save {
-                    format!(
-                        "The new settings need a new buffer. The current one has {length}, \
-                         which is deleted unless you save it as a clip first."
-                    )
+                    format!("This deletes the current {length} unless you save it first.")
                 } else if can_start {
-                    format!(
-                        "Recording starts again with a new buffer. The current one has \
-                         {length}, which is deleted."
-                    )
+                    format!("This deletes the current {length}.")
                 } else {
-                    "The new settings need a new buffer, and that needs the game's window on \
-                     screen. Open the game, then apply the settings again."
+                    "The game's window isn't open. Open it, then apply the settings again."
                         .to_owned()
                 });
             },
@@ -567,7 +560,7 @@ impl App {
                     }
                 };
                 if can_save {
-                    offer(Variant::Primary, "Save current buffer", Decision::Save);
+                    offer(Variant::Primary, "Save buffer", Decision::Save);
                 }
                 if can_start {
                     offer(Variant::Danger, go_on, Decision::Discard);
@@ -585,7 +578,7 @@ impl App {
                     renewal.step = Step::Saving;
                 } else {
                     self.renewal = None;
-                    let busy = "Nothing was changed: the buffer is busy. Try again.";
+                    let busy = "The buffer is busy, so nothing changed. Try again.";
                     self.screen.problem = Some(busy.to_owned());
                 }
             }
@@ -661,7 +654,7 @@ impl App {
             && let Some(session) = &self.session
             && !session.view.save_clip()
         {
-            let busy = "The clip wasn't saved: the buffer is busy. Try again.";
+            let busy = "The buffer is busy, so the clip wasn't saved. Try again.";
             session.view.add_problem(busy.to_owned());
         }
     }
@@ -718,9 +711,7 @@ fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         Recording::Starting => (Tone::Neutral, "Starting"),
         Recording::Running => (Tone::Success, "Recording"),
         Recording::Paused => (Tone::Neutral, "Paused while the game is minimised"),
-        Recording::TargetLost => {
-            (Tone::Warning, "Target lost. Recording goes on when the game has a window again")
-        }
+        Recording::TargetLost => (Tone::Warning, "Paused until the game's window is back"),
         Recording::Stopped => (Tone::Neutral, "Stopped"),
         Recording::Failed => (Tone::Danger, "Recording failed"),
     };

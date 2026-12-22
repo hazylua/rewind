@@ -103,7 +103,7 @@ impl SettingsScreen {
         let changed = self.draft != Draft::of(situation.current);
         let mut apply = false;
         super::viewer::row(ui, |ui| {
-            let label = if situation.failed { "Start recording again" } else { "Apply" };
+            let label = if situation.failed { "Start recording again" } else { "Apply settings" };
             let button = Button::new(Variant::Primary, label);
             apply = ui.add_enabled(valid && (changed || situation.failed), button).clicked();
             let undo = Button::new(Variant::Secondary, "Undo changes");
@@ -111,13 +111,13 @@ impl SettingsScreen {
                 self.draft = Draft::of(situation.current);
             }
             let hint = if !valid {
-                "Correct the marked settings first."
+                "Correct the marked settings to apply them."
             } else if !changed || situation.failed {
                 ""
             } else if situation.current.needs_new_buffer(settings) {
-                "These changes start a new buffer."
+                "Starts a new buffer."
             } else {
-                "These changes apply without stopping."
+                "Applies without stopping."
             };
             let muted = theme::colors(ui).text_muted;
             ui.add(Label::new(RichText::new(hint).color(muted)).truncate());
@@ -135,7 +135,7 @@ impl SettingsScreen {
     ) {
         let size = encoded_size(situation.captured.unwrap_or(FULL_HD), settings.output_scale);
         let estimate = format!(
-            "At most {} on disk for {}:{:02} at {} x {}.",
+            "At most {} on disk for {}:{:02} at {} x {}",
             file_size(settings.estimated_bytes(size)),
             settings.buffer_seconds / 60,
             settings.buffer_seconds % 60,
@@ -150,12 +150,11 @@ impl SettingsScreen {
             let problem = find(problems, "buffer_seconds");
             number(ui, name, "", problem, &mut draft.buffer_seconds);
             let name = "Disk limit in GB";
-            let hint = format!("Empty means {}, twice the estimate.", file_size(automatic));
+            let hint = format!("Leave empty for {}, twice the estimate.", file_size(automatic));
             let problem = find(problems, "max_disk_gb");
             number(ui, name, &hint, problem, &mut draft.max_disk_gb);
             let default = buffer::buffer_folder(&Settings::default());
-            let hint =
-                describe_default(default.ok().as_deref(), "Changing it starts a new buffer.");
+            let hint = describe_default(default.ok().as_deref());
             choose = folder(ui, "Buffer folder", &hint, &mut draft.buffer_folder);
         });
         if choose {
@@ -165,10 +164,7 @@ impl SettingsScreen {
 
     fn show_video(&mut self, ui: &mut Ui, situation: &Situation, problems: &Problems) {
         let draft = &mut self.draft;
-        let mut description = "Changing any of these starts a new buffer.".to_owned();
-        if let Some(encoder) = situation.encoder {
-            description = format!("{description} {}", describe_encoder(encoder));
-        }
+        let description = situation.encoder.map(describe_encoder).unwrap_or_default();
         fieldset(ui, "Video", &description, |ui| {
             field(ui, "Quality", "", None, |ui| {
                 let options =
@@ -176,19 +172,14 @@ impl SettingsScreen {
                 segmented(ui, &mut draft.rest.quality, &options);
             });
             let name = "Bitrate limit in Mbit/s";
-            let hint = "Empty means the limit that comes with the quality.";
+            let hint = "Leave empty for the quality's own limit.";
             let problem = find(problems, "custom_bitrate_mbps");
             number(ui, name, hint, problem, &mut draft.custom_bitrate_mbps);
-            field(
-                ui,
-                "Codec",
-                "HEVC files are smaller, but fewer programs open them.",
-                None,
-                |ui| {
-                    let options = [(Codec::H264, "H.264"), (Codec::Hevc, "HEVC")];
-                    segmented(ui, &mut draft.rest.codec, &options);
-                },
-            );
+            let hint = "HEVC files are smaller, but fewer programs open them.";
+            field(ui, "Codec", hint, None, |ui| {
+                let options = [(Codec::H264, "H.264"), (Codec::Hevc, "HEVC")];
+                segmented(ui, &mut draft.rest.codec, &options);
+            });
             field(ui, "Resolution", "", None, |ui| {
                 let options = [
                     (OutputScale::Full, "Full"),
@@ -197,7 +188,7 @@ impl SettingsScreen {
                 ];
                 segmented(ui, &mut draft.rest.output_scale, &options);
             });
-            let hint = "A cap drops frames, so they can't be reviewed or exported.";
+            let hint = "Frames over the cap aren't recorded.";
             field(ui, "Frame-rate cap", hint, None, |ui| {
                 let options = [
                     (FrameRateCap::Off, "Off"),
@@ -208,12 +199,11 @@ impl SettingsScreen {
                 segmented(ui, &mut draft.rest.frame_rate_cap, &options);
             });
             let name = "Keyframe interval in milliseconds";
-            let hint =
-                "Fast exports start and end at keyframes. Shorter intervals take more space.";
+            let hint = "Shorter intervals make fast exports tighter but take more space.";
             let problem = find(problems, "keyframe_interval_ms");
             number(ui, name, hint, problem, &mut draft.keyframe_interval_ms);
             checkbox(ui, &mut draft.rest.capture_cursor, "Record the mouse pointer");
-            let hint = "Part of its name. Empty means the one that drives the game's monitor.";
+            let hint = "Part of its name. Leave empty for the one that drives the game's monitor.";
             field(ui, "Graphics adapter", hint, None, |ui| {
                 let adapter = draft.rest.capture_adapter.get_or_insert_default();
                 text_input(ui, "Graphics adapter", adapter, TEXT, false);
@@ -222,11 +212,10 @@ impl SettingsScreen {
     }
 
     fn show_sound(&mut self, ui: &mut Ui, situation: &Situation) {
-        fieldset(ui, "Sound", "Changing this starts a new buffer.", |ui| {
+        fieldset(ui, "Sound", "", |ui| {
             checkbox(ui, &mut self.draft.rest.audio, "Record the game's sound");
             if situation.heard == Some(Heard::Everything) {
-                let text = "This version of Windows can't record the game alone, so the sound of \
-                            all programs is recorded.";
+                let text = "Records all programs. This version of Windows can't record one alone.";
                 ui.label(RichText::new(text).color(theme::colors(ui).text_muted));
             }
         });
@@ -237,7 +226,7 @@ impl SettingsScreen {
         let mut choose = false;
         fieldset(ui, "Clips", "", |ui| {
             let problem = find(problems, "save_hotkey");
-            let hint = "Saves a clip while the game has the focus, for example Ctrl+Alt+F10.";
+            let hint = "Saves a clip from inside the game, for example Ctrl+Alt+F10.";
             field(ui, "Hotkey", hint, Some(problem), |ui| {
                 let keys = &mut draft.rest.save_hotkey;
                 text_input(ui, "Hotkey", keys, TEXT, !problem.is_empty());
@@ -246,7 +235,7 @@ impl SettingsScreen {
             let problem = find(problems, "hotkey_save_seconds");
             number(ui, name, "", problem, &mut draft.hotkey_save_seconds);
             let default = buffer::clips_folder(&Settings::default());
-            let hint = describe_default(default.ok().as_deref(), "");
+            let hint = describe_default(default.ok().as_deref());
             choose = folder(ui, "Clips folder", &hint, &mut draft.clips_folder);
         });
         if choose {
@@ -255,8 +244,7 @@ impl SettingsScreen {
     }
 
     fn show_start(&mut self, ui: &mut Ui) {
-        let description = "Applies at once. rewind then waits beside the clock, and records \
-                           the program you chose last as soon as it opens.";
+        let description = "Waits beside the clock and records the last program when it opens.";
         fieldset(ui, "Start", description, |ui| {
             let mut starts = self.starts;
             if checkbox(ui, &mut starts, "Start with Windows").changed() {
@@ -264,7 +252,8 @@ impl SettingsScreen {
                     Ok(()) => self.starts = starts,
                     Err(error) => {
                         tracing::error!(%error, "can't change whether Windows starts rewind");
-                        self.problem = Some(format!("Starting with Windows can't change: {error}"));
+                        self.problem =
+                            Some(format!("Couldn't change Start with Windows. Try again: {error}"));
                     }
                 }
             }
@@ -372,12 +361,11 @@ impl Draft {
 fn describe_encoder(encoder: EncoderInUse) -> String {
     let name = encoder.name;
     match (encoder.kind, encoder.hand_off) {
-        (EncoderKind::MediaFoundation, _) => format!("The processor encodes, with {name}."),
-        (_, HandOff::ZeroCopy) => format!("The graphics card encodes, with {name}."),
-        (_, HandOff::CpuCopy) => format!(
-            "The graphics card encodes, with {name}. Frames go through main memory, which \
-             takes more of the processor."
-        ),
+        (EncoderKind::MediaFoundation, _) => format!("Encoded on the processor with {name}"),
+        (_, HandOff::ZeroCopy) => format!("Encoded on the graphics card with {name}"),
+        (_, HandOff::CpuCopy) => {
+            format!("Encoded on the graphics card with {name}, copying frames on the processor")
+        }
     }
 }
 
@@ -394,16 +382,15 @@ fn number(ui: &mut Ui, name: &str, hint: &str, problem: &str, text: &mut String)
 fn folder(ui: &mut Ui, name: &str, hint: &str, text: &mut String) -> bool {
     field(ui, name, hint, None, |ui| {
         ui.horizontal(|ui| {
-            text_input(ui, name, text, PATH.min(ui.available_width() - 90.0), false);
-            ui.add(Button::new(Variant::Secondary, "Choose")).clicked()
+            text_input(ui, name, text, PATH.min(ui.available_width() - 130.0), false);
+            ui.add(Button::new(Variant::Secondary, "Choose folder")).clicked()
         })
         .inner
     })
 }
 
-fn describe_default(folder: Option<&Path>, more: &str) -> String {
-    let default = folder.map(|folder| format!("Empty means {}.", folder.display()));
-    [default.as_deref().unwrap_or_default(), more].join(" ").trim().to_owned()
+fn describe_default(folder: Option<&Path>) -> String {
+    folder.map(|folder| format!("Leave empty for {}.", folder.display())).unwrap_or_default()
 }
 
 fn file_size(bytes: u64) -> String {
