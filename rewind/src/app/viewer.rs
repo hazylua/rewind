@@ -11,6 +11,7 @@ use self_egui::widgets::{Button, Variant, work_area};
 use self_egui::{theme, tokens};
 
 use crate::buffer::Recording;
+use crate::messages::message;
 use crate::review::{Command, Picture, Playback, Review, Screen};
 
 const ROOM_STEP: u32 = 32;
@@ -48,9 +49,11 @@ impl Viewer {
         self.update_texture(ui.ctx(), screen);
         let message = match (&screen.error, showing) {
             (Some(error), _) if recorded.is_some() => error,
-            (_, Showing::Clip) => "Opening the clip…",
-            (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => "Nothing was recorded.",
-            _ => "Waiting for the first picture…",
+            (_, Showing::Clip) => message!("viewer.openingClip"),
+            (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => {
+                message!("viewer.nothingRecorded")
+            }
+            _ => message!("viewer.waitingForPicture"),
         };
         match (&self.texture, &screen.picture) {
             (Some(texture), Some(_)) if screen.error.is_none() => {
@@ -115,13 +118,19 @@ fn controls(
 ) {
     ui.add_enabled_ui(recorded.is_some(), |ui| {
         let paused = screen.playback == Playback::Paused;
-        if ui.add(Button::new(Variant::Secondary, if paused { "Play" } else { "Pause" })).clicked()
+        if ui
+            .add(Button::new(
+                Variant::Secondary,
+                if paused { message!("viewer.play") } else { message!("viewer.pause") },
+            ))
+            .clicked()
         {
             review.send(if paused { Command::Play { speed: 1.0 } } else { Command::Pause });
         }
-        for (label, forward, hint) in
-            [("Previous", false, "The frame before ( , )"), ("Next", true, "The next frame ( . )")]
-        {
+        for (label, forward, hint) in [
+            (message!("viewer.previous"), false, message!("viewer.previousHint")),
+            (message!("viewer.next"), true, message!("viewer.nextHint")),
+        ] {
             let step = Button::new(Variant::Secondary, label);
             if ui.add(step).on_hover_text(hint).clicked() {
                 review.send(Command::Step { forward, pressed: Instant::now() });
@@ -130,7 +139,7 @@ fn controls(
         if showing == Showing::Clip {
             return;
         }
-        let live = Button::new(Variant::Secondary, "Live");
+        let live = Button::new(Variant::Secondary, message!("viewer.live"));
         if ui.add(live.selected(screen.playback == Playback::Live)).clicked() {
             review.send(Command::Live);
         }
@@ -142,10 +151,15 @@ fn controls(
     let time = frame.map_or(screen.position, |picture| picture.at);
     ui.label(RichText::new(timecode(time)).monospace());
     let (text, hint) = match showing {
-        Showing::Clip => (format!("/ {}", timecode(recorded.end)), "The clip's length"),
+        Showing::Clip => {
+            (format!("/ {}", timecode(recorded.end)), message!("viewer.clipLengthHint"))
+        }
         Showing::Buffer(_) => {
             let behind = (recorded.end - screen.position).as_millis_f64().max(0.0) / 1000.0;
-            (format!("-{behind:.1} s"), "Behind the newest recorded frame")
+            (
+                message!("viewer.behind", seconds = format!("{behind:.1}")),
+                message!("viewer.behindHint"),
+            )
         }
     };
     ui.label(RichText::new(text).monospace().color(muted)).on_hover_text(hint);
@@ -155,14 +169,22 @@ fn controls(
         ui.label(RichText::new(format!("{speed}x")).monospace());
     }
     if let Some(picture) = &screen.picture {
-        ui.label(RichText::new(format!("frame {}", picture.number)).monospace().color(muted));
+        ui.label(
+            RichText::new(message!("viewer.frameNumber", number = picture.number))
+                .monospace()
+                .color(muted),
+        );
     }
     if let Some(gap) = screen.since_previous
         && paused
     {
         let ms = gap.as_millis_f64();
-        let text = format!("+{ms:.1} ms, {:.1} frames at 60 Hz", ms * 60.0 / 1000.0);
+        let text = message!(
+            "viewer.sincePrevious",
+            milliseconds = format!("{ms:.1}"),
+            frames = format!("{:.1}", ms * 60.0 / 1000.0)
+        );
         ui.add(Label::new(RichText::new(text).monospace().color(muted)).truncate())
-            .on_hover_text("Since the frame before");
+            .on_hover_text(message!("viewer.sincePreviousHint"));
     }
 }

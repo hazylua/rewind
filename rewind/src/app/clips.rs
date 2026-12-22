@@ -14,6 +14,7 @@ use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
 use crate::clips::{self, Clip, ClipList, OpenError};
+use crate::messages::message;
 use crate::review::{Command, Review};
 
 const LIST_WIDTH: f32 = 240.0;
@@ -83,7 +84,7 @@ impl Clips {
             self.problem = None;
         }
         if clips.is_empty() {
-            work_area(ui, ui.available_rect_before_wrap(), "No clips yet");
+            work_area(ui, ui.available_rect_before_wrap(), message!("clips.none"));
             return;
         }
         ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
@@ -98,7 +99,7 @@ impl Clips {
                     Some(open) => open.show(ui),
                     None => {
                         let area = ui.available_rect_before_wrap();
-                        work_area(ui, area, "No clip selected");
+                        work_area(ui, area, message!("clips.noneSelected"));
                     }
                 }
             });
@@ -142,7 +143,9 @@ impl Clips {
         };
         match thread::Builder::new().name("open clip".to_owned()).spawn(read) {
             Ok(_) => self.opening = Some(Opening { clip, result }),
-            Err(error) => self.problem = Some(format!("{} can't be opened: {error}", clip.name)),
+            Err(error) => {
+                self.problem = Some(message!("clips.cantOpen", name = clip.name, error = error))
+            }
         }
     }
 
@@ -161,7 +164,7 @@ impl Clips {
             }
             Err(error) => {
                 self.open = None;
-                self.problem = Some(format!("{} can't be opened: {error}", clip.name));
+                self.problem = Some(message!("clips.cantOpen", name = clip.name, error = error));
             }
         }
     }
@@ -195,23 +198,23 @@ impl OpenClip {
 }
 
 fn describe(clip: &Clip, now: SystemTime) -> String {
-    let megabytes = clip.bytes as f64 / 1e6;
+    let megabytes = format!("{:.1}", clip.bytes as f64 / 1e6);
     let age = ago(now.duration_since(clip.modified).unwrap_or_default());
     let Some(length) = clip.length else {
-        return format!("Can't be read, {megabytes:.1} MB, {age}");
+        return message!("clips.descriptionUnreadable", megabytes = megabytes, age = age);
     };
     let seconds = (length.as_millis_f64() / 1000.0).round() as u64;
-    format!("{}:{:02}, {megabytes:.1} MB, {age}", seconds / 60, seconds % 60)
+    let length = format!("{}:{:02}", seconds / 60, seconds % 60);
+    message!("clips.description", length = length, megabytes = megabytes, age = age)
 }
 
 fn ago(age: Duration) -> String {
     let minutes = age.as_secs() / 60;
     match (minutes, minutes / 60, minutes / (24 * 60)) {
-        (0, ..) => "just now".to_owned(),
-        (minutes, 0, _) => format!("{minutes} min ago"),
-        (_, hours, 0) => format!("{hours} h ago"),
-        (_, _, 1) => "1 day ago".to_owned(),
-        (_, _, days) => format!("{days} days ago"),
+        (0, ..) => message!("clips.justNow").to_owned(),
+        (minutes, 0, _) => message!("clips.minutesAgo", minutes = minutes),
+        (_, hours, 0) => message!("clips.hoursAgo", hours = hours),
+        (_, _, days) => message!("clips.daysAgo", count = days),
     }
 }
 

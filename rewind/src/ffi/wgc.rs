@@ -32,19 +32,21 @@ use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, SharedTextures, Texture};
 
+use crate::messages::message;
+
 const POOL_BUFFERS: i32 = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("this version of Windows can't capture windows")]
+    #[error("{}", message!("capture.unsupported"))]
     Unsupported,
-    #[error("Windows can't capture this window: {0}")]
+    #[error("{}", message!("capture.cantCaptureWindow", error = .0))]
     WindowNotCapturable(windows::core::Error),
-    #[error("Windows Graphics Capture failed: {0}")]
+    #[error("{}", message!("capture.failed", error = .0))]
     Support(#[from] graphics_capture_api::Error),
     #[error(transparent)]
     Direct3D(#[from] d3d::Error),
-    #[error("Windows Graphics Capture failed: {0}")]
+    #[error("{}", message!("capture.failed", error = .0))]
     Windows(#[from] windows::core::Error),
 }
 

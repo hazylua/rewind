@@ -14,7 +14,7 @@ fn main() -> ExitCode {
     rfd::MessageDialog::new()
         .set_level(rfd::MessageLevel::Error)
         .set_title("rewind")
-        .set_description(format!("rewind can't go on: {error:#}"))
+        .set_description(command_line::failure_text(&error))
         .show();
     ExitCode::FAILURE
 }

@@ -25,6 +25,7 @@ use crate::capture::{self, CaptureCounters, Wanted};
 use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
 use crate::hotkeys::{self, Hotkey};
+use crate::messages::message;
 use clip::Encoding;
 #[cfg(test)]
 pub use clip::{Clip, Part, save as save_clip};
@@ -77,9 +78,9 @@ pub fn run(
 ) -> anyhow::Result<Report> {
     let (title, window) = wanted.find()?;
     if !capture::is_showing(window) {
-        bail!("{title} is minimised. Restore it first, so that its size is known");
+        bail!(message!("buffer.windowMinimised", title = title));
     }
-    let monitor = window.monitor().context("the window isn't on any monitor")?;
+    let monitor = window.monitor().context(message!("capture.offMonitor"))?;
     let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
     let format =
         VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
@@ -179,12 +180,12 @@ pub fn run(
     }
 
     follower.stop();
-    let encoding = encoding.join().map_err(|_| anyhow!("the encode thread crashed"))?;
+    let encoding = encoding.join().map_err(|_| anyhow!(message!("encoder.threadCrashed")))?;
     let _delivered = messages.send(Message::Stop);
     let kept = keeping
         .join()
-        .map_err(|_| anyhow!("the buffer thread crashed"))?
-        .context("can't manage the segments in the buffer folder")?;
+        .map_err(|_| anyhow!(message!("buffer.threadCrashed")))?
+        .context(message!("buffer.cantManageSegments"))?;
     encoding?;
 
     let report = Report {
@@ -213,7 +214,7 @@ fn register_hotkey(
         .inspect(|_| tracing::info!(keys = settings.save_hotkey, "the save hotkey is ready"))
         .inspect_err(|error| {
             tracing::error!("{error}. Clips can't be saved with it");
-            view.add_problem(format!("{error}. Clips can't be saved with it."));
+            view.add_problem(message!("hotkeys.cantUseForClips", error = error));
         })
         .ok()
 }
@@ -236,7 +237,8 @@ pub fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     if let Some(folder) = &settings.buffer_folder {
         return Ok(folder.clone());
     }
-    let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
+    let local = env::var_os("LOCALAPPDATA")
+        .with_context(|| message!("app.missingVariable", name = "LOCALAPPDATA"))?;
     Ok(PathBuf::from(local).join("rewind").join("buffer"))
 }
 
@@ -244,6 +246,7 @@ pub fn clips_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     if let Some(folder) = &settings.clips_folder {
         return Ok(folder.clone());
     }
-    let home = env::var_os("USERPROFILE").context("USERPROFILE isn't set")?;
+    let home = env::var_os("USERPROFILE")
+        .with_context(|| message!("app.missingVariable", name = "USERPROFILE"))?;
     Ok(PathBuf::from(home).join("Videos").join("rewind"))
 }

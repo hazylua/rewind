@@ -10,6 +10,8 @@ use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::core::Interface;
 use windows_capture::monitor::Monitor;
 
+use crate::messages::message;
+
 pub use compare::Comparer;
 pub use compute::{
     ComputeQueue, Nv12Converter, Nv12Planes, Nv12Readback, SharedTextures, Texture,
@@ -18,13 +20,13 @@ pub use compute::{
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("no graphics adapter drives the captured monitor")]
+    #[error("{}", message!("graphics.noAdapterForMonitor"))]
     NoAdapterForMonitor,
-    #[error("no graphics adapter has \"{0}\" in its name")]
+    #[error("{}", message!("graphics.noAdapterNamed", name = .0))]
     NoAdapterNamed(String),
-    #[error("Windows can't compile the conversion shader: {0}")]
+    #[error("{}", message!("graphics.cantCompileShader", error = .0))]
     Shader(String),
-    #[error("Direct3D call failed: {0}")]
+    #[error("{}", message!("graphics.direct3dFailed", error = .0))]
     Direct3D(#[from] windows::core::Error),
 }
 

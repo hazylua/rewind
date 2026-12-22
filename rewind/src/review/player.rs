@@ -13,6 +13,7 @@ use super::reader::{Decoded, PictureMaker, SegmentReader};
 use super::{Command, Picture, Playback, Screen, SharedScreen};
 use crate::audio::{Cue, Speaker};
 use crate::buffer::{BufferView, Segments};
+use crate::messages::message;
 
 const THREADS: usize = 4;
 const STEP_THREADS: usize = 6;
@@ -320,7 +321,7 @@ impl Player {
                     decoding.upcoming = None;
                     decoding.reader.close();
                 }
-                (RETRY, Some(format!("This moment can't be shown: {error}")))
+                (RETRY, Some(message!("viewer.cantShow", error = error)))
             }
         };
         if !self.hold() {

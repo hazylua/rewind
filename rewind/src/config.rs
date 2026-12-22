@@ -3,18 +3,35 @@ use std::{env, fs, io};
 
 use rewind_core::settings::{InvalidSetting, Settings};
 
+use crate::messages::message;
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("can't read {path}: {source}")]
+    #[error("{}", message!("settingsFile.cantRead", path = .path.display(), error = .source))]
     Unreadable { path: PathBuf, source: io::Error },
-    #[error("{path} isn't a valid settings file: {source}")]
+    #[error("{}", message!("settingsFile.malformed", path = .path.display(), error = .source))]
     Malformed { path: PathBuf, source: Box<toml::de::Error> },
-    #[error("{path}: {source}")]
-    Invalid { path: PathBuf, source: InvalidSetting },
-    #[error("can't write {path}: {source}")]
+    #[error("{}", describe_invalid(.path, .problem))]
+    Invalid { path: PathBuf, problem: InvalidSetting },
+    #[error("{}", message!("settingsFile.cantWrite", path = .path.display(), error = .source))]
     Unwritable { path: PathBuf, source: io::Error },
-    #[error("these settings can't be written: {0}")]
+    #[error("{}", message!("settingsFile.cantWriteSettings", error = .0))]
     Unrepresentable(#[from] toml::ser::Error),
+}
+
+fn describe_invalid(path: &Path, problem: &InvalidSetting) -> String {
+    let path = path.display();
+    match problem {
+        InvalidSetting::OutOfRange { name, min, max, value } => message!(
+            "settingsFile.outOfRange",
+            path = path,
+            name = name,
+            min = min,
+            max = max,
+            value = value
+        ),
+        InvalidSetting::Empty { name } => message!("settingsFile.empty", path = path, name = name),
+    }
 }
 
 pub fn default_path() -> Option<PathBuf> {
@@ -34,7 +51,7 @@ pub fn load(path: &Path) -> Result<Settings, ConfigError> {
     };
     match settings.validate() {
         Ok(()) => Ok(settings),
-        Err(source) => Err(ConfigError::Invalid { path, source }),
+        Err(problem) => Err(ConfigError::Invalid { path, problem }),
     }
 }
 

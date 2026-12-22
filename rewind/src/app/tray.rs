@@ -7,6 +7,7 @@ use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 use crate::buffer::{BufferView, Change};
+use crate::messages::message;
 
 const OPEN: &str = "open";
 const SAVE: &str = "save";
@@ -72,10 +73,10 @@ impl Requests {
 
 pub fn show(requests: &Arc<Requests>) -> anyhow::Result<TrayIcon> {
     let menu = Menu::with_items(&[
-        &MenuItem::with_id(OPEN, "Open rewind", true, None),
-        &MenuItem::with_id(SAVE, "Save clip", true, None),
+        &MenuItem::with_id(OPEN, message!("tray.open"), true, None),
+        &MenuItem::with_id(SAVE, message!("tray.saveClip"), true, None),
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(QUIT, "Stop and quit", true, None),
+        &MenuItem::with_id(QUIT, message!("app.stopAndQuit"), true, None),
     ])?;
     let icon = TrayIconBuilder::new()
         .with_tooltip("rewind")

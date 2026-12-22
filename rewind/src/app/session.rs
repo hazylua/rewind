@@ -13,6 +13,7 @@ use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
 use crate::capture::Wanted;
+use crate::messages::message;
 use crate::review::{Command, Review};
 
 pub type Outcome = Arc<Mutex<Option<anyhow::Result<Report>>>>;
@@ -115,7 +116,10 @@ impl Recorder {
         let controls = Controls { stop, changes: changed };
         let record = move || {
             let mut result = buffer::run(&settings, &wanted, earlier, duration, &controls, &view);
-            let error = result.as_ref().err().map(|error| format!("Recording stopped: {error:#}"));
+            let error = result
+                .as_ref()
+                .err()
+                .map(|error| message!("recording.stoppedBecause", error = format!("{error:#}")));
             let mut outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner);
             if let (Ok(report), Some(Ok(before))) = (&mut result, &*outcome) {
                 let earlier: Vec<PathBuf> = before.kept.clips.clone();

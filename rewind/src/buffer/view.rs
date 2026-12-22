@@ -13,6 +13,7 @@ use super::keeper::{Cut, Message};
 use super::runs::Run;
 use crate::audio::Heard;
 use crate::encode::{EncoderKind, HandOff, TIME_BASE};
+use crate::messages::message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Recording {
@@ -161,7 +162,8 @@ impl BufferView {
     }
 
     pub(super) fn set_heard(&self, heard: Result<Heard, String>) {
-        let problem = heard.as_ref().err().map(|error| format!("Sound isn't recorded: {error}"));
+        let problem =
+            heard.as_ref().err().map(|error| message!("sound.notRecorded", error = error));
         self.change(|state| state.status.heard = heard.ok());
         if let Some(problem) = problem {
             self.add_problem(problem);
@@ -183,9 +185,7 @@ impl BufferView {
     pub(super) fn set_encoder(&self, encoder: EncoderInUse) {
         self.change(|state| state.status.encoder = Some(encoder));
         if encoder.kind == EncoderKind::MediaFoundation {
-            let problem = "No graphics card here can encode the video, so the processor does. \
-                           That can slow the game down. A lower quality or resolution helps.";
-            self.add_problem(problem.to_owned());
+            self.add_problem(message!("encoder.usesProcessor").to_owned());
         }
     }
 

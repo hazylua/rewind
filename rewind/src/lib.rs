@@ -11,5 +11,6 @@ mod ffi;
 pub mod frame_check;
 pub mod hotkeys;
 pub mod logging;
+mod messages;
 pub mod recording;
 pub mod review;
