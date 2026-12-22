@@ -100,7 +100,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             .with_title("rewind")
             .with_icon(tray::window_icon())
             .with_inner_size([1100.0, 780.0])
-            .with_min_inner_size([560.0, 420.0]),
+            .with_min_inner_size([640.0, 420.0]),
         ..Default::default()
     };
     options.wgpu_options.wgpu_setup = WgpuSetup::CreateNew(gpu);

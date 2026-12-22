@@ -95,16 +95,54 @@ fn parts(
         .inner
     });
     let frame = Frame::new().inner_margin(Margin::same(12));
-    Panel::bottom("self-sidebar-foot").resizable(false).frame(frame).show(ui, |ui| {
+    let bottom = ui.max_rect().bottom();
+    let shown = Panel::bottom("self-sidebar-foot").resizable(false).frame(frame).show(ui, |ui| {
         ui.set_width(ui.available_width());
         ui.visuals_mut().override_text_color = Some(theme::colors(ui).text_muted);
         let small = theme::sans(tokens::SIZE_TYPE_SMALL);
         ui.style_mut().text_styles.insert(egui::TextStyle::Body, small);
         foot(ui);
     });
+    if (shown.response.rect.bottom() - bottom).abs() > 1.0 {
+        ui.ctx().request_discard("the sidebar's foot changed height");
+    }
     Frame::new().inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = tokens::SIZE_SPACE / 2.0;
         places(ui);
     });
     closed.inner
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::{Context, RawInput, Rect, pos2};
+
+    use super::*;
+    use crate::theme::Labels;
+
+    #[test]
+    fn a_foot_that_changes_height_stays_at_the_bottom() {
+        let ctx = Context::default();
+        theme::install(&ctx, Labels { close: "Close", menu: "Menu" });
+        let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1264.0, 761.0));
+        for lines in [3, 3, 4, 3] {
+            let input = RawInput { screen_rect: Some(window), ..RawInput::default() };
+            let mut last = 0.0;
+            let mut output = ctx.run_ui(input, |ui| {
+                sidebar(
+                    ui,
+                    "tool",
+                    &mut false,
+                    |_| {},
+                    |ui| {
+                        for _ in 0..lines {
+                            last = ui.label("A line").rect.bottom();
+                        }
+                    },
+                );
+            });
+            output.textures_delta.clear();
+            assert!((window.bottom() - 12.0 - last).abs() <= 1.0, "{lines} lines end at {last}");
+        }
+    }
 }
