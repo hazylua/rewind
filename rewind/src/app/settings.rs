@@ -155,7 +155,7 @@ impl SettingsScreen {
             let problem = find(problems, "buffer_seconds");
             number(ui, name, "", problem, &mut draft.buffer_seconds);
             let name = message!("settings.diskLimit");
-            let hint = message!("settings.default", value = file_size(automatic));
+            let hint = message!("settings.default", value = gigabytes(automatic));
             let problem = find(problems, "max_disk_gb");
             number(ui, name, &hint, problem, &mut draft.max_disk_gb);
             let default = buffer::buffer_folder(&Settings::default());
@@ -401,6 +401,12 @@ fn folder(ui: &mut Ui, name: &str, hint: &str, text: &mut String) -> bool {
 
 fn describe_default(folder: Option<&Path>) -> String {
     folder.map(|folder| message!("settings.default", value = folder.display())).unwrap_or_default()
+}
+
+fn gigabytes(bytes: u64) -> String {
+    let gigabytes = bytes as f64 / 1e9;
+    let size = if gigabytes < 1.0 { format!("{gigabytes:.2}") } else { format!("{gigabytes:.1}") };
+    message!("settings.gigabytes", size = size)
 }
 
 fn file_size(bytes: u64) -> String {
