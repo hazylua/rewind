@@ -46,7 +46,7 @@ impl Chooser {
         }
         if self.choices.is_empty() {
             let area = ui.available_rect_before_wrap();
-            work_area(ui, area, "Open the game, and it's listed here.");
+            work_area(ui, area, "No windows to record. Open the game.");
             return None;
         }
         let last = self.last.as_ref();
@@ -57,7 +57,7 @@ impl Chooser {
             ui.set_max_width(WIDTH);
             ui.label("Choose what to record");
             let muted = theme::colors(ui).text_muted;
-            let hint = "Recording starts at once. Minimised windows aren't listed.";
+            let hint = "Minimised windows aren't listed.";
             ui.add(Label::new(RichText::new(hint).color(muted)));
             for (heading, choices) in [("Last time", before), ("Open windows", others)] {
                 if choices.is_empty() {

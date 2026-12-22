@@ -48,9 +48,9 @@ impl Viewer {
         self.update_texture(ui.ctx(), screen);
         let message = match (&screen.error, showing) {
             (Some(error), _) if recorded.is_some() => error,
-            (_, Showing::Clip) => "Opening the clip.",
+            (_, Showing::Clip) => "Opening the clip…",
             (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => "Nothing was recorded.",
-            _ => "The first picture is here in a few seconds.",
+            _ => "Waiting for the first picture…",
         };
         match (&self.texture, &screen.picture) {
             (Some(texture), Some(_)) if screen.error.is_none() => {
