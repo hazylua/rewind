@@ -10,14 +10,15 @@ use rewind_core::time::Ticks;
 
 use crate::buffer::{ClipFile, Files, REPEATS_TAG, Source, StreamFormats};
 use crate::ffi::ffmpeg::{IndexEntry, index_entries, open_known};
+use crate::messages::message;
 
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
     #[error("{0}")]
     Ffmpeg(#[from] ffmpeg_next::Error),
-    #[error("there is no video in it")]
+    #[error("{}", message!("clips.noVideo"))]
     NoVideo,
-    #[error("its frames aren't stored in the order they are shown, unlike in clips from rewind")]
+    #[error("{}", message!("clips.framesReordered"))]
     Reordered,
 }
 

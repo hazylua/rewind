@@ -22,6 +22,7 @@ use crate::audio::Block;
 use crate::capture::{self, CapturedFrame, FrameReceiver, Received};
 use crate::encode::{AudioEncoder, EncodeError, SegmentWriter, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::{self, Comparer, Gpu};
+use crate::messages::message;
 
 const QUIET: Ticks = Ticks::from_millis(50);
 const QUIET_WAIT: Duration = Duration::from_millis(50);
@@ -39,15 +40,15 @@ const TIME_TOLERANCE: i64 = Ticks::PER_SECOND / 10_000;
 pub enum BufferError {
     #[error(transparent)]
     Encode(#[from] EncodeError),
-    #[error("can't write a segment: {0}")]
+    #[error("{}", message!("buffer.cantWriteSegment", error = .0))]
     Write(#[from] ffmpeg_next::Error),
     #[error(transparent)]
     Capture(#[from] capture::Error),
     #[error(transparent)]
     Direct3D(#[from] d3d::Error),
-    #[error("the video encoder lost a frame or changed the order")]
+    #[error("{}", message!("encoder.lostFrame"))]
     Order,
-    #[error("the buffer thread stopped")]
+    #[error("{}", message!("buffer.threadStopped"))]
     KeeperStopped,
 }
 

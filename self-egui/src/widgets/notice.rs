@@ -25,7 +25,7 @@ pub fn notice(ui: &mut Ui, tone: Tone, message: &str) -> bool {
                     ui.label(RichText::new(message).size(tokens::SIZE_TYPE_SMALL));
                 });
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add(Button::new(Variant::Ghost, "Close")).clicked()
+                    ui.add(Button::new(Variant::Ghost, theme::labels(ui).close)).clicked()
                 })
                 .inner
             })

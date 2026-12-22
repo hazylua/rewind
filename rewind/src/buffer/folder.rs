@@ -8,11 +8,13 @@ use rewind_core::saved_index::{from_text, to_text};
 
 use super::runs::{self, LocalTime, Run};
 
+use crate::messages::message;
+
 #[derive(Debug, thiserror::Error)]
 pub enum FolderError {
-    #[error("can't use {path} for the buffer: {source}")]
+    #[error("{}", message!("buffer.cantUseFolder", path = .path.display(), error = .source))]
     Unusable { path: PathBuf, source: io::Error },
-    #[error("another rewind is already using {0}")]
+    #[error("{}", message!("buffer.folderInUse", path = .0.display()))]
     InUse(PathBuf),
 }
 

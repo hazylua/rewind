@@ -66,11 +66,9 @@ pub enum Codec {
     Hevc,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InvalidSetting {
-    #[error("{name} must be between {min} and {max}, but it is {value}")]
     OutOfRange { name: &'static str, min: u32, max: u32, value: u32 },
-    #[error("{name} can't be empty")]
     Empty { name: &'static str },
 }
 

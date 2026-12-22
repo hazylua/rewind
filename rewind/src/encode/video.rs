@@ -15,18 +15,19 @@ use crate::ffi::d3d::{
     self, Gpu, Nv12Converter, Nv12Planes, Nv12Readback, SharedTextures, Texture,
 };
 use crate::ffi::ffmpeg::HardwareFrames;
+use crate::messages::message;
 
 pub const TIME_BASE: Rational = Rational(1, Ticks::PER_SECOND as i32);
 
 #[derive(Debug, thiserror::Error)]
 pub enum EncodeError {
-    #[error("no video encoder works on this PC. Tried: {}", .0.join("; "))]
+    #[error("{}", message!("encoder.noneWorks", failures = .0.join("; ")))]
     NoEncoder(Vec<String>),
-    #[error("captured textures can't go straight to an encoder on {0}")]
+    #[error("{}", message!("encoder.noZeroCopy", adapter = .0))]
     NoZeroCopyEncoder(String),
-    #[error("it returned no picture")]
+    #[error("{}", message!("encoder.noPicture"))]
     NothingEncoded,
-    #[error("the video encoder failed: {0}")]
+    #[error("{}", message!("encoder.failed", error = .0))]
     Ffmpeg(#[from] ffmpeg_next::Error),
     #[error(transparent)]
     Direct3D(#[from] d3d::Error),

@@ -19,7 +19,7 @@ use eframe::egui::{self, Key, ViewportCommand};
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
 use eframe::wgpu;
 use rewind_core::settings::Settings;
-use self_egui::theme;
+use self_egui::theme::{self, Labels};
 use self_egui::widgets::{
     Button, NavItem, Tone, Variant, dialog, dot, footer, has_sidebar, header, main_area, meter,
     notice, sidebar, work_area,
@@ -29,6 +29,7 @@ use crate::audio::Heard;
 use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
 use crate::capture::{self, Wanted};
 use crate::config;
+use crate::messages::message;
 use crate::review::{Command, Playback, Review};
 use chooser::{Chooser, Settling};
 use clips::Clips;
@@ -112,7 +113,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
         options,
         Box::new(move |creation| {
             let ctx = &creation.egui_ctx;
-            theme::install(ctx);
+            theme::install(ctx, Labels { close: message!("app.close") });
             let clips_folder = buffer::clips_folder(&settings)?;
             requests.set_window(ctx);
             let mut app = App {
@@ -144,7 +145,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             Ok(Box::new(app))
         }),
     )
-    .map_err(|error| anyhow!("can't show the window: {error}"))?;
+    .map_err(|error| anyhow!(message!("app.cantShowWindow", error = error)))?;
 
     let outcome = outcome.lock().unwrap_or_else(PoisonError::into_inner).take();
     outcome.transpose()
@@ -155,7 +156,8 @@ pub fn quit() -> anyhow::Result<()> {
 }
 
 fn state_folder() -> anyhow::Result<PathBuf> {
-    let local = env::var_os("LOCALAPPDATA").context("LOCALAPPDATA isn't set")?;
+    let local = env::var_os("LOCALAPPDATA")
+        .with_context(|| message!("app.missingVariable", name = "LOCALAPPDATA"))?;
     Ok(Path::new(&local).join("rewind"))
 }
 
@@ -176,8 +178,8 @@ fn wait(
     stop: &Receiver<()>,
 ) -> Waited {
     let text = match chooser.last() {
-        Some(last) => format!("rewind waits for {}", last.title),
-        None => "rewind: click to choose what to record".to_owned(),
+        Some(last) => message!("tray.waitsFor", title = last.title),
+        None => message!("tray.chooseWhatToRecord").to_owned(),
     };
     if let Err(error) = tray.set_tooltip(Some(&text)) {
         tracing::warn!(%error, "the icon can't say what rewind waits for");
@@ -327,15 +329,15 @@ impl eframe::App for App {
             None => Default::default(),
         };
         let title = match self.page {
-            Page::Clips => "Clips",
-            Page::Settings => "Settings",
-            Page::Buffer if status.title.is_empty() => "Buffer",
+            Page::Clips => message!("clips.title"),
+            Page::Settings => message!("settings.title"),
+            Page::Buffer if status.title.is_empty() => message!("buffer.title"),
             Page::Buffer => &status.title,
         };
         header(ui, "rewind", title, |ui| self.actions(ui, &status));
         footer(ui, |ui| {
             if self.is_choosing() {
-                dot(ui, Tone::Neutral, "Not recording");
+                dot(ui, Tone::Neutral, message!("recording.notRecording"));
             } else {
                 show_status(ui, &status, &segments);
             }
@@ -358,12 +360,12 @@ impl eframe::App for App {
                     if let Some(target) = self.chooser.show(ui) {
                         self.wanted = Some(Wanted::Program(target));
                         if let Err(error) = self.start_session(ui.ctx(), Earlier::Continue) {
-                            self.chooser.say(format!("Couldn't start recording: {error}"));
+                            self.chooser.say(message!("recording.cantStart", error = error));
                         }
                     }
                 }
                 (Page::Buffer, None) => {
-                    work_area(ui, ui.available_rect_before_wrap(), "Starting a new buffer…");
+                    work_area(ui, ui.available_rect_before_wrap(), message!("buffer.startingNew"));
                 }
                 (Page::Clips, _) => {
                     if let Some(review) = self.clips.review() {
@@ -450,16 +452,16 @@ impl App {
     fn use_settings(&mut self, ctx: &egui::Context, settings: Settings) {
         let saved = match &self.config {
             Some(path) => config::save(path, &settings).map_err(|error| error.to_string()),
-            None => Err("there is no folder for the settings file".to_owned()),
+            None => Err(message!("settings.noFolder").to_owned()),
         };
         self.screen = SettingsScreen::new(&settings);
         if let Err(error) = saved {
             tracing::error!(error, "can't save the settings");
-            self.screen.problem = Some(format!("Settings applied but not saved: {error}"));
+            self.screen.problem = Some(message!("settings.appliedNotSaved", error = error));
         }
         if let Err(error) = self.follow_clips_folder(ctx, &settings) {
             tracing::error!(%error, "can't list the clips");
-            self.screen.problem = Some(format!("Can't read the new clips folder: {error}"));
+            self.screen.problem = Some(message!("settings.cantReadClipsFolder", error = error));
         }
         self.settings = settings;
     }
@@ -483,8 +485,7 @@ impl App {
             (Step::Saving, Some(session)) => match session.view.status().saved_buffer {
                 Some(Ok(_)) => renewal.step = Step::Stopping,
                 Some(Err(error)) => {
-                    self.screen.problem =
-                        Some(format!("Couldn't save the buffer: {error}. Settings not saved."));
+                    self.screen.problem = Some(message!("buffer.notSaved", error = error));
                     self.renewal = None;
                 }
                 None => {}
@@ -512,7 +513,7 @@ impl App {
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
                 self.renewal = None;
                 if let Err(error) = self.start_session(ctx, Earlier::Delete) {
-                    self.screen.problem = Some(format!("Couldn't start recording: {error}"));
+                    self.screen.problem = Some(message!("recording.cantStart", error = error));
                 }
             }
             (Step::Emptying(_), _) => ctx.request_repaint_after(Duration::from_millis(10)),
@@ -525,9 +526,9 @@ impl App {
         let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
         let can_start = can_save || status.recording == Recording::Failed || is_choice;
         let (title, go_on) = if is_choice {
-            ("Record something else", "Stop recording")
+            (message!("buffer.recordSomethingElse"), message!("buffer.stopRecording"))
         } else {
-            ("Start a new buffer", "Delete buffer")
+            (message!("buffer.startNew"), message!("buffer.delete"))
         };
         let decision = dialog(
             ui,
@@ -535,14 +536,11 @@ impl App {
             |ui| {
                 let length = duration_text(recorded_seconds(segments));
                 ui.label(if is_choice {
-                    let what = &status.title;
-                    format!(
-                        "Choosing another program will delete {length} of {what}. Are you sure?"
-                    )
+                    message!("buffer.choosingDeletes", length = length, title = status.title)
                 } else if can_start {
-                    format!("Starting a new buffer will delete {length}.")
+                    message!("buffer.startingDeletes", length = length)
                 } else {
-                    "Can't apply settings: the game's window isn't open.".to_owned()
+                    message!("settings.gameNotOpen").to_owned()
                 });
             },
             |ui| {
@@ -553,12 +551,12 @@ impl App {
                     }
                 };
                 if can_save {
-                    offer(Variant::Primary, "Save buffer", Decision::Save);
+                    offer(Variant::Primary, message!("buffer.save"), Decision::Save);
                 }
                 if can_start {
                     offer(Variant::Danger, go_on, Decision::Discard);
                 }
-                offer(Variant::Secondary, "Cancel", Decision::Keep);
+                offer(Variant::Secondary, message!("buffer.cancel"), Decision::Keep);
                 decision
             },
         );
@@ -571,7 +569,7 @@ impl App {
                     renewal.step = Step::Saving;
                 } else {
                     self.renewal = None;
-                    let busy = "The buffer is busy. Try again.";
+                    let busy = message!("buffer.isBusy");
                     self.screen.problem = Some(busy.to_owned());
                 }
             }
@@ -582,22 +580,19 @@ impl App {
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         let game = match status.recording {
-            _ if self.is_choosing() => "Not recording",
-            Recording::Failed => "Not recording",
-            _ if status.title.is_empty() => "Starting",
+            _ if self.is_choosing() => message!("recording.notRecording"),
+            Recording::Failed => message!("recording.notRecording"),
+            _ if status.title.is_empty() => message!("recording.starting"),
             _ => &status.title,
         };
-        let clips = match self.clips.count() {
-            1 => "1 clip".to_owned(),
-            count => format!("{count} clips"),
-        };
+        let clips = message!("clips.count", count = self.clips.count());
         let can_change = self.session.is_some() && self.renewal.is_none();
         let (mut chosen, mut change) = (None, false);
         sidebar(ui, &mut self.menu_open, |ui| {
             for (page, name, meta) in [
-                (Page::Buffer, "Buffer", Some(game)),
-                (Page::Clips, "Clips", Some(&*clips)),
-                (Page::Settings, "Settings", None),
+                (Page::Buffer, message!("buffer.title"), Some(game)),
+                (Page::Clips, message!("clips.title"), Some(&*clips)),
+                (Page::Settings, message!("settings.title"), None),
             ] {
                 let mut item = NavItem::new(name).selected(self.page == page);
                 if let Some(meta) = meta {
@@ -609,7 +604,7 @@ impl App {
             }
             if can_change {
                 ui.add_space(12.0);
-                change = ui.add(NavItem::new("Record something else")).clicked();
+                change = ui.add(NavItem::new(message!("buffer.recordSomethingElse"))).clicked();
             }
         });
         if change {
@@ -625,10 +620,10 @@ impl App {
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, status: &Status) {
-        if !has_sidebar(ui) && ui.add(Button::new(Variant::Ghost, "Menu")).clicked() {
+        if !has_sidebar(ui) && ui.add(Button::new(Variant::Ghost, message!("app.menu"))).clicked() {
             self.menu_open = true;
         }
-        if ui.add(Button::new(Variant::Ghost, "Stop and quit")).clicked() {
+        if ui.add(Button::new(Variant::Ghost, message!("app.stopAndQuit"))).clicked() {
             self.renewal = None;
             match &self.session {
                 Some(session) if status.recording != Recording::Failed => {
@@ -641,13 +636,13 @@ impl App {
             status.recording,
             Recording::Running | Recording::Paused | Recording::TargetLost
         );
-        let label = format!("Save last {} s", self.settings.hotkey_save_seconds);
+        let label = message!("clips.saveLast", seconds = self.settings.hotkey_save_seconds);
         let save = Button::new(Variant::Primary, &label);
         if ui.add_enabled(can_save, save).clicked()
             && let Some(session) = &self.session
             && !session.view.save_clip()
         {
-            let busy = "The clip wasn't saved: the buffer is busy. Try again.";
+            let busy = message!("clips.notSavedBusy");
             session.view.add_problem(busy.to_owned());
         }
     }
@@ -701,33 +696,37 @@ fn shuttle(speed: f64, direction: f64) -> f64 {
 
 fn show_status(ui: &mut egui::Ui, status: &Status, segments: &Segments) {
     let (tone, word) = match status.recording {
-        Recording::Starting => (Tone::Neutral, "Starting"),
-        Recording::Running => (Tone::Success, "Recording"),
-        Recording::Paused => (Tone::Neutral, "Paused while minimised"),
-        Recording::TargetLost => (Tone::Warning, "Paused while the game is closed"),
-        Recording::Stopped => (Tone::Neutral, "Stopped"),
-        Recording::Failed => (Tone::Danger, "Recording failed"),
+        Recording::Starting => (Tone::Neutral, message!("recording.starting")),
+        Recording::Running => (Tone::Success, message!("recording.running")),
+        Recording::Paused => (Tone::Neutral, message!("recording.minimised")),
+        Recording::TargetLost => (Tone::Warning, message!("recording.gameClosed")),
+        Recording::Stopped => (Tone::Neutral, message!("recording.stopped")),
+        Recording::Failed => (Tone::Danger, message!("recording.failed")),
     };
     dot(ui, tone, word);
     let bytes: u64 = segments.iter().map(|segment| segment.bytes).sum();
     let length = duration_text(recorded_seconds(segments));
-    ui.label(format!("{length} in the buffer, {:.0} MB", bytes as f64 / 1e6));
+    ui.label(message!(
+        "buffer.size",
+        length = length,
+        megabytes = format!("{:.0}", bytes as f64 / 1e6)
+    ));
     if status.heard == Some(Heard::Everything) {
-        ui.label("Sound of all programs");
+        ui.label(message!("sound.allPrograms"));
     }
     if let Some(progress) = status.progress {
-        ui.label("Exporting");
+        ui.label(message!("clips.exporting"));
         meter(ui, progress);
         return;
     }
     match &status.clip {
         Some(Ok(path)) => {
             let name = path.file_name().unwrap_or(path.as_os_str()).to_string_lossy();
-            dot(ui, Tone::Success, &format!("Saved {name}"))
+            dot(ui, Tone::Success, &message!("clips.saved", name = name))
                 .on_hover_text(path.display().to_string());
         }
         Some(Err(error)) => {
-            dot(ui, Tone::Danger, &format!("The clip wasn't saved: {error}"));
+            dot(ui, Tone::Danger, &message!("clips.notSaved", error = error));
         }
         None => {}
     }

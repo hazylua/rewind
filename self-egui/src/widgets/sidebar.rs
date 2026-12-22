@@ -34,7 +34,7 @@ pub fn sidebar(ui: &mut Ui, open: &mut bool, content: impl FnOnce(&mut Ui)) {
         .show(ui.ctx(), |ui| {
             ui.set_width(WIDTH);
             ui.set_min_height(height);
-            let close = ui.add(Button::new(Variant::Ghost, "Close")).clicked();
+            let close = ui.add(Button::new(Variant::Ghost, theme::labels(ui).close)).clicked();
             list(ui, content);
             close
         });

@@ -15,6 +15,8 @@ use super::clip::{self, Clip, ClipError, Encoding, Lead, Part, StreamFormats};
 use super::folder::BufferFolder;
 use super::view::{BufferView, Files, Source};
 
+use crate::messages::message;
+
 pub enum Message {
     Closed(SegmentId, SegmentIndex),
     UpToDate,
@@ -44,9 +46,6 @@ pub struct Limits {
 
 const RETRY: Duration = Duration::from_secs(1);
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
-
-const DISK_LIMIT: &str = "The buffer reached its disk limit, so the oldest part of what \
-    you were looking at was deleted.";
 
 pub struct Keeper {
     pub ring: Ring,
@@ -159,7 +158,7 @@ impl Keeper {
         while let Some(evicted) = waiting.pop() {
             if evicted.took_pinned {
                 tracing::warn!("the disk limit was reached, so the oldest pinned part was deleted");
-                self.view.add_problem(DISK_LIMIT.to_owned());
+                self.view.add_problem(message!("buffer.diskLimitReached").to_owned());
             }
             self.view.remove_segments(&evicted.segments);
             for id in evicted.segments {
@@ -220,7 +219,7 @@ impl Keeper {
         let from = if whole { oldest } else { to - self.limits.clip_length };
         let Some(range) = snap_outward(self.ring.segments(), from, to) else {
             tracing::warn!("there is nothing to save yet");
-            self.view.set_clip(whole, Err("there is nothing to save yet".to_owned()));
+            self.view.set_clip(whole, Err(message!("clips.nothingToSave").to_owned()));
             return Ok(());
         };
         let (folder, title) = (self.limits.clips_folder.clone(), self.title.clone());
@@ -243,7 +242,7 @@ impl Keeper {
                 .map(|copied| ExactCut { lead: None, copied }),
         };
         let Some(range) = range else {
-            let error = "part of the selection isn't in the buffer any more";
+            let error = message!("clips.selectionGone");
             tracing::warn!("{error}");
             self.view.set_clip(false, Err(error.to_owned()));
             return Ok(());

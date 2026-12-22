@@ -3,6 +3,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::{env, io};
 
+use crate::messages::message;
+
 const KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 const NAME: &str = "rewind";
 const PROGRAM: &str = "rewindw.exe";
@@ -21,7 +23,7 @@ fn program() -> io::Result<PathBuf> {
     if program.exists() {
         Ok(program)
     } else {
-        Err(io::Error::other(format!("{} is missing", program.display())))
+        Err(io::Error::other(message!("autostart.programMissing", path = program.display())))
     }
 }
 

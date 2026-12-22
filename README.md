@@ -75,6 +75,10 @@ target\release\rewind record --window "part of the title" --seconds 60 --out cli
 
 Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Both ways of recording use `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`. Logs go to `%LOCALAPPDATA%\rewind\logs`.
 
+## Text
+
+Everything rewind shows or prints is in [en.toml](rewind/locales/en.toml), and the installer's own text in [en.isl](tools/installer/locales/en.isl). The code only names the key, as in `message!("clips.none")`. A test fails if the code uses a key the file doesn't have, passes other values than the text names, or leaves a text unused. The test tools below print English of their own.
+
 ## Test tools
 
 Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml), which also installs, updates and uninstalls it there. The tools below need a window, a graphics card or a game, so they only run on a PC:
