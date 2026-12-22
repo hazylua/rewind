@@ -34,7 +34,7 @@ pub fn notice(ui: &mut Ui, tone: Tone, message: &str) -> bool {
                     ui.add_space(((tokens::SIZE_CONTROL_H - line) / 2.0).floor());
                     ui.label(text);
                 });
-                ui.add(Button::icon(Icon::Close, "Close")).clicked()
+                ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
             })
             .inner
         })

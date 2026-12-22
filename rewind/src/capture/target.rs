@@ -3,15 +3,17 @@ use windows_capture::window::{self, Window};
 
 use super::{is_cloaked, is_showing, visible_size};
 
+use crate::messages::message;
+
 #[derive(Debug, thiserror::Error)]
 pub enum TargetError {
-    #[error("no open window has \"{0}\" in its title")]
+    #[error("{}", message!("capture.windowNotFound", text = .0))]
     NotFound(String),
-    #[error("several windows match, use more of the title: {}", .0.join(", "))]
+    #[error("{}", message!("capture.windowsAmbiguous", titles = .0.join(", ")))]
     Ambiguous(Vec<String>),
-    #[error("can't list the open windows: {0}")]
+    #[error("{}", message!("capture.cantListWindows", error = .0))]
     List(#[from] window::Error),
-    #[error("{0} has no window on screen. Open or restore it first")]
+    #[error("{}", message!("capture.notShowing", title = .0))]
     NotShowing(String),
 }
 

@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::bail;
 
+use crate::messages::message;
+
 pub struct Instance {
     _lock: File,
     call: PathBuf,
@@ -45,7 +47,7 @@ pub fn end_first(folder: &Path, patience: Duration) -> anyhow::Result<()> {
     while Instance::first(folder)?.is_none() {
         if asked.elapsed() > patience {
             let _taken_meanwhile = fs::remove_file(end(folder));
-            bail!("rewind is still busy");
+            bail!(message!("app.stillBusy"));
         }
         fs::write(end(folder), "")?;
         thread::sleep(Duration::from_millis(100));

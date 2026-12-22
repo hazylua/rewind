@@ -16,6 +16,7 @@ pub use transcode::{Encoding, Lead};
 use super::runs::LocalTime;
 use crate::encode::TIME_BASE;
 use crate::ffi::ffmpeg::describe;
+use crate::messages::message;
 
 pub const REPEATS_TAG: &str = "rewind_repeats";
 const VIDEO: usize = 0;
@@ -23,13 +24,18 @@ const AUDIO: usize = 1;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ClipError {
-    #[error("can't write to {path}: {source}")]
+    #[error("{}", message!("clips.cantWrite", path = .path.display(), error = .source))]
     File { path: PathBuf, source: std::io::Error },
-    #[error("can't copy the clip: {0}")]
+    #[error("{}", message!("clips.cantCopy", error = .0))]
     Ffmpeg(#[from] ffmpeg_next::Error),
-    #[error("{path} has {found} frames, but {expected} were recorded")]
+    #[error("{}", message!(
+        "clips.damaged",
+        path = .path.display(),
+        found = .found,
+        expected = .expected
+    ))]
     Damaged { path: PathBuf, found: usize, expected: usize },
-    #[error("the encoder lost a frame or changed the order")]
+    #[error("{}", message!("clips.encoderLostFrame"))]
     Order,
 }
 
@@ -230,7 +236,7 @@ fn file_name(title: &str) -> String {
     let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
     let name: String = title.chars().filter(|c| allowed(*c)).take(LONGEST).collect();
     let name = name.trim();
-    if name.is_empty() { "clip".to_owned() } else { name.to_owned() }
+    if name.is_empty() { message!("clips.defaultName").to_owned() } else { name.to_owned() }
 }
 
 fn unused_path(folder: &Path, name: &str) -> PathBuf {

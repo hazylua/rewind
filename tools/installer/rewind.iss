@@ -36,10 +36,13 @@ CloseApplications=no
 OutputDir=..\..\target\package
 OutputBaseFilename=rewind-{#Version}-setup
 
+[Languages]
+Name: "en"; MessagesFile: "compiler:Default.isl,locales\en.isl"
+
 [Tasks]
 ; Both are only offered while they aren't there already, so an update changes neither.
-Name: autostart; Description: "Start with &Windows"; Flags: unchecked; Check: not StartsWithWindows
-Name: desktop; Description: "Add a &desktop shortcut"; Flags: unchecked; Check: not HasDesktopShortcut
+Name: autostart; Description: "{cm:StartWithWindows}"; Flags: unchecked; Check: not StartsWithWindows
+Name: desktop; Description: "{cm:AddDesktopShortcut}"; Flags: unchecked; Check: not HasDesktopShortcut
 
 [InstallDelete]
 ; Crates come and go between versions.
@@ -58,7 +61,7 @@ Name: "{autodesktop}\rewind"; Filename: "{app}\{#Program}"; IconFilename: "{app}
 Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "rewind"; ValueData: "{code:StartCommand}"; Tasks: autostart
 
 [Run]
-Filename: "{app}\{#Program}"; Description: "Start rewind"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Program}"; Description: "{cm:StartRewind}"; Flags: nowait postinstall skipifsilent
 
 [Code]
 function StartCommand(Unused: String): String;
@@ -114,7 +117,7 @@ begin
       Exit;
     Sleep(500);
   end;
-  Result := 'rewind is still running, maybe in a terminal. Stop it, and then try again.';
+  Result := CustomMessage('StillRunning');
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -163,9 +166,7 @@ begin
   if UninstallSilent then
     Result := ExpandConstant('{param:DELETEDATA|no}') = 'yes'
   else
-    Result := MsgBox('Delete the buffer and the settings too?' + #13#10#13#10
-      + 'Saved clips stay in any case, and so does a buffer in a folder you chose yourself.',
-      mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    Result := MsgBox(CustomMessage('DeleteData'), mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
 end;
 
 procedure CurUninstallStepChanged(Step: TUninstallStep);

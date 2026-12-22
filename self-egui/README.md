@@ -3,14 +3,15 @@
 SELF, hazylua's design system, for [egui](https://github.com/emilk/egui). It depends only on egui and knows nothing about the app that uses it.
 
 ```rust
-self_egui::theme::install(&ctx); // once, at the start
+self_egui::theme::install(&ctx, Labels { close: "Close", menu: "Menu" }); // once, at the start
 
+use self_egui::theme::Labels;
 use self_egui::widgets::{Button, Variant};
 if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 ```
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
-- `theme` loads the fonts and sets egui's own styles. egui follows the system's choice of light or dark.
+- `theme` loads the fonts, keeps the few words the widgets show themselves, and sets egui's own styles. egui follows the system's choice of light or dark.
 - `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
 
 ## Update to a new SELF version

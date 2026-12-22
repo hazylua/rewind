@@ -12,6 +12,7 @@ use self_egui::widgets::{Button, Variant, segmented};
 use super::ask_for_path;
 use super::viewer::row;
 use crate::buffer::{BufferView, Cut, Segments, clip_name};
+use crate::messages::message;
 use crate::review::{Command, Review, Screen};
 
 #[derive(Default)]
@@ -44,10 +45,10 @@ impl Marks {
 
         row(ui, |ui| {
             ui.add_enabled_ui(!segments.is_empty(), |ui| {
-                let start = Button::new(Variant::Secondary, "Mark start");
-                first |= ui.add(start).on_hover_text("The first frame of a clip ( I )").clicked();
-                let end = Button::new(Variant::Secondary, "Mark end");
-                last |= ui.add(end).on_hover_text("The last frame of a clip ( O )").clicked();
+                let start = Button::new(Variant::Secondary, message!("selection.markStart"));
+                first |= ui.add(start).on_hover_text(message!("selection.markStartHint")).clicked();
+                let end = Button::new(Variant::Secondary, message!("selection.markEnd"));
+                last |= ui.add(end).on_hover_text(message!("selection.markEndHint")).clicked();
             });
             if let Some(at) = screen.picture.as_ref().map(|picture| picture.at) {
                 if first {
@@ -73,9 +74,9 @@ impl Marks {
         let quiet = |text: String| RichText::new(text).color(muted);
         let Some(span) = self.selection.span(segments) else {
             let hint = match (self.selection.first(), self.selection.last()) {
-                (Some(first), _) => format!("From {}. Mark the end.", timecode(first)),
-                (_, Some(last)) => format!("Until {}. Mark the start.", timecode(last)),
-                _ => "Mark a start and an end to export a clip.".to_owned(),
+                (Some(first), _) => message!("selection.missingEnd", start = timecode(first)),
+                (_, Some(last)) => message!("selection.missingStart", end = timecode(last)),
+                _ => message!("selection.missingBoth").to_owned(),
             };
             if !self.selection.is_empty() {
                 self.clear_button(ui);
@@ -83,41 +84,47 @@ impl Marks {
             ui.add(Label::new(quiet(hint)).truncate());
             return;
         };
-        let export = Button::new(Variant::Secondary, "Export");
+        let export = Button::new(Variant::Secondary, message!("selection.export"));
         let is_free = self.asking.is_none();
-        if ui.add_enabled(is_free, export).on_hover_text("Saves an MP4").clicked() {
+        if ui.add_enabled(is_free, export).on_hover_text(message!("selection.exportHint")).clicked()
+        {
             self.ask(ui, frame, span, clips_folder, &view.status().title);
         }
         self.clear_button(ui);
-        segmented(ui, &mut self.cut, &[(Cut::Fast, "Fast"), (Cut::Exact, "Exact")]);
+        segmented(
+            ui,
+            &mut self.cut,
+            &[(Cut::Fast, message!("selection.fast")), (Cut::Exact, message!("selection.exact"))],
+        );
         ui.label(seconds(span));
         if self.cut == Cut::Exact {
-            let text = "The file has exactly these frames";
+            let text = message!("selection.exactFrames");
             ui.add(Label::new(quiet(text.to_owned())).truncate())
-                .on_hover_text("The start is encoded again unless it's a keyframe");
+                .on_hover_text(message!("selection.exactFramesHint"));
             return;
         }
         let copied = snap_outward(segments.iter().map(|segment| &**segment), span.start, span.end);
         if let Some(copied) = copied {
             let copied = Span { start: copied.start, end: copied.end };
             let (start, end) = (timecode(copied.start), timecode(copied.end));
-            let text = format!("The file has {}: {start} to {end}", seconds(copied));
+            let text =
+                message!("selection.fastRange", length = seconds(copied), start = start, end = end);
             ui.add(Label::new(quiet(text)).truncate())
-                .on_hover_text("Starts and ends at keyframes, so it can be a little longer");
+                .on_hover_text(message!("selection.fastRangeHint"));
         }
     }
 
     fn clear_button(&mut self, ui: &mut Ui) {
-        if ui.add(Button::new(Variant::Ghost, "Clear selection")).clicked() {
+        if ui.add(Button::new(Variant::Ghost, message!("selection.clear"))).clicked() {
             self.selection = Selection::default();
         }
     }
 
     fn ask(&mut self, ui: &Ui, frame: &eframe::Frame, range: Span, folder: &Path, title: &str) {
         let mut dialog = rfd::FileDialog::new()
-            .set_title("Export clip")
+            .set_title(message!("selection.exportDialog"))
             .set_parent(frame)
-            .add_filter("MP4 video", &["mp4"])
+            .add_filter(message!("selection.fileType"), &["mp4"])
             .set_file_name(format!("{}.mp4", clip_name(title)));
         if folder.is_dir() || std::fs::create_dir_all(folder).is_ok() {
             dialog = dialog.set_directory(folder);
@@ -136,7 +143,7 @@ impl Marks {
         if let Some(path) = answer
             && !view.export((range.start, range.end), cut, path)
         {
-            view.add_problem("The buffer is busy, so the clip wasn't exported. Try again.".into());
+            view.add_problem(message!("clips.notExportedBusy").into());
         }
     }
 
@@ -156,5 +163,6 @@ impl Marks {
 }
 
 fn seconds(span: Span) -> String {
-    format!("{:.2} s", span.length().as_millis_f64() / 1000.0)
+    let seconds = format!("{:.2}", span.length().as_millis_f64() / 1000.0);
+    message!("selection.length", seconds = seconds)
 }

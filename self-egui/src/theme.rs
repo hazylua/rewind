@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use egui::style::{ScrollStyle, WidgetVisuals};
 use egui::{
-    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Margin, Shadow,
-    Stroke, Style, TextStyle, Theme, Ui, vec2,
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, Id, Margin,
+    Shadow, Stroke, Style, TextStyle, Theme, Ui, vec2,
 };
 
 use crate::tokens::{self, Colors};
@@ -14,7 +14,14 @@ const SANS_SEMIBOLD: &str = "IBM Plex Sans SemiBold";
 const DISPLAY: &str = "IBM Plex Serif";
 const MONO: &str = "Lilex";
 
-pub fn install(ctx: &Context) {
+#[derive(Clone, Copy)]
+pub struct Labels {
+    pub close: &'static str,
+    pub menu: &'static str,
+}
+
+pub fn install(ctx: &Context, labels: Labels) {
+    ctx.data_mut(|data| data.insert_temp(Id::NULL, labels));
     ctx.set_fonts(fonts());
     for (theme, colors) in [(Theme::Light, &tokens::LIGHT), (Theme::Dark, &tokens::DARK)] {
         ctx.style_mut_of(theme, |style| apply(style, colors));
@@ -23,6 +30,11 @@ pub fn install(ctx: &Context) {
 
 pub fn colors(ui: &Ui) -> &'static Colors {
     if ui.visuals().dark_mode { &tokens::DARK } else { &tokens::LIGHT }
+}
+
+pub fn labels(ui: &Ui) -> Labels {
+    let labels = ui.ctx().data(|data| data.get_temp(Id::NULL));
+    labels.expect("install stores the labels")
 }
 
 pub fn sans(size: f32) -> FontId {
@@ -144,10 +156,12 @@ fn apply(style: &mut Style, colors: &Colors) {
 mod tests {
     use super::*;
 
+    const LABELS: Labels = Labels { close: "Close", menu: "Menu" };
+
     #[test]
     fn every_font_loads_and_has_what_a_timecode_needs() {
         let ctx = Context::default();
-        install(&ctx);
+        install(&ctx, LABELS);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             for font in [sans(14.0), medium(14.0), semibold(14.0), display(14.0), mono(14.0)] {
                 ui.fonts_mut(|fonts| assert!(fonts.has_glyphs(&font, "0123456789:.-abc")));
@@ -159,7 +173,7 @@ mod tests {
     #[test]
     fn digits_share_one_width() {
         let ctx = Context::default();
-        install(&ctx);
+        install(&ctx, LABELS);
         let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
             for font in [sans(14.0), medium(14.0), mono(14.0)] {
                 let widths = ui.fonts_mut(|fonts| {

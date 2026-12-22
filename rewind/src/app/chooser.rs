@@ -8,6 +8,7 @@ use self_egui::theme;
 use self_egui::widgets::{Row, Tone, notice, rows, work_area};
 
 use crate::capture::{self, Choice, Target};
+use crate::messages::message;
 
 const LOOK: Duration = Duration::from_secs(1);
 const SETTLED: Duration = Duration::from_secs(5);
@@ -46,7 +47,7 @@ impl Chooser {
         }
         if self.choices.is_empty() {
             let area = ui.available_rect_before_wrap();
-            work_area(ui, area, "No windows to record. Open the game.");
+            work_area(ui, area, message!("chooser.noOpenWindows"));
             return None;
         }
         let last = self.last.as_ref();
@@ -55,11 +56,13 @@ impl Chooser {
         let mut chosen = None;
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.set_max_width(WIDTH);
-            ui.label("Choose what to record");
+            ui.label(message!("chooser.heading"));
             let muted = theme::colors(ui).text_muted;
-            let hint = "Minimised windows aren't listed.";
+            let hint = message!("chooser.hint");
             ui.add(Label::new(RichText::new(hint).color(muted)));
-            for (heading, choices) in [("Last time", before), ("Open windows", others)] {
+            for (heading, choices) in
+                [(message!("chooser.lastTime"), before), (message!("chooser.openWindows"), others)]
+            {
                 if choices.is_empty() {
                     continue;
                 }

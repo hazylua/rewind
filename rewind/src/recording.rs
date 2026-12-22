@@ -12,6 +12,7 @@ use rewind_core::timing::FrameTimer;
 use crate::capture::{self, CaptureCounters, FrameReceiver};
 use crate::encode::{EncodeError, HandOff, Mp4Writer, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::Gpu;
+use crate::messages::message;
 
 const WINDOW_CHECK: Duration = Duration::from_millis(250);
 
@@ -34,10 +35,10 @@ pub struct Report {
 
 pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> {
     if request.output.exists() {
-        bail!("{} already exists", request.output.display());
+        bail!(message!("terminal.fileExists", path = request.output.display()));
     }
     let (title, window) = capture::find_window(&request.window)?;
-    let monitor = window.monitor().context("the window isn't on any monitor")?;
+    let monitor = window.monitor().context(message!("capture.offMonitor"))?;
     let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
     let format =
         VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
@@ -47,7 +48,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
     let hand_off = encoder.hand_off;
     let encoder_name = encoder.kind.ffmpeg_name(settings.codec);
     let writer = Mp4Writer::create(&request.output, encoder.context())
-        .with_context(|| format!("can't create {}", request.output.display()))?;
+        .with_context(|| message!("terminal.cantCreate", path = request.output.display()))?;
 
     let counters = Arc::new(CaptureCounters::default());
     let (capture, frames) =
@@ -67,7 +68,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
         }
     }
     let captured = capture.stop();
-    let written = encoding.join().map_err(|_| anyhow!("the encode thread crashed"))??;
+    let written = encoding.join().map_err(|_| anyhow!(message!("encoder.threadCrashed")))??;
     captured?;
 
     let report = Report {

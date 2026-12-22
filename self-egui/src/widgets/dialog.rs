@@ -46,7 +46,7 @@ fn head(ui: &mut Ui, title: &str) -> bool {
     ui.painter().galley(rect.min, title, Color32::PLACEHOLDER);
     let layout = Layout::right_to_left(Align::Min);
     ui.scope_builder(UiBuilder::new().max_rect(rect).layout(layout), |ui| {
-        ui.add(Button::icon(Icon::Close, "Close")).clicked()
+        ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
     })
     .inner
 }

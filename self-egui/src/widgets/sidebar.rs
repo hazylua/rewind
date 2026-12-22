@@ -28,7 +28,7 @@ pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mu
             ui.spacing_mut().item_spacing.x = 4.0 * tokens::SIZE_SPACE;
             ui.label(wordmark(ui, tool));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if ui.add(Button::new(Variant::Ghost, "Menu")).clicked() {
+                if ui.add(Button::new(Variant::Ghost, theme::labels(ui).menu)).clicked() {
                     *open = true;
                 }
                 ui.with_layout(Layout::left_to_right(Align::Center), status);
@@ -88,7 +88,7 @@ fn parts(
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.label(wordmark(ui, tool));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                closable && ui.add(Button::icon(Icon::Close, "Close")).clicked()
+                closable && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
             })
             .inner
         })

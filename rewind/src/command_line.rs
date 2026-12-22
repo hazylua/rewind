@@ -10,6 +10,7 @@ use rewind_core::settings::Settings;
 use crate::app::{First, Launch};
 use crate::buffer::{BufferView, Controls, Earlier};
 use crate::capture::Wanted;
+use crate::messages::message;
 use crate::recording::{Report, Request, record};
 use crate::{app, buffer, config};
 
@@ -22,6 +23,14 @@ struct Options {
     no_window: bool,
 }
 
+pub fn usage() -> &'static str {
+    message!("terminal.usage")
+}
+
+pub fn failure_text(error: &anyhow::Error) -> String {
+    message!("app.cantGoOn", error = format!("{error:#}"))
+}
+
 pub fn record_from_options(
     options: impl Iterator<Item = String>,
     default_seconds: u64,
@@ -32,7 +41,7 @@ pub fn record_from_options(
     let request = Request {
         window: options.window,
         duration: Duration::from_secs(options.seconds.unwrap_or(default_seconds)),
-        output: options.output.context("--out file.mp4 is required")?,
+        output: options.output.context(message!("terminal.outRequired"))?,
         require_zero_copy,
     };
     let report = record(&settings, &request)?;
@@ -42,10 +51,10 @@ pub fn record_from_options(
 
 pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let options = parse(options)?;
-    ensure!(options.output.is_none(), "--out is only for `rewind record`");
+    ensure!(options.output.is_none(), message!("terminal.outOnlyForRecord"));
     let (settings, config) = load_settings(options.config)?;
     let duration = options.seconds.map(Duration::from_secs);
-    println!("Press Enter in this window to stop.");
+    println!("{}", message!("terminal.pressEnter"));
     let stopped = enter_pressed()?;
     let report = if options.no_window {
         let view = Arc::new(BufferView::new(|| {}));
@@ -56,7 +65,7 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
         let first = First::Record(options.window, duration);
         match app::run(Launch { settings, config, stop: stopped, first })? {
             Some(report) => report,
-            None => bail!("the recorder crashed"),
+            None => bail!(message!("terminal.recorderCrashed")),
         }
     };
     print_buffer_report(&report);
@@ -66,7 +75,7 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
 pub fn open(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
     let mut first = First::Choose;
     for option in options {
-        ensure!(option == "--background", "unknown option {option}");
+        ensure!(option == "--background", message!("terminal.unknownOption", name = option));
         first = First::Wait;
     }
     let (settings, config) = load_settings(None)?;
@@ -88,19 +97,20 @@ fn enter_pressed() -> io::Result<Receiver<()>> {
 
 fn print_buffer_report(report: &buffer::Report) {
     let kept = &report.kept;
-    println!("Frames delivered by Windows: {}", report.delivered);
-    println!("Left out by the frame-rate cap: {}", report.capped);
-    println!("Lost because the encoder was behind: {}", report.lost);
-    println!("New pictures: {}", report.pictures);
-    println!("Repeats of the picture before: {}", report.repeats);
-    println!(
-        "In the buffer: {:.1} s in {} segments, {:.1} MB",
-        kept.recorded.as_millis_f64() / 1000.0,
-        kept.segments,
-        kept.bytes as f64 / 1e6
+    println!("{}", message!("terminal.delivered", frames = report.delivered));
+    println!("{}", message!("terminal.capped", frames = report.capped));
+    println!("{}", message!("terminal.lost", frames = report.lost));
+    println!("{}", message!("terminal.pictures", frames = report.pictures));
+    println!("{}", message!("terminal.repeats", frames = report.repeats));
+    let size = message!(
+        "terminal.bufferSize",
+        seconds = format!("{:.1}", kept.recorded.as_millis_f64() / 1000.0),
+        segments = kept.segments,
+        megabytes = format!("{:.1}", kept.bytes as f64 / 1e6)
     );
+    println!("{size}");
     for clip in &kept.clips {
-        println!("Saved {}", clip.display());
+        println!("{}", message!("clips.saved", name = clip.display()));
     }
 }
 
@@ -112,36 +122,37 @@ fn load_settings(path: Option<PathBuf>) -> anyhow::Result<(Settings, Option<Path
 }
 
 fn print_report(report: &Report, request: &Request) {
-    println!("Saved {}", request.output.display());
-    println!("Encoder: {} ({:?})", report.encoder, report.hand_off);
-    println!("Frames delivered by Windows: {}", report.delivered);
-    println!("Left out by the frame-rate cap: {}", report.capped);
-    println!("Lost because the encoder was behind: {}", report.lost);
-    println!("Written to the file: {}", report.written);
+    println!("{}", message!("clips.saved", name = request.output.display()));
+    let hand_off = format!("{:?}", report.hand_off);
+    println!("{}", message!("terminal.encoder", name = report.encoder, handOff = hand_off));
+    println!("{}", message!("terminal.delivered", frames = report.delivered));
+    println!("{}", message!("terminal.capped", frames = report.capped));
+    println!("{}", message!("terminal.lost", frames = report.lost));
+    println!("{}", message!("terminal.written", frames = report.written));
 }
 
 fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {
     let (mut window, mut output, mut seconds, mut config) = (None, None, None, None);
     let mut no_window = false;
     while let Some(name) = options.next() {
-        let mut value = || options.next().with_context(|| format!("{name} needs a value"));
+        let mut value =
+            || options.next().with_context(|| message!("terminal.valueMissing", name = name));
         match name.as_str() {
             "--window" => window = Some(value()?),
             "--out" => output = Some(PathBuf::from(value()?)),
             "--seconds" => {
                 let text = value()?;
                 let number = text.parse().ok().filter(|seconds| *seconds > 0);
-                seconds = Some(
-                    number.with_context(|| format!("--seconds {text} isn't a positive number"))?,
-                );
+                seconds =
+                    Some(number.with_context(|| message!("terminal.notPositive", text = text))?);
             }
             "--no-window" => no_window = true,
             "--config" => config = Some(PathBuf::from(value()?)),
-            _ => bail!("unknown option {name}"),
+            _ => bail!(message!("terminal.unknownOption", name = name)),
         }
     }
     Ok(Options {
-        window: window.context("--window \"part of the title\" is required")?,
+        window: window.context(message!("terminal.windowRequired"))?,
         output,
         seconds,
         config,
