@@ -34,6 +34,7 @@ pub struct Options {
     pub second_window: bool,
     pub deep: bool,
     pub lose_device: bool,
+    pub load_file: Option<String>,
     pub overlay: Option<u32>,
     pub overlay_after: Duration,
     pub overlay_until: Option<Duration>,
@@ -61,6 +62,7 @@ impl Options {
             second_window: false,
             deep: false,
             lose_device: false,
+            load_file: None,
             overlay: None,
             overlay_after: Duration::ZERO,
             overlay_until: None,
@@ -106,6 +108,7 @@ impl Options {
                 "--second-window" => options.second_window = true,
                 "--deep" => options.deep = true,
                 "--lose-device" => options.lose_device = true,
+                "--load-file" => options.load_file = Some(value()?),
                 "--overlay" => {
                     let style = value()?;
                     let known = STYLES.iter().position(|known| *known == style);

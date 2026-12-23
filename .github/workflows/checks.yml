@@ -68,6 +68,9 @@ jobs:
       - name: Record every frame of a test game
         run: target\debug\check_game_capture.exe --warp --hidden
 
+      - name: Record a test game that has an overlay
+        run: target\debug\check_game_capture.exe --warp --hidden --overlays
+
       - name: Encode every frame of a test game
         run: target\debug\check_game_capture.exe --warp --encode
 

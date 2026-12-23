@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use game_link::{Frame, Refusal, Stage};
+use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -197,6 +198,19 @@ pub fn before_resize(chain: *mut c_void) {
 pub fn before_new_queues(chain: *mut c_void) {
     if let Some(recorder) = &mut *lock()
         && recorder.chain == chain as usize
+    {
+        recorder.close_copier();
+    }
+}
+
+pub fn before_new_swap_chain(window: HWND) {
+    if !HAS_RECORDER.load(Ordering::Acquire) {
+        return;
+    }
+    // SAFETY: any window handle may be passed.
+    let window = unsafe { GetAncestor(window, GA_ROOT) };
+    if let Some(recorder) = &mut *lock()
+        && recorder.session.request.window == window.0 as u64
     {
         recorder.close_copier();
     }

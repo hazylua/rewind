@@ -21,9 +21,9 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_SAMPLE_DESC,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC1,
-    DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGISwapChain, IDXGISwapChain3,
+    DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC,
+    DXGI_SWAP_CHAIN_DESC1, DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT,
+    IDXGIDevice, IDXGIFactory2, IDXGISwapChain, IDXGISwapChain3,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
 use windows::Win32::System::Threading::GetCurrentThreadStackLimits;
@@ -39,8 +39,10 @@ const RESIZE_BUFFERS_INDEX: usize = 13;
 const PRESENT1_INDEX: usize = 22;
 const RESIZE_BUFFERS1_INDEX: usize = 39;
 const EXECUTE_COMMAND_LISTS_INDEX: usize = 10;
+const CREATE_SWAP_CHAIN_INDEX: usize = 10;
+const CREATE_SWAP_CHAIN_FOR_WINDOW_INDEX: usize = 15;
 
-const LEAST_STACK: usize = 64 * 1024;
+const LEAST_STACK: usize = 128 * 1024;
 const MOST_RESTORED: u32 = 3;
 const MOST_SILENT_CHECKS: u32 = 50;
 
@@ -64,12 +66,29 @@ type ResizeBuffers1 = unsafe extern "system" fn(
     *const *mut c_void,
 ) -> HRESULT;
 type ExecuteCommandLists = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
+type CreateSwapChain = unsafe extern "system" fn(
+    *mut c_void,
+    *mut c_void,
+    *const DXGI_SWAP_CHAIN_DESC,
+    *mut *mut c_void,
+) -> HRESULT;
+type CreateSwapChainForWindow = unsafe extern "system" fn(
+    *mut c_void,
+    *mut c_void,
+    HWND,
+    *const c_void,
+    *const c_void,
+    *mut c_void,
+    *mut *mut c_void,
+) -> HRESULT;
 
 static PRESENT: Detour = Detour::new(1);
 static PRESENT1: Detour = Detour::new(2);
 static RESIZE_BUFFERS: Detour = Detour::new(4);
 static RESIZE_BUFFERS1: Detour = Detour::new(8);
 static EXECUTE_COMMAND_LISTS: Detour = Detour::new(16);
+static CREATE_SWAP_CHAIN: Detour = Detour::new(32);
+static CREATE_SWAP_CHAIN_FOR_WINDOW: Detour = Detour::new(64);
 
 static INSTALLING: Mutex<()> = Mutex::new(());
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
@@ -283,6 +302,40 @@ unsafe extern "system" fn execute_command_lists(
     unsafe { next(queue, count, lists) }
 }
 
+unsafe extern "system" fn create_swap_chain(
+    factory: *mut c_void,
+    device: *mut c_void,
+    description: *const DXGI_SWAP_CHAIN_DESC,
+    chain: *mut *mut c_void,
+) -> HRESULT {
+    let call = CREATE_SWAP_CHAIN.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, CreateSwapChain>(call.next) };
+    // SAFETY: the game passes a live description or none.
+    if let Some(description) = unsafe { description.as_ref() } {
+        guarded(|| recorder::before_new_swap_chain(description.OutputWindow));
+    }
+    // SAFETY: these are the game's own arguments.
+    unsafe { next(factory, device, description, chain) }
+}
+
+unsafe extern "system" fn create_swap_chain_for_window(
+    factory: *mut c_void,
+    device: *mut c_void,
+    window: HWND,
+    description: *const c_void,
+    fullscreen: *const c_void,
+    output: *mut c_void,
+    chain: *mut *mut c_void,
+) -> HRESULT {
+    let call = CREATE_SWAP_CHAIN_FOR_WINDOW.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, CreateSwapChainForWindow>(call.next) };
+    guarded(|| recorder::before_new_swap_chain(window));
+    // SAFETY: these are the game's own arguments.
+    unsafe { next(factory, device, window, description, fullscreen, output, chain) }
+}
+
 pub fn is_inside_another(chain: &IDXGISwapChain) -> bool {
     PRESENT.has_another_outside(chain, PRESENT_INDEX)
         || PRESENT1.has_another_outside(chain, PRESENT1_INDEX)
@@ -358,6 +411,9 @@ impl Installed {
         for (detour, _, ours) in on_swap_chain() {
             are_first &= detour.keep(ours)?;
         }
+        for (detour, _, ours) in on_factory() {
+            detour.keep(ours)?;
+        }
         EXECUTE_COMMAND_LISTS.keep(execute_command_lists as ExecuteCommandLists as *mut c_void)?;
         let presents = PRESENTS.load(Ordering::Relaxed);
         if are_first || presents != self.presents {
@@ -382,6 +438,21 @@ fn on_swap_chain() -> [(&'static Detour, usize, *mut c_void); 4] {
     ]
 }
 
+fn on_factory() -> [(&'static Detour, usize, *mut c_void); 2] {
+    [
+        (
+            &CREATE_SWAP_CHAIN,
+            CREATE_SWAP_CHAIN_INDEX,
+            create_swap_chain as CreateSwapChain as *mut c_void,
+        ),
+        (
+            &CREATE_SWAP_CHAIN_FOR_WINDOW,
+            CREATE_SWAP_CHAIN_FOR_WINDOW_INDEX,
+            create_swap_chain_for_window as CreateSwapChainForWindow as *mut c_void,
+        ),
+    ]
+}
+
 fn install_on_swap_chain(device: &IUnknown) -> std::result::Result<(), Error> {
     let window = HiddenWindow::open()?;
     let description = DXGI_SWAP_CHAIN_DESC1 {
@@ -402,6 +473,9 @@ fn install_on_swap_chain(device: &IUnknown) -> std::result::Result<(), Error> {
         let chain: IDXGISwapChain3 = chain.cast()?;
         for (detour, index, ours) in on_swap_chain() {
             detour.install(&chain, index, ours)?;
+        }
+        for (detour, index, ours) in on_factory() {
+            detour.install(&factory, index, ours)?;
         }
     }
     Ok(())

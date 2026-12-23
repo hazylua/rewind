@@ -1,5 +1,7 @@
-use anyhow::{bail, ensure};
-use rewind::game_check::{Outcome, fill_buffer, record, record_often, record_twice, refusal};
+use anyhow::{Context, bail, ensure};
+use rewind::game_check::{
+    Outcome, cut_off, fill_buffer, record, record_often, record_twice, refusal,
+};
 use rewind_core::frame_sequence::faults;
 
 const WARP: &str = "Basic Render";
@@ -29,10 +31,26 @@ const ACCOUNTED_FOR: [&str; 6] = [
     "--api 12 --fps 60 --renew",
 ];
 
+const OVERLAYS: [&str; 7] =
+    ["jump", "long-jump", "table", "follow", "jump-again", "table-again", "overwrite"];
+
+const BESIDE_OVERLAYS: [&str; 9] = [
+    "--fps 144 --overlay jump --overlay-until 2",
+    "--fps 144 --overlay table --overlay-until 2",
+    "--fps 144 --overlay follow --overlay-until 2 --resize",
+    "--fps 144 --overlay jump-again --overlay-until 2",
+    "--fps 144 --overlay follow --renew",
+    "--fps 144 --overlay table --resize",
+    "--fps 144 --overlay follow --second-window",
+    "--fps 0 --overlay follow",
+    "--fps 144 --deep",
+];
+
 fn main() -> anyhow::Result<()> {
     let mut extra = String::new();
     let mut only = None;
     let mut encode = false;
+    let mut overlays = false;
     let mut adapter = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
@@ -42,6 +60,10 @@ fn main() -> anyhow::Result<()> {
         }
         if argument == "--encode" {
             encode = true;
+            continue;
+        }
+        if argument == "--overlays" {
+            overlays = true;
             continue;
         }
         if argument == "--warp" {
@@ -69,6 +91,41 @@ fn main() -> anyhow::Result<()> {
         for case in ["--api 11 --fps 60", "--api 12 --fps 60"] {
             let result = fill_buffer(&format!("{case} --seconds 12{extra}"), adapter);
             check(&format!("{case} encoded"), result.map(|report| format!("{report:?}")));
+        }
+        ensure!(failures == 0, "{failures} checks failed");
+        return Ok(());
+    }
+    if overlays {
+        for api in ["--api 11", "--api 12"] {
+            for overlay in OVERLAYS {
+                for after in [0, 1] {
+                    let case =
+                        format!("{api} --fps 144 --overlay {overlay} --overlay-after {after}");
+                    let result = if (overlay, after) == ("overwrite", 0) {
+                        cut_off(&format!("{case} --seconds 8{extra}"), adapter)
+                    } else {
+                        record(&format!("{case} --seconds 3{extra}"), adapter)
+                            .and_then(|outcome| all_accounted_for(&outcome))
+                    };
+                    check(&case, result);
+                }
+            }
+            for case in BESIDE_OVERLAYS {
+                let case = format!("{api} {case}");
+                let result = record(&format!("{case} --seconds 4{extra}"), adapter);
+                check(&case, result.and_then(|outcome| all_accounted_for(&outcome)));
+            }
+            let case = format!("{api} --fps 144 --overlay follow");
+            let result = record_often(&format!("{case} --seconds 8{extra}"), adapter);
+            let result = result.and_then(|outcome| all_accounted_for(&outcome));
+            check(&format!("{case} stopped often"), result);
+        }
+        for case in
+            ["--lose-device", "--lose-device --overlay follow", "--overlay table --second-queue"]
+        {
+            let case = format!("--api 12 --fps 144 {case}");
+            let result = record(&format!("{case} --seconds 4{extra}"), adapter);
+            check(&case, result.and_then(|outcome| all_accounted_for(&outcome)));
         }
         ensure!(failures == 0, "{failures} checks failed");
         return Ok(());
@@ -124,7 +181,11 @@ fn all_accounted_for(outcome: &Outcome) -> anyhow::Result<String> {
     let first = numbers.first().copied().unwrap_or_default();
     let presented = u64::from(outcome.presented - first);
     let found = numbers.len() as u64 + outcome.lost;
-    ensure!(found == presented, "{presented} presented, {found} recorded or counted as lost");
+    let may_lose_one_before = u64::from(outcome.printed.contains("deep=true"));
+    ensure!(
+        (presented..=presented + may_lose_one_before).contains(&found),
+        "{presented} presented, {found} recorded or counted as lost"
+    );
     describe(outcome)
 }
 
@@ -139,8 +200,29 @@ fn describe(outcome: &Outcome) -> anyhow::Result<String> {
     let longest = gaps.fold(0.0, f64::max);
     let frames = seen.len();
     let Outcome { lost, printed, .. } = outcome;
+    overlay_drew_once(printed)?;
     let printed = printed.split_whitespace().collect::<Vec<_>>().join(" ");
     Ok(format!(
         "frames={frames} first={first:?} lost={lost} resized={sizes} gap_ms={longest:.1} {printed}"
     ))
+}
+
+fn overlay_drew_once(printed: &str) -> anyhow::Result<()> {
+    let Some(line) = printed.lines().find_map(|line| line.strip_prefix("overlaid=")) else {
+        return Ok(());
+    };
+    let (drawn, presented) = line.split_once('/').context("no number of overlaid frames")?;
+    let (drawn, presented): (u64, u64) = (drawn.parse()?, presented.parse()?);
+    let may_draw_more = [
+        "overlay_draws_again=true",
+        "overlay_closed=true",
+        "lost_device=true",
+        "second_window=true",
+    ];
+    ensure!(drawn >= presented, "the overlay drew on {drawn} of {presented} frames");
+    ensure!(
+        drawn == presented || may_draw_more.iter().any(|line| printed.contains(line)),
+        "the overlay drew {drawn} times on {presented} frames"
+    );
+    Ok(())
 }

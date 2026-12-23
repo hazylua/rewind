@@ -19,10 +19,11 @@ use rewind_core::frame_pattern::MAX_NUMBER;
 use windows::Win32::Graphics::Dxgi::{
     DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT, DXGI_PRESENT_DO_NOT_WAIT,
 };
-use windows::core::Result;
+use windows::Win32::System::LibraryLoader::LoadLibraryW;
+use windows::core::{HSTRING, Result};
 
 use options::{Api, Options};
-use overlay::{Objects, Overlay};
+use overlay::{Objects, Overlay, STYLES};
 use window::Window;
 
 const SECOND_WINDOW_STARTS: u32 = 10_000;
@@ -40,6 +41,10 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let options = Options::from_arguments(std::env::args().skip(1))?;
     if options.load {
         return Ok(load::run(options.duration)?);
+    }
+    if let Some(file) = &options.load_file {
+        // SAFETY: whoever runs this names the file, to see how it gets on with the hook.
+        unsafe { LoadLibraryW(&HSTRING::from(file))? };
     }
     let window = Window::open(&options.title, options.size, options.hidden)?;
     let mut overlay = None;
@@ -132,12 +137,24 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     if let Some(second) = second_window {
         println!("second_window={}", second.close());
     }
+    if options.load_file.is_some() {
+        println!("present_starts_with={:x?}", overlay::start_of_present(&renderer.objects()));
+    }
+    if options.deep {
+        println!("deep=true");
+    }
     println!("presented={number}");
     if let Some(overlay) = &overlay {
         if !is_overlay_closed {
             presented_with = number - presented_before;
         }
         println!("overlay_hooked={}", overlay.is_hooked);
+        if is_overlay_closed {
+            println!("overlay_closed=true");
+        }
+        if options.overlay.is_some_and(|style| STYLES[style as usize] == "jump-again") {
+            println!("overlay_draws_again=true");
+        }
         println!("overlaid={}/{presented_with}", overlay.presents());
     }
     if options.retry {

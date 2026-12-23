@@ -107,15 +107,15 @@ pub fn record(options: &str, adapter: Option<&str>) -> anyhow::Result<Outcome> {
     }
 }
 
-pub fn record_until_it_stops(options: &str, adapter: Option<&str>) -> anyhow::Result<String> {
+pub fn cut_off(options: &str, adapter: Option<&str>) -> anyhow::Result<String> {
     let game = TestGame::start(options)?;
     let watched = watch(&game, adapter, None);
-    let printed = game.finish()?;
-    let printed = printed.split_whitespace().collect::<Vec<_>>().join(" ");
-    Ok(match watched {
-        Ok((seen, lost)) => format!("frames={} lost={lost} {printed}", seen.len()),
-        Err(error) => format!("the hook stopped: {error:#}, {printed}"),
-    })
+    game.finish()?;
+    match watched {
+        Err(error) if error.is::<capture::Error>() => Ok(error.to_string()),
+        Err(error) => Err(error),
+        Ok((seen, lost)) => bail!("{} frames and {lost} lost, but no refusal", seen.len()),
+    }
 }
 
 pub fn record_twice(options: &str, adapter: Option<&str>) -> anyhow::Result<Outcome> {
@@ -189,7 +189,7 @@ fn watch(
     let settings = game_settings();
     let link = match capture::choose_method(&gpu, game.window, &settings, PATIENCE) {
         Method::Game(link) => link,
-        Method::WindowInstead(refusal) => bail!("refused: {refusal}"),
+        Method::WindowInstead(refusal) => return Err(capture::Error::Game(refusal).into()),
         Method::Window | Method::WindowUntilFrames(_) => bail!("no frames from the hook"),
     };
     let counters = Arc::new(CaptureCounters::default());

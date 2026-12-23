@@ -36,10 +36,8 @@ pub unsafe extern "system" fn rewind_receive_message(
         guarded(|| {
             // SAFETY: with this code Windows passes a pointer to a live message.
             let message = unsafe { &*(message.0 as *const MSG) };
-            if message.message == start_message() {
-                if stay_loaded() {
-                    session::start(message.wParam.0 as u32);
-                }
+            if message.message == start_message() && stay_loaded() {
+                session::start(message.wParam.0 as u32);
             }
         });
     }

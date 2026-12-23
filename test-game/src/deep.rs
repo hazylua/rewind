@@ -2,7 +2,7 @@ use std::hint::black_box;
 
 use windows::Win32::System::Threading::GetCurrentThreadStackLimits;
 
-const LEFT: usize = 48 * 1024;
+const LEFT: usize = 100 * 1024;
 
 pub fn run_deep<T>(run: &mut dyn FnMut() -> T) -> T {
     let mut filler = [0_u8; 1024];

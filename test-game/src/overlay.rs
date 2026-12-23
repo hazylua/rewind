@@ -51,3 +51,9 @@ impl Overlay {
         unsafe { (self.presents)() }
     }
 }
+
+pub fn start_of_present(objects: &Objects) -> [u8; 5] {
+    const PRESENT_INDEX: usize = 8;
+    // SAFETY: the swap chain is live, and its table has this many entries.
+    unsafe { *(*(*objects.chain.cast::<*const *const c_void>()).add(PRESENT_INDEX)).cast() }
+}
