@@ -5,6 +5,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
 
+use crate::overlay::STYLES;
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Api {
     Direct3D11,
@@ -28,6 +30,9 @@ pub struct Options {
     pub second_queue: bool,
     pub retry: bool,
     pub renew: bool,
+    pub overlay: Option<u32>,
+    pub overlay_after: Duration,
+    pub overlay_until: Option<Duration>,
 }
 
 impl Options {
@@ -49,6 +54,9 @@ impl Options {
             second_queue: false,
             retry: false,
             renew: false,
+            overlay: None,
+            overlay_after: Duration::ZERO,
+            overlay_until: None,
         };
         while let Some(name) = arguments.next() {
             let mut value = || arguments.next().ok_or(format!("{name} needs a value"));
@@ -88,6 +96,18 @@ impl Options {
                 "--second-queue" => options.second_queue = true,
                 "--retry" => options.retry = true,
                 "--renew" => options.renew = true,
+                "--overlay" => {
+                    let style = value()?;
+                    let known = STYLES.iter().position(|known| *known == style);
+                    let number = known.ok_or(format!("unknown --overlay {style}"))?;
+                    options.overlay = Some(number as u32);
+                }
+                "--overlay-after" => {
+                    options.overlay_after = Duration::from_secs(number(&value()?)?.into());
+                }
+                "--overlay-until" => {
+                    options.overlay_until = Some(Duration::from_secs(number(&value()?)?.into()));
+                }
                 other => return Err(format!("unknown option {other}")),
             }
         }

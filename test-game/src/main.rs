@@ -4,6 +4,7 @@ mod direct3d11;
 mod direct3d12;
 mod load;
 mod options;
+mod overlay;
 mod picture;
 mod window;
 
@@ -18,6 +19,7 @@ use windows::Win32::Graphics::Dxgi::{
 use windows::core::Result;
 
 use options::{Api, Options};
+use overlay::{Objects, Overlay};
 use window::Window;
 
 const SIZES: [(u32, u32); 4] = [(800, 450), (640, 360), (960, 540), (720, 480)];
@@ -26,6 +28,7 @@ trait Renderer {
     fn draw(&mut self, number: u32) -> Result<()>;
     fn present(&mut self, vsync: bool, flags: DXGI_PRESENT) -> Result<()>;
     fn resize(&mut self, width: u32, height: u32) -> Result<()>;
+    fn objects(&self) -> Objects;
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -34,9 +37,18 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         return Ok(load::run(options.duration)?);
     }
     let window = Window::open(&options.title, options.size, options.hidden)?;
+    let mut overlay = None;
+    let mut presented_before = 0;
+    let mut presented_with = 0;
+    let mut is_overlay_closed = false;
+    let mut renderer = open_renderer(&window, &options)?;
+    if let Some(style) = options.overlay
+        && options.overlay_after.is_zero()
+    {
+        overlay = Some(Overlay::start(style, renderer.objects())?);
+    }
     println!("window={}", window.id());
     std::io::stdout().flush()?;
-    let mut renderer = open_renderer(&window, &options)?;
     let flags = if options.retry { DXGI_PRESENT_DO_NOT_WAIT } else { DXGI_PRESENT(0) };
 
     let start = Instant::now();
@@ -60,6 +72,20 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             drop(renderer);
             renderer = open_renderer(&window, &options)?;
         }
+        if let (None, Some(style)) = (&overlay, options.overlay)
+            && start.elapsed() > options.overlay_after
+        {
+            presented_before = number;
+            overlay = Some(Overlay::start(style, renderer.objects())?);
+        }
+        if let (Some(running), Some(until)) = (&overlay, options.overlay_until)
+            && start.elapsed() > until
+            && !is_overlay_closed
+        {
+            is_overlay_closed = true;
+            running.stop();
+            presented_with = number - presented_before;
+        }
         renderer.draw(number)?;
         let before = Instant::now();
         while let Err(error) = renderer.present(options.vsync, flags) {
@@ -81,6 +107,13 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("presented={number}");
+    if let Some(overlay) = &overlay {
+        if !is_overlay_closed {
+            presented_with = number - presented_before;
+        }
+        println!("overlay_hooked={}", overlay.is_hooked);
+        println!("overlaid={}/{presented_with}", overlay.presents());
+    }
     if options.retry {
         println!("retried={retried}");
     }

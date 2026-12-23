@@ -6,6 +6,7 @@ use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Error, Interface, Result};
 
 use crate::options::Options;
+use crate::overlay::Objects;
 use crate::picture::{WHITE, picture};
 use crate::window::Window;
 
@@ -99,5 +100,9 @@ impl crate::Renderer for Renderer {
         }
         (self.description.Width, self.description.Height) = (width, height);
         self.open_target()
+    }
+
+    fn objects(&self) -> Objects {
+        Objects { chain: self.chain.as_raw(), queue: std::ptr::null_mut() }
     }
 }

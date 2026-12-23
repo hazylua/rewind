@@ -260,6 +260,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-patch"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2424,6 +2431,14 @@ name = "test-game"
 version = "0.1.0"
 dependencies = [
  "rewind-core",
+ "windows",
+]
+
+[[package]]
+name = "test-overlay"
+version = "0.1.0"
+dependencies = [
+ "code-patch",
  "windows",
 ]
 
