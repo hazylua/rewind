@@ -67,6 +67,14 @@ These settings are for the buffer: `buffer_seconds`, `hotkey_save_seconds`, `sav
 
 Settings in the sidebar changes everything in the settings file, and shows how much disk space the buffer takes at most. The length, the disk limit, the clips folder and the hotkey apply without stopping. The other settings start a new buffer, and rewind asks first whether to save the current one as a clip. Applying rewrites the settings file, without the comments that were in it.
 
+### Game capture
+
+By default rewind records the window as Windows shows it, which is at most one frame per refresh of the monitor. With Capture set to Game, it records each frame that the game presents, with the time it was presented. On Windows 10 there is also no yellow border.
+
+**This loads a file, `rewind_game_hook.dll`, into the game. Anti-cheat software can block that or ban your account.** rewind doesn't hide the file. It asks before the first use and remembers the answer. In the settings file that is `capture_method = "game"` together with `game_capture_accepted = true`. Without the second line, rewind records the window.
+
+It works with 64-bit games that use Direct3D 11 or 12, without HDR. For others, rewind records the window and says why. The pointer isn't recorded.
+
 ## Record a window to one file
 
 ```powershell
@@ -81,19 +89,23 @@ Everything rewind shows or prints is in [en.toml](rewind/locales/en.toml), and t
 
 ## Test tools
 
-Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml), which also installs, updates and uninstalls it there. The tools below need a window, a graphics card or a game, so they only run on a PC:
+Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml), which also installs, updates and uninstalls it there. GitHub also runs `check_game_capture`. The other tools below need a window, a graphics card or a game, so they only run on a PC:
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
 - `check_sound clip.mp4` compares the clicks in a recording of `framecounter --click` with the frames they belong to, and fails if any is more than one frame off. The clicks are too quiet to hear. If `framecounter` stutters, for example while another window opens over it, its own clicks are off too.
 - `check_encoders` tries every video encoder on this PC in the order rewind does, and prints how long each takes per frame. rewind uses the first one that works, and Settings shows which.
 - `check_stepping 60` records a running `framecounter` for 60 seconds, steps through all of it in both directions, jumps around in it, and fails if any number is missing, repeated or wrong. It prints how long the steps took.
+- `test-game` draws its frame number with Direct3D 11 or 12, at any frame rate, and prints how long each Present took. `--load` keeps the graphics card busy.
+- `check_game_capture` records `test-game` with game capture at several frame rates, sizes and formats, and fails if a frame is missing, repeated or wrong. Above the speed the PC can copy, it fails if a lost frame isn't counted. `--warp` draws without a graphics card, `--hidden` without a window, and `--encode` checks the finished recording. Build everything first with `cargo build --workspace`.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
 ## Limits
 
 - Windows 10 2004 (build 19041) or later, x64. Games must run windowed or borderless.
-- Capture sees what the desktop compositor shows, at most once per monitor refresh. A game rendering faster than the monitor has frames that never reach the screen, and nothing records those.
+- Window capture sees what the desktop compositor shows, at most once per monitor refresh. A game rendering faster than the monitor has frames that never reach the screen, and only game capture records those.
+- Windows doesn't say which Direct3D 12 queue presents. If a game uses several and presents from a thread that draws nothing, game capture could choose the wrong one and record unfinished frames.
+- When a game makes a new swap chain, for example after a change of its display settings, game capture can lose up to half a second.
 
 - The sound is the game's own. If Windows can't record it alone, rewind records the sound of all programs and says so in the window. Then what you play back in rewind is recorded too.
 - Playing at normal speed has sound. The live view is silent, because you hear the game itself. Clips from other programs only have sound if it's 48 kHz stereo.

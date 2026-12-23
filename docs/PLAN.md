@@ -107,7 +107,10 @@ rewind/
     audio/                   loopback capture, silence fill, AAC encoder feed
     hotkeys.rs, tray.rs
     app/                     eframe App: frame (sidebar), timeline, viewer, clips, settings
-    ffi/                     the only unsafe code: ffmpeg.rs, d3d.rs, wgc.rs
+    ffi/                     the only unsafe code here: ffmpeg.rs, d3d.rs, wgc.rs, game.rs
+  game-link/src/lib.rs       the memory that rewind and game-hook share
+  game-hook/src/             DLL loaded into the game: detour, Direct3D 11 and 12, textures
+  test-game/src/             draws numbered frames for check_game_capture
   framecounter/src/main.rs   eframe window drawing its frame number at vsync
   self-egui/                 LICENSE, README, DESIGN_SYSTEM_VERSION, fonts/
     src/                     tokens.rs (generated), theme.rs, widgets/
@@ -536,3 +539,46 @@ compared with the original frame scaled to the same size:
 **A program that draws fewer frames than the monitor shows still gets less than the
 limit.** The encoder gives each frame a share for the monitor's rate, so at 62 to 84 fps
 the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 20.
+
+## Game capture
+
+- **It's a second source of frames beside window capture**, for frames that never reach
+  the screen. A DLL in the game copies each one into a texture that rewind can open.
+  Encoding, the buffer and the window are the same for both.
+- **`SetWindowsHookEx` loads the DLL**, on the thread of the game's window. It's the
+  documented way, and anti-cheat software can see and refuse it. rewind doesn't try
+  another one: it records the window instead and says why.
+- **The DLL does nothing until rewind asks**, and passes every call on once rewind is
+  gone. It stays loaded until the game ends, since unloading code that another thread
+  may be running would crash the game.
+- **It replaces entries in the swap chain's table of functions**: Present, Present1,
+  ResizeBuffers and ResizeBuffers1. An overlay that did the same is called as before.
+  For Direct3D 12 it also needs ExecuteCommandLists, because a swap chain doesn't tell
+  which queue it was made with. The hook watches one whole frame and takes the direct
+  queue that the presenting thread used last, or else the last one of any thread. If that
+  queue did nothing for a frame, the frame is counted as lost and the hook looks again.
+  Direct3D 12 gives a game the same device twice, so a new swap chain can look like the
+  old one and still have another queue.
+- **Eight textures go around.** If none is free, the frame is counted as lost and the
+  game doesn't wait. Each texture is replaced once it's free and the size has changed,
+  so no frame is lost while the game is resized.
+- **rewind waits for the copy on the processor, not on the graphics card.** It waits for
+  the game's process at the same time. A wait on the graphics card for a game that
+  crashed would never end.
+- **A frame's time is when the game called Present**, but it's handed over only after
+  Present succeeded. A game may get "still drawing" back and present the same one again,
+  sometimes a hundred thousand times per second, so the copy is kept for the next try.
+- **Another swap chain in the same window is only followed after 500 ms without the
+  first**, so that an overlay with its own can't take over. A game that makes a new one
+  loses the frames until then. They're counted once the new one is followed.
+- **A frame that finishes after the game's window is gone counts as lost.** When a process
+  ends, Windows can mark its copies as finished that never ran.
+- **The DLL is copied to `%LOCALAPPDATA%\rewind\hook` first**, under a name with its
+  version and contents. Games keep that copy open, so an update can replace the
+  installed file. Copies that no game uses are deleted at the next start.
+- **A game without frames yet is recorded as a window.** If it presents one within a
+  minute, rewind changes to game capture.
+- **`game-link` is the memory both sides share**, in a crate without dependencies, so
+  that they can't disagree about its layout.
+- **The code is written from Microsoft's documentation.** OBS and HesteClips do the same
+  under the GPL, so nothing is taken from them.
