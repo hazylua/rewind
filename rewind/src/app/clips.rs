@@ -1,11 +1,13 @@
+use std::fmt::Debug;
+use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
-use eframe::egui::{Align, Context, Label, Layout, RichText, ScrollArea, Ui, vec2};
-use rewind_core::clip_name;
+use eframe::egui::{Align, Context, Label, Layout, Rect, RichText, ScrollArea, Ui, vec2};
+use rewind_core::clip_name::{self, Group};
 use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
@@ -23,6 +25,9 @@ use crate::review::{Command, Review};
 const LIST_WIDTH: f32 = 340.0;
 const SMALL_LIST_WIDTH: f32 = 240.0;
 const GROUP_GAP: f32 = 12.0;
+const SCROLLBAR_INSET: f32 = 4.0;
+const PLAYER_GAP: f32 = 16.0;
+const TALLEST_GROUP: f32 = 4.5 * Row::HEIGHT;
 
 pub struct Clips {
     list: ClipList,
@@ -36,6 +41,11 @@ pub struct Clips {
 struct Opening {
     clip: Clip,
     result: Receiver<Result<(Source, Vec<Segment>), OpenError>>,
+}
+
+enum Asked {
+    Open(Clip),
+    Delete(Clip),
 }
 
 struct Deleting {
@@ -113,6 +123,7 @@ impl Clips {
                 ui.set_width(width);
                 self.show_list(ui, &clips);
             });
+            ui.add_space(PLAYER_GAP - ui.spacing().item_spacing.x);
             let size = ui.available_size();
             ui.allocate_ui_with_layout(size, Layout::bottom_up(Align::Min), |ui| {
                 match &mut self.open {
@@ -127,50 +138,57 @@ impl Clips {
     }
 
     fn show_list(&mut self, ui: &mut Ui, clips: &[Clip]) {
-        let now = SystemTime::now();
         let muted = theme::colors(ui).text_muted;
-        let (mut chosen, mut unwanted) = (None, None);
+        let groups = clip_name::by_title(clips, |clip| clip.title.as_deref());
+        let is_limited = groups.len() > 1;
+        let mut asked = None;
         ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-            for (index, group) in
-                clip_name::by_title(clips, |clip| clip.title.as_deref()).iter().enumerate()
-            {
+            for (index, group) in groups.iter().enumerate() {
                 if index > 0 {
                     ui.add_space(GROUP_GAP);
                 }
                 let heading = group.title.unwrap_or_else(|| message!("clips.otherSources"));
                 ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
-                rows(ui, |ui| {
-                    for (index, clip) in group.clips.iter().enumerate() {
-                        let is_open = self.is_current(&clip.path);
-                        let meta = describe(clip, now);
-                        let name = group.title.map_or(&*clip.name, |title| {
-                            clip_name::without_title(&clip.name, title)
-                        });
-                        let row = Row::new(name, &meta).first(index == 0).selected(is_open);
-                        let delete = message!("clips.moveToRecycleBin");
-                        let show = |ui: &mut Ui| row.show_with_button(ui, Icon::Delete, delete);
-                        let enabled = !self.is_being_deleted(&clip.path);
-                        let show = |ui: &mut Ui| ui.add_enabled_ui(enabled, show).inner;
-                        let (row, button) = ui.push_id(&clip.path, show).inner;
-                        let path = clip.path.display().to_string();
-                        if row.on_hover_text(path).clicked() && !is_open {
-                            chosen = Some((*clip).clone());
-                        }
-                        let button = button.on_hover_text(delete);
-                        let is_repeated = button.double_clicked() || button.triple_clicked();
-                        if button.clicked() && !is_repeated {
-                            unwanted = Some((*clip).clone());
-                        }
-                    }
-                });
+                let show = |ui: &mut Ui| self.show_group(ui, group);
+                let show = |ui: &mut Ui| {
+                    if is_limited { limited(ui, group.title, show) } else { show(ui) }
+                };
+                asked = rows(ui, show).or(asked.take());
             }
         });
-        if let Some(clip) = chosen {
-            self.start_opening(ui.ctx(), clip);
+        match asked {
+            Some(Asked::Open(clip)) => self.start_opening(ui.ctx(), clip),
+            Some(Asked::Delete(clip)) => self.start_deleting(ui.ctx(), clip),
+            None => {}
         }
-        if let Some(clip) = unwanted {
-            self.start_deleting(ui.ctx(), clip);
+    }
+
+    fn show_group(&self, ui: &mut Ui, group: &Group<Clip>) -> Option<Asked> {
+        let now = SystemTime::now();
+        let delete = message!("clips.moveToRecycleBin");
+        let mut asked = None;
+        for (index, &clip) in group.clips.iter().enumerate() {
+            let is_open = self.is_current(&clip.path);
+            let name = match group.title {
+                Some(title) => clip_name::without_title(&clip.name, title),
+                None => &clip.name,
+            };
+            let meta = describe(clip, now);
+            let row = Row::new(name, &meta).first(index == 0).selected(is_open);
+            let enabled = !self.is_being_deleted(&clip.path);
+            let show = |ui: &mut Ui| row.show_with_button(ui, Icon::Delete, delete);
+            let show = |ui: &mut Ui| ui.add_enabled_ui(enabled, show).inner;
+            let (row, button) = ui.push_id(&clip.path, show).inner;
+            if row.clicked() && !is_open {
+                asked = Some(Asked::Open(clip.clone()));
+            }
+            let button = button.on_hover_text(delete);
+            let is_repeated = button.double_clicked() || button.triple_clicked();
+            if button.clicked() && !is_repeated {
+                asked = Some(Asked::Delete(clip.clone()));
+            }
         }
+        asked
     }
 
     fn is_being_deleted(&self, path: &Path) -> bool {
@@ -288,6 +306,18 @@ impl OpenClip {
         self.timeline.show(ui, &segments, &[], &screen, &self.review, None);
         self.viewer.show(ui, &screen, &self.review, recorded(&segments), Showing::Clip);
     }
+}
+
+fn limited<R>(ui: &mut Ui, id: impl Hash + Debug, content: impl FnOnce(&mut Ui) -> R) -> R {
+    let area = Rect::from_min_size(ui.cursor().min, vec2(ui.available_width(), TALLEST_GROUP));
+    ScrollArea::vertical()
+        .id_salt(id)
+        .max_height(TALLEST_GROUP)
+        .min_scrolled_height(TALLEST_GROUP)
+        .auto_shrink([false, true])
+        .scroll_bar_rect(area.shrink2(vec2(0.0, SCROLLBAR_INSET)))
+        .show(ui, content)
+        .inner
 }
 
 fn describe(clip: &Clip, now: SystemTime) -> String {

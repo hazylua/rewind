@@ -322,6 +322,9 @@ still loading its own group has to wait for that first, and took up to 212 ms.
   window's title. The list groups by it. Clips without the tag are grouped by the
   title in the file name, if the name still ends with the date and time rewind gave it.
   Titles are compared as they look in a file name, so both kinds share a group.
+- **A group is at most four and a half rows high** when there is more than one, and
+  scrolls inside. The half row shows that there is more. At its end the wheel goes on
+  with the whole list.
 - **Clips are deleted into the Recycle Bin, without a question**, since they can be
   brought back from there. Windows asks by itself when it would delete the file for
   good. The open clip is closed first, and the deletion waits until its file is.
