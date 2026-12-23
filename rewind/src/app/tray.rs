@@ -201,6 +201,20 @@ mod tests {
     }
 
     #[test]
+    fn the_border_has_a_solid_pixel_on_every_side() {
+        for (size, pixels) in CREAM.iter().chain(&INK) {
+            let last = size - 1;
+            let middle = size / 2;
+            let opacity = |x: u32, y: u32| pixels[((y * size + x) * 4 + 3) as usize];
+            let is_solid = |edge: [u8; 2]| edge.iter().any(|&opacity| opacity > 230);
+            assert!(is_solid([0, 1].map(|x| opacity(x, middle))), "left at {size}");
+            assert!(is_solid([0, 1].map(|x| opacity(last - x, middle))), "right at {size}");
+            assert!(is_solid([0, 1].map(|y| opacity(middle, y))), "top at {size}");
+            assert!(is_solid([0, 1].map(|y| opacity(middle, last - y))), "bottom at {size}");
+        }
+    }
+
+    #[test]
     fn the_tray_takes_the_smallest_drawing_that_fills_it() {
         let dark = |size| tray_pixels(TrayLook { is_light: false, size });
         let light = |size| tray_pixels(TrayLook { is_light: true, size });
