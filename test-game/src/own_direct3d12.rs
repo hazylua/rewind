@@ -1,7 +1,7 @@
 use std::ffi::c_void;
 use std::path::{Path, absolute};
 
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{E_UNEXPECTED, HMODULE};
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
 use windows::Win32::Graphics::Direct3D12::{
     CLSID_D3D12SDKConfiguration, D3D12GetInterface, ID3D12Device, ID3D12DeviceFactory,
@@ -11,7 +11,7 @@ use windows::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
     GetModuleFileNameW, GetModuleHandleExW,
 };
-use windows::core::{Error, HSTRING, IUnknown, Interface, PCSTR, PCWSTR, Result};
+use windows::core::{Error, IUnknown, Interface, PCSTR, PCWSTR, Result};
 
 const VERSION: u32 = 619;
 const LONGEST_PATH: usize = 1024;
@@ -30,11 +30,14 @@ pub fn create_device(folder: &str, adapter: Option<&IUnknown>) -> Result<ID3D12D
         factory.CreateDevice(adapter, D3D_FEATURE_LEVEL_11_0, &mut device)?;
         device.ok_or_else(Error::empty)?
     };
-    println!("own_d3d12={}", is_from(&device, &folder));
-    Ok(device)
+    let file = file_behind(&device)?;
+    let is_own = Path::new(&file)
+        .parent()
+        .is_some_and(|parent| parent.as_os_str().eq_ignore_ascii_case(&folder));
+    if is_own { Ok(device) } else { Err(Error::new(E_UNEXPECTED, file)) }
 }
 
-fn is_from(device: &ID3D12Device, folder: &Path) -> bool {
+fn file_behind(device: &ID3D12Device) -> Result<String> {
     let flags =
         GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
     let mut module = HMODULE::default();
@@ -43,11 +46,8 @@ fn is_from(device: &ID3D12Device, folder: &Path) -> bool {
     // live locals.
     let length = unsafe {
         let table = *device.as_raw().cast::<*const c_void>();
-        if GetModuleHandleExW(flags, PCWSTR(table.cast()), &mut module).is_err() {
-            return false;
-        }
+        GetModuleHandleExW(flags, PCWSTR(table.cast()), &mut module)?;
         GetModuleFileNameW(Some(module), &mut path)
     };
-    let file = HSTRING::from_wide(&path[..length as usize]).to_string_lossy();
-    Path::new(&file).parent() == Some(folder)
+    Ok(String::from_utf16_lossy(&path[..length as usize]))
 }
