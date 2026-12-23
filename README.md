@@ -57,7 +57,7 @@ In the window:
 - **Live** follows the newest frames, about two to four seconds behind the game.
 - **Clips** lists the MP4 files in the clips folder, also those from before. Choose one to play it and step through it with the same keys. A paused clip can be renamed, moved or deleted in Explorer while it's open.
 - What you are looking at, and 30 seconds on either side, isn't deleted until you move on, switch to the clips or minimise the window. If a part is marked, that part is kept instead.
-- Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
+- Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one and a half CPU cores.
 
 `--no-window` records without the window.
 
