@@ -99,13 +99,12 @@ begin
   end;
 end;
 
-{ Returns what the user has to do, or nothing once rewind has ended. }
-function StopRewind: String;
+function StopRewind: Boolean;
 var
   Folder: String;
   Code, Tries: Integer;
 begin
-  Result := '';
+  Result := True;
   Folder := ExpandConstant('{app}\');
   if not FileExists(Folder + 'rewind.exe') then
     Exit;
@@ -117,22 +116,21 @@ begin
       Exit;
     Sleep(500);
   end;
-  Result := CustomMessage('StillRunning');
+  Result := False;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 begin
-  Result := StopRewind;
+  Result := '';
+  if not StopRewind then
+    Result := CustomMessage('CantUpdate');
 end;
 
 function InitializeUninstall: Boolean;
-var
-  Problem: String;
 begin
-  Problem := StopRewind;
-  Result := Problem = '';
+  Result := StopRewind;
   if not Result then
-    SuppressibleMsgBox(Problem, mbError, MB_OK, IDOK);
+    SuppressibleMsgBox(CustomMessage('CantUninstall'), mbError, MB_OK, IDOK);
 end;
 
 { Only files with rewind's own names, because clips could have been saved beside them. }

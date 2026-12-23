@@ -12,7 +12,7 @@ use self_egui::{theme, tokens};
 use super::ask_for_path;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
-use crate::encode::{EncoderKind, HandOff, VideoFormat};
+use crate::encode::{EncoderKind, VideoFormat};
 use crate::messages::message;
 use crate::{autostart, buffer, capture, hotkeys};
 
@@ -119,12 +119,10 @@ impl SettingsScreen {
             }
             let hint = if !valid {
                 message!("settings.correctFirst")
-            } else if !changed || situation.failed {
-                ""
-            } else if situation.current.needs_new_buffer(settings) {
+            } else if changed && !situation.failed && situation.current.needs_new_buffer(settings) {
                 message!("settings.startsNewBuffer")
             } else {
-                message!("settings.appliesNow")
+                ""
             };
             let muted = theme::colors(ui).text_muted;
             ui.add(Label::new(RichText::new(hint).color(muted)).truncate());
@@ -373,13 +371,11 @@ impl Draft {
 }
 
 fn describe_encoder(encoder: EncoderInUse) -> String {
-    let name = encoder.name;
-    match (encoder.kind, encoder.hand_off) {
-        (EncoderKind::MediaFoundation, _) => message!("settings.encodedOnProcessor", name = name),
-        (_, HandOff::ZeroCopy) => message!("settings.encodedOnGraphicsCard", name = name),
-        (_, HandOff::CpuCopy) => {
-            message!("settings.encodedOnGraphicsCardCopying", name = name)
+    match encoder.kind {
+        EncoderKind::MediaFoundation => {
+            message!("settings.encodedOnProcessor", name = encoder.name)
         }
+        _ => String::new(),
     }
 }
 

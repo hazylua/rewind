@@ -214,7 +214,7 @@ fn register_hotkey(
         .inspect(|_| tracing::info!(keys = settings.save_hotkey, "the save hotkey is ready"))
         .inspect_err(|error| {
             tracing::error!("{error}. Clips can't be saved with it");
-            view.add_problem(message!("hotkeys.cantUseForClips", error = error));
+            view.add_problem(error.to_string());
         })
         .ok()
 }

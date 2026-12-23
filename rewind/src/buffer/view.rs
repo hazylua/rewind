@@ -11,7 +11,7 @@ use super::folder::BufferFolder;
 use super::keeper::{Cut, Message};
 use super::runs::Run;
 use crate::audio::Heard;
-use crate::encode::{EncoderKind, HandOff, TIME_BASE, VideoFormat};
+use crate::encode::{EncoderKind, TIME_BASE, VideoFormat};
 use crate::messages::message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -57,7 +57,6 @@ pub struct Source {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct EncoderInUse {
     pub kind: EncoderKind,
-    pub hand_off: HandOff,
     pub name: &'static str,
 }
 

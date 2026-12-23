@@ -97,20 +97,18 @@ impl Marks {
             &[(Cut::Fast, message!("selection.fast")), (Cut::Exact, message!("selection.exact"))],
         );
         ui.label(seconds(span));
-        if self.cut == Cut::Exact {
-            let text = message!("selection.exactFrames");
-            ui.add(Label::new(quiet(text.to_owned())).truncate())
-                .on_hover_text(message!("selection.exactFramesHint"));
-            return;
-        }
-        let copied = snap_outward(segments.iter().map(|segment| &**segment), span.start, span.end);
-        if let Some(copied) = copied {
-            let copied = Span { start: copied.start, end: copied.end };
-            let (start, end) = (timecode(copied.start), timecode(copied.end));
-            let text =
-                message!("selection.fastRange", length = seconds(copied), start = start, end = end);
-            ui.add(Label::new(quiet(text)).truncate())
-                .on_hover_text(message!("selection.fastRangeHint"));
+        let written = match self.cut {
+            Cut::Exact => Some(span),
+            Cut::Fast => {
+                snap_outward(segments.iter().map(|segment| &**segment), span.start, span.end)
+                    .map(|copied| Span { start: copied.start, end: copied.end })
+            }
+        };
+        if let Some(written) = written {
+            let (start, end) = (timecode(written.start), timecode(written.end));
+            let length = seconds(written);
+            let text = message!("selection.fileRange", length = length, start = start, end = end);
+            ui.add(Label::new(quiet(text)).truncate());
         }
     }
 
@@ -143,7 +141,12 @@ impl Marks {
         if let Some(path) = answer
             && !view.export((range.start, range.end), cut, path)
         {
-            view.add_problem(message!("clips.notExportedBusy").into());
+            let problem = if view.is_growing() {
+                message!("clips.notExportedBusy")
+            } else {
+                message!("clips.notExportedStopped")
+            };
+            view.add_problem(problem.to_owned());
         }
     }
 

@@ -611,7 +611,7 @@ impl App {
                     renewal.step = Step::Saving;
                 } else {
                     self.renewal = None;
-                    let busy = message!("buffer.isBusy");
+                    let busy = message!("buffer.notSavedBusy");
                     self.screen.problem = Some(busy.to_owned());
                 }
             }
