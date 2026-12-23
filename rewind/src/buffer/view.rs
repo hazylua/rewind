@@ -3,7 +3,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crossbeam_channel::Sender;
 use ffmpeg_next::{Rational, Rescale};
-use rewind_core::placement::Size;
 use rewind_core::ring::{Segment, SegmentId};
 use rewind_core::time::Ticks;
 

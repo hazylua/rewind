@@ -16,7 +16,7 @@ use std::{env, io, thread};
 
 use anyhow::{Context, anyhow, bail};
 use crossbeam_channel::{Receiver, Sender, bounded};
-use rewind_core::placement::{Size, encoded_size};
+use rewind_core::placement::encoded_size;
 use rewind_core::ring::Ring;
 use rewind_core::settings::Settings;
 use rewind_core::time::Ticks;

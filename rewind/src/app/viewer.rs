@@ -58,7 +58,7 @@ impl Viewer {
         };
         match (&self.texture, &screen.picture) {
             (Some(texture), Some(_)) if screen.error.is_none() => {
-                let picture = placed(area, texture.size_vec2(), ui.ctx().pixels_per_point());
+                let picture = placed(area, texture.resolution_vec2(), ui.ctx().pixels_per_point());
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), picture, whole, Color32::WHITE);
             }
