@@ -54,7 +54,9 @@ This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\b
 In the window:
 
 - Click or drag on the timeline to go to a moment. Dragging shows the nearest keyframe, letting go the exact frame.
-- The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
+- The timeline shows the last seconds up close, and the bar above it is the whole buffer. While the picture is live, the timeline follows the newest frames. It holds still as soon as you scroll, click or pause. **Live** goes back to the newest.
+- Scroll with the mouse wheel, by dragging the bar, by dragging the timeline with the right or middle button, or with the left and right arrow keys. Ctrl and the wheel zoom, as do + and -.
+- Shift with an arrow key moves the picture by a second. Home goes to the oldest frame, and End to the newest.
 - Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Above 2x only keyframes are shown.
 - `,` and `.` step one frame back and forward. Frames that only repeat the picture before them are skipped. Next to the frame's number and time is how long after the frame before it appeared.
 - I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose. **Fast** copies it without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked. **Exact** saves exactly the frames you marked, and encodes the ones before the first keyframe again.

@@ -435,6 +435,10 @@ Why the 99th percentile is lower with rewind isn't known.
   window title, and the same parameter sets for picture and sound. Otherwise it's
   deleted, as it was at every start before. A new buffer for changed settings always
   starts empty, because the user was asked.
+- **The timeline is a close-up that only moves while the picture is live.** Otherwise it
+  would slide away under the pointer, since the buffer keeps growing at one end and
+  losing its oldest part at the other. It shows as many seconds as fit with one picture
+  per segment. While it plays, it turns a page when the playhead reaches the edge.
 - **The gap between two runs is one second on the timeline.** A real gap of a night
   would make the timeline useless.
 - **A label shows the date and time each run started.** They're in `runs.txt` beside the

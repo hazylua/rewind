@@ -6,6 +6,9 @@ use crate::time::Ticks;
 
 const SHORTEST_VIEW: Ticks = Ticks::from_seconds(1);
 const SHORTEST_WHOLE: Ticks = Ticks::from_seconds(10);
+const CLOSE_UP: Ticks = Ticks::from_seconds(16);
+const MOST_GONE: f64 = 0.5;
+const TURNED_PAGE: f64 = 0.1;
 const RULER_STEPS: [i64; 16] = [
     100, 200, 500, 1000, 2000, 5000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000, 600_000,
     1_800_000, 3_600_000, 7_200_000,
@@ -53,46 +56,104 @@ pub fn gaps(segments: &[Arc<Segment>]) -> impl Iterator<Item = Span> {
         .filter(|gap| gap.start < gap.end)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TimelineView {
-    zoomed: Option<Span>,
+    length: Option<Ticks>,
+    held: Option<Ticks>,
 }
 
 impl TimelineView {
-    pub fn is_zoomed(&self) -> bool {
-        self.zoomed.is_some()
+    pub fn close_up() -> Self {
+        Self { length: Some(CLOSE_UP), held: None }
+    }
+
+    pub fn of_everything() -> Self {
+        Self { length: None, held: None }
+    }
+
+    pub fn set_length(&mut self, length: Ticks) {
+        self.length = Some(length.max(SHORTEST_VIEW));
+    }
+
+    pub fn follows_newest(&self) -> bool {
+        self.held.is_none()
+    }
+
+    pub fn follow_newest(&mut self) {
+        self.held = None;
+    }
+
+    pub fn hold(&mut self, recorded: Span) {
+        self.held = Some(self.visible(recorded).start);
     }
 
     pub fn visible(&self, recorded: Span) -> Span {
         let whole = whole(recorded);
-        self.zoomed.map_or(whole, |zoomed| zoomed.moved_into(whole))
+        let length = self.length.map_or(whole.length(), |length| length.min(whole.length()));
+        let latest = whole.end - length;
+        let start = self.held.map_or(latest, |held| {
+            let earliest = whole.start - scaled(length, MOST_GONE);
+            Ticks(held.0.clamp(earliest.0, latest.0))
+        });
+        Span { start, end: start + length }
     }
 
     pub fn zoom(&mut self, recorded: Span, factor: f64, around: Ticks) {
         let (whole, visible) = (whole(recorded), self.visible(recorded));
-        let length = scaled(visible.length(), 1.0 / factor).max(SHORTEST_VIEW);
-        if length >= whole.length() {
-            self.zoomed = None;
-            return;
+        let length = scaled(visible.length(), 1.0 / factor).max(SHORTEST_VIEW).min(whole.length());
+        self.length = Some(length).filter(|length| *length < whole.length());
+        if self.held.is_some() {
+            let start = around - scaled(length, visible.fraction(around));
+            self.held = Some(Span { start, end: start + length }.moved_into(whole).start);
         }
-        let start = around - scaled(length, visible.fraction(around));
-        self.zoomed = Some(Span { start, end: start + length }.moved_into(whole));
     }
 
     pub fn pan(&mut self, recorded: Span, by: Ticks) {
-        if let Some(zoomed) = &mut self.zoomed {
-            let moved = Span { start: zoomed.start + by, end: zoomed.end + by };
-            *zoomed = moved.moved_into(whole(recorded));
-        }
+        self.move_to(recorded, self.visible(recorded).start + by);
+    }
+
+    pub fn move_to(&mut self, recorded: Span, start: Ticks) {
+        let (whole, visible) = (whole(recorded), self.visible(recorded));
+        let earliest = visible.start.min(whole.start);
+        let latest = whole.end - visible.length();
+        self.held = Some(Ticks(start.0.clamp(earliest.0, latest.0)));
+    }
+
+    pub fn is_at_newest(&self, recorded: Span) -> bool {
+        self.visible(recorded).end >= whole(recorded).end
     }
 
     pub fn reveal(&mut self, recorded: Span, time: Ticks) {
         let visible = self.visible(recorded);
-        if time < visible.start {
-            self.pan(recorded, time - visible.start);
+        let before = if time < visible.start {
+            1.0 - TURNED_PAGE
         } else if time > visible.end {
-            self.pan(recorded, time - visible.end);
-        }
+            TURNED_PAGE
+        } else {
+            return;
+        };
+        self.move_to(recorded, time - scaled(visible.length(), before));
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Thumb {
+    pub start: f64,
+    pub length: f64,
+}
+
+impl Thumb {
+    pub fn new(recorded: Span, visible: Span, shortest: f64) -> Self {
+        let whole = whole(recorded);
+        let length = (visible.length().0 as f64 / whole.length().0 as f64).clamp(shortest, 1.0);
+        let room = (whole.length() - visible.length()).0.max(1) as f64;
+        let before = ((visible.start - whole.start).0 as f64 / room).clamp(0.0, 1.0);
+        Self { start: before * (1.0 - length), length }
+    }
+
+    pub fn moved_by(self, recorded: Span, visible: Span, fraction: f64) -> Ticks {
+        let hidden = whole(recorded).length() - visible.length();
+        scaled(hidden, fraction / (1.0 - self.length).max(f64::EPSILON))
     }
 }
 
@@ -236,39 +297,99 @@ mod tests {
     }
 
     #[test]
-    fn shows_everything_until_zoomed() {
-        let mut view = TimelineView::default();
+    fn a_clip_is_shown_whole_until_zoomed() {
+        let mut view = TimelineView::of_everything();
         assert_eq!(view.visible(span(0, 60)), span(0, 60));
-        assert_eq!(view.visible(span(5, 90)), span(5, 90));
         assert_eq!(view.visible(span(5, 7)), span(5, 15));
         view.pan(span(0, 60), Ticks::from_seconds(10));
         assert_eq!(view.visible(span(0, 60)), span(0, 60));
     }
 
     #[test]
-    fn zooms_around_the_pointer_and_back_out() {
-        let mut view = TimelineView::default();
-        let around = Ticks::from_seconds(15);
-        view.zoom(span(0, 60), 2.0, around);
-        let visible = view.visible(span(0, 60));
-        assert_eq!(visible.length(), Ticks::from_seconds(30));
-        assert!((visible.fraction(around) - 0.25).abs() < 1e-6);
-        view.zoom(span(0, 60), 1000.0, around);
-        assert_eq!(view.visible(span(0, 60)).length(), SHORTEST_VIEW);
-        view.zoom(span(0, 60), 0.0001, around);
-        assert!(!view.is_zoomed());
+    fn follows_the_newest_until_held() {
+        let mut view = TimelineView::close_up();
+        assert_eq!(view.visible(span(0, 12)), span(0, 12));
+        assert_eq!(view.visible(span(0, 60)), span(44, 60));
+        assert_eq!(view.visible(span(5, 70)), span(54, 70));
+        view.hold(span(5, 70));
+        assert_eq!(view.visible(span(30, 95)), span(54, 70));
+        view.follow_newest();
+        assert_eq!(view.visible(span(30, 95)), span(79, 95));
     }
 
     #[test]
-    fn stays_within_the_recording_as_it_moves_on() {
-        let mut view = TimelineView::default();
-        view.zoom(span(0, 60), 6.0, Ticks(0));
-        assert_eq!(view.visible(span(0, 60)), span(0, 10));
+    fn a_wider_window_shows_more_from_the_same_start() {
+        let mut view = TimelineView::close_up();
+        view.move_to(span(0, 60), Ticks::from_seconds(10));
+        view.set_length(Ticks::from_seconds(30));
+        assert_eq!(view.visible(span(0, 60)), span(10, 40));
+    }
+
+    #[test]
+    fn what_is_held_stays_put_until_half_of_it_is_gone() {
+        let mut view = TimelineView::close_up();
+        view.move_to(span(0, 60), Ticks(0));
+        assert_eq!(view.visible(span(6, 66)), span(0, 16));
+        view.pan(span(6, 66), Ticks::from_seconds(-3));
+        assert_eq!(view.visible(span(6, 66)), span(0, 16));
+        assert_eq!(view.visible(span(20, 80)), span(12, 28));
+    }
+
+    #[test]
+    fn zooms_around_the_pointer_and_back_out() {
+        let mut view = TimelineView::of_everything();
+        let (whole, around) = (span(0, 60), Ticks::from_seconds(15));
+        view.hold(whole);
+        view.zoom(whole, 2.0, around);
+        let visible = view.visible(whole);
+        assert_eq!(visible.length(), Ticks::from_seconds(30));
+        assert!((visible.fraction(around) - 0.25).abs() < 1e-6);
+        view.zoom(whole, 1000.0, around);
+        assert_eq!(view.visible(whole).length(), SHORTEST_VIEW);
+        view.zoom(whole, 0.0001, around);
+        assert_eq!(view.visible(whole), whole);
+    }
+
+    #[test]
+    fn zooming_while_live_stays_at_the_newest() {
+        let mut view = TimelineView::close_up();
+        view.zoom(span(0, 60), 2.0, Ticks::from_seconds(46));
+        assert_eq!(view.visible(span(0, 60)), span(52, 60));
+        assert!(view.follows_newest());
+    }
+
+    #[test]
+    fn scrolls_within_the_recording() {
+        let mut view = TimelineView::close_up();
+        view.pan(span(0, 60), Ticks::from_seconds(-1000));
+        assert_eq!(view.visible(span(0, 60)), span(0, 16));
+        assert!(!view.is_at_newest(span(0, 60)));
         view.pan(span(0, 60), Ticks::from_seconds(1000));
-        assert_eq!(view.visible(span(0, 60)), span(50, 60));
-        view.reveal(span(0, 60), Ticks::from_seconds(45));
-        assert_eq!(view.visible(span(0, 60)), span(45, 55));
-        assert_eq!(view.visible(span(50, 110)), span(50, 60));
+        assert_eq!(view.visible(span(0, 60)), span(44, 60));
+        assert!(view.is_at_newest(span(0, 60)));
+    }
+
+    #[test]
+    fn a_moment_outside_turns_the_page() {
+        let mut view = TimelineView::of_everything();
+        view.hold(span(0, 60));
+        view.zoom(span(0, 60), 3.0, Ticks(0));
+        view.reveal(span(0, 60), Ticks::from_seconds(20));
+        assert_eq!(view.visible(span(0, 60)), span(0, 20));
+        view.reveal(span(0, 60), Ticks::from_seconds(22));
+        assert_eq!(view.visible(span(0, 60)), span(20, 40));
+        view.reveal(span(0, 60), Ticks::from_seconds(19));
+        assert_eq!(view.visible(span(0, 60)), span(1, 21));
+    }
+
+    #[test]
+    fn the_thumb_reaches_both_ends_even_at_its_shortest() {
+        let (recorded, at) = (span(0, 600), |start| span(start, start + 10));
+        let thumb = |start| Thumb::new(recorded, at(start), 0.1);
+        assert_eq!(thumb(0), Thumb { start: 0.0, length: 0.1 });
+        assert_eq!(thumb(590), Thumb { start: 0.9, length: 0.1 });
+        assert_eq!(thumb(0).moved_by(recorded, at(0), 0.9), Ticks::from_seconds(590));
+        assert_eq!(Thumb::new(recorded, recorded, 0.1), Thumb { start: 0.0, length: 1.0 });
     }
 
     #[test]

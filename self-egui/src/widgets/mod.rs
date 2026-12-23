@@ -9,6 +9,7 @@ mod nav_item;
 mod notice;
 mod rows;
 mod segmented;
+mod shortcuts;
 mod sidebar;
 mod work_area;
 
@@ -23,6 +24,7 @@ pub use nav_item::NavItem;
 pub use notice::notice;
 pub use rows::{Row, rows};
 pub use segmented::segmented;
+pub use shortcuts::{Shortcut, shortcuts};
 pub use sidebar::{has_sidebar, sidebar, top_bar};
 pub use work_area::{hatch, work_area};
 

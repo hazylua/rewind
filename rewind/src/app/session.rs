@@ -9,6 +9,7 @@ use rewind_core::settings::Settings;
 use rewind_core::timeline::recorded;
 
 use super::selection::Marks;
+use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
@@ -59,7 +60,7 @@ impl Session {
             recorder,
             visible: false,
             viewer: Viewer::default(),
-            timeline: Timeline::default(),
+            timeline: Timeline::of_buffer(),
             marks: Marks::default(),
         })
     }
@@ -89,10 +90,13 @@ impl Session {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui: &mut egui::Ui| {
             self.marks.show(ui, frame, &segments, &screen, clips_folder, &self.view);
             self.marks.keep(&segments, &self.review);
+            shortcuts::show_for_buffer(ui);
             let selection = Some(&mut self.marks.selection);
             self.timeline.show(ui, &segments, &status.runs, &screen, &self.review, selection);
-            let showing = Showing::Buffer(status.recording);
-            self.viewer.show(ui, &screen, &self.review, span, showing);
+            let showing = Showing::Buffer(status.recording, self.timeline.follows_newest());
+            if self.viewer.show(ui, &screen, &self.review, span, showing) {
+                self.timeline.follow_newest();
+            }
         });
     }
 

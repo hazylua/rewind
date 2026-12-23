@@ -4,6 +4,7 @@ mod instance;
 mod selection;
 mod session;
 mod settings;
+mod shortcuts;
 mod timeline;
 mod tray;
 mod viewer;

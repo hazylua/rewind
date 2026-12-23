@@ -18,7 +18,7 @@ const RESIZE_SETTLES: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Showing {
-    Buffer(Recording),
+    Buffer(Recording, bool),
     Clip,
 }
 
@@ -39,19 +39,20 @@ impl Viewer {
         review: &Review,
         recorded: Option<Span>,
         showing: Showing,
-    ) {
+    ) -> bool {
         if let Some(pressed) = self.stepped.take() {
             let ms = pressed.elapsed().as_secs_f64() * 1000.0;
             tracing::debug!("a step was on screen after {ms:.1} ms");
         }
-        row(ui, |ui| controls(ui, screen, review, recorded, showing));
+        let mut goes_live = false;
+        row(ui, |ui| goes_live = controls(ui, screen, review, recorded, showing));
         let (area, _) = ui.allocate_exact_size(ui.available_size(), Sense::hover());
         self.ask_for_size(ui, area, review);
         self.update_texture(ui.ctx(), screen);
         let message = match (&screen.error, showing) {
             (Some(error), _) if recorded.is_some() => error,
             (_, Showing::Clip) => message!("viewer.openingClip"),
-            (_, Showing::Buffer(Recording::Stopped | Recording::Failed)) => {
+            (_, Showing::Buffer(Recording::Stopped | Recording::Failed, _)) => {
                 message!("viewer.nothingRecorded")
             }
             _ => message!("viewer.waitingForPicture"),
@@ -64,6 +65,7 @@ impl Viewer {
             }
             _ => work_area(ui, area, message),
         }
+        goes_live
     }
 
     fn ask_for_size(&mut self, ui: &Ui, area: Rect, review: &Review) {
@@ -138,7 +140,8 @@ fn controls(
     review: &Review,
     recorded: Option<Span>,
     showing: Showing,
-) {
+) -> bool {
+    let mut goes_live = false;
     ui.add_enabled_ui(recorded.is_some(), |ui| {
         let paused = screen.playback == Playback::Paused;
         if ui
@@ -159,15 +162,15 @@ fn controls(
                 review.send(Command::Step { forward, pressed: Instant::now() });
             }
         }
-        if showing == Showing::Clip {
-            return;
-        }
+        let Showing::Buffer(_, follows_newest) = showing else { return };
+        let is_live = follows_newest && screen.playback == Playback::Live;
         let live = Button::new(Variant::Secondary, message!("viewer.live"));
-        if ui.add(live.selected(screen.playback == Playback::Live)).clicked() {
+        if ui.add(live.selected(is_live)).clicked() {
+            goes_live = true;
             review.send(Command::Live);
         }
     });
-    let Some(recorded) = recorded else { return };
+    let Some(recorded) = recorded else { return goes_live };
     let muted = theme::colors(ui).text_muted;
     let paused = screen.playback == Playback::Paused;
     let frame = screen.picture.as_ref().filter(|_| paused);
@@ -177,7 +180,7 @@ fn controls(
         Showing::Clip => {
             (format!("/ {}", timecode(recorded.end)), message!("viewer.clipLengthHint"))
         }
-        Showing::Buffer(_) => {
+        Showing::Buffer(..) => {
             let behind = (recorded.end - screen.position).as_millis_f64().max(0.0) / 1000.0;
             (
                 message!("viewer.behind", seconds = format!("{behind:.1}")),
@@ -207,6 +210,7 @@ fn controls(
         ui.add(Label::new(RichText::new(text).color(muted)).truncate())
             .on_hover_text(message!("viewer.sincePreviousHint"));
     }
+    goes_live
 }
 
 #[cfg(test)]
