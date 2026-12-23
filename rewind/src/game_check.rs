@@ -187,15 +187,18 @@ fn watch(
 ) -> anyhow::Result<(Vec<Seen>, u64)> {
     let gpu = Gpu::open(&Monitor::primary()?, adapter)?;
     let settings = game_settings();
-    let link = match capture::choose_method(&gpu, game.window, &settings, PATIENCE) {
+    let method = capture::choose_method(&gpu, game.window, &settings, PATIENCE);
+    let size = capture::captured_size(game.window, &method);
+    let link = match method {
         Method::Game(link) => link,
         Method::WindowInstead(refusal) => return Err(capture::Error::Game(refusal).into()),
         Method::Window | Method::WindowUntilFrames(_) => bail!("no frames from the hook"),
     };
+    let size = size?;
+    let mut reader = (size, PixelReader::new(&gpu, size)?);
     let counters = Arc::new(CaptureCounters::default());
     let (recording, frames) =
         capture::start(&gpu, game.window, Some(link), &settings, Arc::clone(&counters))?;
-    let mut reader = None;
     let mut seen = Vec::new();
     while limit.is_none_or(|limit| seen.len() < limit) {
         let frame = match frames.wait(PATIENCE) {
@@ -204,11 +207,10 @@ fn watch(
             Received::Nothing => bail!("no frame for {PATIENCE:?}"),
         };
         let size = frame.texture.size;
-        let reader = match &mut reader {
-            Some((known, reader)) if *known == size => reader,
-            _ => &mut reader.insert((size, PixelReader::new(&gpu, size)?)).1,
-        };
-        let (number, is_blue) = reader.read(&frame)?;
+        if reader.0 != size {
+            reader = (size, PixelReader::new(&gpu, size)?);
+        }
+        let (number, is_blue) = reader.1.read(&frame)?;
         seen.push(Seen { number, at: frame.captured_at, is_blue, size });
         frames.recycle(frame);
     }
