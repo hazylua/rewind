@@ -1,0 +1,46 @@
+use std::os::windows::io::{FromRawHandle, OwnedHandle};
+
+use rewind_core::placement::Size;
+use windows::Win32::Foundation::{GENERIC_ALL, HANDLE};
+use windows::Win32::Graphics::Direct3D12::{ID3D12Fence, ID3D12Resource};
+use windows::core::{Error as WindowsError, HSTRING, Interface};
+
+use super::{Error, Gpu, Texture};
+
+pub fn open_texture(gpu: &Gpu, name: &str) -> Result<Texture, Error> {
+    let raw: ID3D12Resource = open(gpu, name)?;
+    // SAFETY: the resource is live.
+    let description = unsafe { raw.GetDesc() };
+    let size = Size { width: description.Width as u32, height: description.Height };
+    Ok(Texture { raw, size })
+}
+
+pub struct SharedFence(ID3D12Fence);
+
+impl SharedFence {
+    pub fn open(gpu: &Gpu, name: &str) -> Result<Self, Error> {
+        Ok(Self(open(gpu, name)?))
+    }
+
+    pub fn has_passed(&self, value: u64) -> bool {
+        // SAFETY: the fence is live.
+        unsafe { self.0.GetCompletedValue() >= value }
+    }
+
+    pub fn signal_at(&self, value: u64, event: HANDLE) -> Result<(), Error> {
+        // SAFETY: the fence is live, and the caller's event is open.
+        Ok(unsafe { self.0.SetEventOnCompletion(value, event)? })
+    }
+}
+
+fn open<T: Interface>(gpu: &Gpu, name: &str) -> Result<T, Error> {
+    let device = &gpu.compute_device;
+    let mut object = None;
+    // SAFETY: the pointer refers to a live local, and the handle is new and closed once.
+    unsafe {
+        let handle = device.OpenSharedHandleByName(&HSTRING::from(name), GENERIC_ALL.0)?;
+        let _closed_later = OwnedHandle::from_raw_handle(handle.0);
+        device.OpenSharedHandle(handle, &mut object)?;
+    }
+    Ok(object.ok_or_else(WindowsError::empty)?)
+}

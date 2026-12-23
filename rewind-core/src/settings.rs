@@ -25,6 +25,8 @@ pub struct Settings {
     pub audio: bool,
     pub capture_cursor: bool,
     pub capture_adapter: Option<String>,
+    pub capture_method: CaptureMethod,
+    pub game_capture_accepted: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -66,6 +68,14 @@ pub enum Codec {
     Hevc,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CaptureMethod {
+    #[default]
+    Window,
+    Game,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum InvalidSetting {
     OutOfRange { name: &'static str, min: u32, max: u32, value: u32 },
@@ -90,6 +100,8 @@ impl Default for Settings {
             audio: true,
             capture_cursor: false,
             capture_adapter: None,
+            capture_method: CaptureMethod::default(),
+            game_capture_accepted: false,
         }
     }
 }
@@ -121,6 +133,10 @@ impl Settings {
         out_of_range.chain(empty).collect()
     }
 
+    pub fn loads_into_games(&self) -> bool {
+        self.capture_method == CaptureMethod::Game && self.game_capture_accepted
+    }
+
     pub fn needs_new_buffer(&self, new: &Self) -> bool {
         let applied = Self {
             buffer_seconds: new.buffer_seconds,
@@ -128,6 +144,7 @@ impl Settings {
             clips_folder: new.clips_folder.clone(),
             hotkey_save_seconds: new.hotkey_save_seconds,
             save_hotkey: new.save_hotkey.clone(),
+            game_capture_accepted: new.game_capture_accepted,
             ..self.clone()
         };
         applied != *new
@@ -289,6 +306,14 @@ mod tests {
     }
 
     #[test]
+    fn loads_into_games_only_once_that_is_accepted() {
+        let chosen = Settings { capture_method: CaptureMethod::Game, ..Settings::default() };
+        assert!(!Settings::default().loads_into_games());
+        assert!(!chosen.loads_into_games());
+        assert!(Settings { game_capture_accepted: true, ..chosen }.loads_into_games());
+    }
+
+    #[test]
     fn only_what_changes_the_video_or_its_folder_needs_a_new_buffer() {
         let now = Settings::default();
         let live = Settings {
@@ -297,6 +322,7 @@ mod tests {
             clips_folder: Some("clips".into()),
             hotkey_save_seconds: 10,
             save_hotkey: "F9".to_owned(),
+            game_capture_accepted: true,
             ..now.clone()
         };
         assert!(!now.needs_new_buffer(&live));
@@ -309,6 +335,7 @@ mod tests {
             Settings { frame_rate_cap: FrameRateCap::Fps60, ..live.clone() },
             Settings { buffer_folder: Some("buffer".into()), ..live.clone() },
             Settings { capture_cursor: true, ..live.clone() },
+            Settings { capture_method: CaptureMethod::Game, ..live.clone() },
             Settings { capture_adapter: Some("Arc".to_owned()), ..live },
         ];
         assert!(restarting.iter().all(|new| now.needs_new_buffer(new)));

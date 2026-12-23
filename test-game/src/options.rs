@@ -1,0 +1,91 @@
+use std::time::Duration;
+
+use windows::Win32::Graphics::Dxgi::Common::{
+    DXGI_FORMAT, DXGI_FORMAT_B8G8R8A8_UNORM, DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+    DXGI_FORMAT_R8G8B8A8_UNORM, DXGI_FORMAT_R10G10B10A2_UNORM, DXGI_FORMAT_R16G16B16A16_FLOAT,
+};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Api {
+    Direct3D11,
+    Direct3D12,
+}
+
+pub struct Options {
+    pub title: String,
+    pub api: Api,
+    pub frame_time: Option<Duration>,
+    pub duration: Duration,
+    pub size: (u32, u32),
+    pub format: DXGI_FORMAT,
+    pub samples: u32,
+    pub blit: bool,
+    pub warp: bool,
+    pub vsync: bool,
+    pub hidden: bool,
+    pub resize: bool,
+    pub load: bool,
+}
+
+impl Options {
+    pub fn from_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Self, String> {
+        let mut options = Self {
+            title: "rewind test game".to_owned(),
+            api: Api::Direct3D11,
+            frame_time: Some(Duration::from_secs(1) / 60),
+            duration: Duration::from_secs(10),
+            size: (800, 450),
+            format: DXGI_FORMAT_B8G8R8A8_UNORM,
+            samples: 1,
+            blit: false,
+            warp: false,
+            vsync: false,
+            hidden: false,
+            resize: false,
+            load: false,
+        };
+        while let Some(name) = arguments.next() {
+            let mut value = || arguments.next().ok_or(format!("{name} needs a value"));
+            match name.as_str() {
+                "--title" => options.title = value()?,
+                "--api" => {
+                    options.api = match value()?.as_str() {
+                        "11" => Api::Direct3D11,
+                        "12" => Api::Direct3D12,
+                        other => return Err(format!("unknown --api {other}")),
+                    }
+                }
+                "--fps" => {
+                    let rate = number(&value()?)?;
+                    options.frame_time = (rate > 0).then(|| Duration::from_secs(1) / rate);
+                }
+                "--seconds" => options.duration = Duration::from_secs(number(&value()?)?.into()),
+                "--width" => options.size.0 = number(&value()?)?,
+                "--height" => options.size.1 = number(&value()?)?,
+                "--format" => {
+                    options.format = match value()?.as_str() {
+                        "bgra" => DXGI_FORMAT_B8G8R8A8_UNORM,
+                        "bgra-srgb" => DXGI_FORMAT_B8G8R8A8_UNORM_SRGB,
+                        "rgba" => DXGI_FORMAT_R8G8B8A8_UNORM,
+                        "rgb10" => DXGI_FORMAT_R10G10B10A2_UNORM,
+                        "float" => DXGI_FORMAT_R16G16B16A16_FLOAT,
+                        other => return Err(format!("unknown --format {other}")),
+                    }
+                }
+                "--samples" => options.samples = number(&value()?)?,
+                "--blit" => options.blit = true,
+                "--warp" => options.warp = true,
+                "--vsync" => options.vsync = true,
+                "--hidden" => options.hidden = true,
+                "--resize" => options.resize = true,
+                "--load" => options.load = true,
+                other => return Err(format!("unknown option {other}")),
+            }
+        }
+        Ok(options)
+    }
+}
+
+fn number(text: &str) -> Result<u32, String> {
+    text.parse().map_err(|error| format!("{text}: {error}"))
+}

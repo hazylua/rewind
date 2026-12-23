@@ -1,0 +1,20 @@
+[package]
+name = "game-hook"
+description = "The file rewind loads into a game to copy each frame the game presents"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+name = "rewind_game_hook"
+crate-type = ["cdylib"]
+
+[dependencies]
+game-link = { path = "../game-link" }
+windows = { workspace = true }
+
+[lints]
+workspace = true

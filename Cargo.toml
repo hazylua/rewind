@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["framecounter", "rewind", "rewind-core", "self-egui", "self-egui/gen"]
+members = ["framecounter", "game-hook", "game-link", "rewind", "rewind-core", "self-egui", "self-egui/gen", "test-game"]
 
 [workspace.package]
 version = "0.1.0"
@@ -48,8 +48,11 @@ features = [
     "Win32_Graphics_Dxgi_Common",
     "Win32_Graphics_Gdi",
     "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
     "Win32_System_Performance",
     "Win32_System_Registry",
+    "Win32_System_Threading",
     "Win32_System_WinRT_Direct3D11",
     "Win32_UI_WindowsAndMessaging",
 ]
