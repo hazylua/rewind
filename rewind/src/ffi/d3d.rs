@@ -54,8 +54,9 @@ pub struct Gpu {
 impl Gpu {
     pub fn open(monitor: &Monitor, adapter_name: Option<&str>) -> Result<Self, Error> {
         let adapter = match adapter_name {
-            Some(name) => find_adapter(|adapter| adapter_name_contains(adapter, name))?
-                .ok_or_else(|| Error::NoAdapterNamed(name.to_owned()))?,
+            Some(name) => {
+                find_adapter_named(name)?.ok_or_else(|| Error::NoAdapterNamed(name.to_owned()))?
+            }
             None => find_adapter(|adapter| drives_monitor(adapter, monitor))?
                 .ok_or(Error::NoAdapterForMonitor)?,
         };
@@ -66,9 +67,11 @@ impl Gpu {
         // SAFETY: the out pointers refer to live locals for the whole call.
         let description = unsafe {
             let description = adapter.GetDesc1()?;
-            let is_software = description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0;
-            let video =
-                if is_software { Default::default() } else { D3D11_CREATE_DEVICE_VIDEO_SUPPORT };
+            let video = if is_software(&adapter)? {
+                Default::default()
+            } else {
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT
+            };
             D3D11CreateDevice(
                 &adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
@@ -125,6 +128,21 @@ fn find_adapter(
         }
     }
     Ok(None)
+}
+
+fn find_adapter_named(name: &str) -> Result<Option<IDXGIAdapter1>, Error> {
+    let software =
+        find_adapter(|adapter| Ok(is_software(adapter)? && adapter_name_contains(adapter, name)?))?;
+    match software {
+        Some(adapter) => Ok(Some(adapter)),
+        None => find_adapter(|adapter| adapter_name_contains(adapter, name)),
+    }
+}
+
+fn is_software(adapter: &IDXGIAdapter1) -> Result<bool, Error> {
+    // SAFETY: the adapter is live.
+    let description = unsafe { adapter.GetDesc1()? };
+    Ok(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
 }
 
 fn adapter_name_contains(adapter: &IDXGIAdapter1, name: &str) -> Result<bool, Error> {
