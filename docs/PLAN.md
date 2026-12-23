@@ -525,6 +525,27 @@ so it's now at most 120 there. A test for the exact cut found this.
 - **Uninstalling deletes data only after asking**, and only files with rewind's own
   names. A clips folder could be anywhere, also inside the buffer's.
 
+## Updates
+
+- **The latest release on GitHub is the newest version.** Drafts and prereleases don't
+  count. The check is one request to GitHub's API, at the start and then once a day. A
+  failed one is only logged, unless someone pressed "Check now". A rewind that was
+  started for one window with `run` doesn't check.
+- **The installer also updates the portable version**, with `/PORTABLE=yes`. It then
+  leaves out the uninstaller, the shortcuts and the registry, and `portable.txt` and
+  `data` stay. That way both have one path, and Inno Setup puts the old files back if
+  something fails. rewind is portable for this if there is no uninstaller beside it.
+- **rewind passes the installer its own folder and how to open it again**: `/DIR=` and
+  `/START=--updated-from 0.3.0 --continue`. An older rewind runs a newer installer, so
+  these options have to keep working. The installer opens rewind at its end even after a
+  failure. The version in the option tells the new process whether it was updated.
+- **`--continue` records the last program again if its window is open.** The buffer
+  goes on after the gap.
+- **An installer runs only if its SHA-256 is the one in GitHub's answer.** That finds a
+  broken download. It doesn't protect against someone who can publish releases here.
+- **WinHTTP and Windows' own SHA-256** do the work, so the only new crate is
+  `serde_json`, which other crates already brought in.
+
 ## Picture quality
 
 - **The bitrate limit follows the frame rate that is recorded**, with the same bits per

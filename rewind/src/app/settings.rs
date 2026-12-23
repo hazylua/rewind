@@ -12,6 +12,7 @@ use self_egui::widgets::{
 use self_egui::{theme, tokens};
 
 use super::ask_for_path;
+use super::updates::UpdateScreen;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
 use crate::encode::{EncoderKind, VideoFormat};
@@ -72,6 +73,7 @@ impl SettingsScreen {
         ui: &mut Ui,
         frame: &eframe::Frame,
         situation: &Situation,
+        updates: Option<&mut UpdateScreen>,
     ) -> Option<Settings> {
         self.finish_choosing();
         if let Some(problem) = &self.problem
@@ -92,6 +94,9 @@ impl SettingsScreen {
                 self.show_sound(ui, situation);
                 self.show_clips(ui, frame, &problems);
                 self.show_start(ui);
+                if let Some(updates) = updates {
+                    updates.show_settings(ui, &mut self.draft.rest.check_for_updates);
+                }
             });
             apply = self.show_actions(ui, situation, &settings, problems.is_empty());
         });

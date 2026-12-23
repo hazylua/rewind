@@ -16,3 +16,4 @@ pub mod logging;
 mod messages;
 pub mod recording;
 pub mod review;
+mod update;

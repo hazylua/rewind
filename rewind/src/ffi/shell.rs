@@ -3,10 +3,10 @@ use std::ops::RangeInclusive;
 use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
 use windows::Win32::UI::Shell::{
-    NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+    NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
-use windows::core::w;
+use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON, SW_SHOWNORMAL};
+use windows::core::{HSTRING, PCWSTR, w};
 
 const ICON_NUMBERS: RangeInclusive<u32> = 1..=8;
 
@@ -26,6 +26,15 @@ pub fn notify(icon_window: usize, title: &str, text: &str) -> bool {
         // and number may be passed.
         unsafe { Shell_NotifyIconW(NIM_MODIFY, &notification) }.as_bool()
     })
+}
+
+pub fn open_page(url: &str) {
+    let url = HSTRING::from(url);
+    // SAFETY: the strings end with a zero and outlive the call, and the others may be left
+    // out.
+    unsafe {
+        ShellExecuteW(None, w!("open"), &url, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
+    }
 }
 
 fn copy_text(text: &str, field: &mut [u16]) {

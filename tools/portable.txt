@@ -1,2 +1,3 @@
 While this file is here, rewind keeps its settings, buffer and logs in the "data" folder
-beside it. To update, unpack the newer version and move your "data" folder into it.
+beside it. An update from inside rewind keeps both. To update by hand, unpack the newer
+version and move your "data" folder into it.

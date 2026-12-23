@@ -7,6 +7,7 @@ mod settings;
 mod shortcuts;
 mod timeline;
 mod tray;
+mod updates;
 mod viewer;
 
 use std::path::PathBuf;
@@ -35,12 +36,14 @@ use crate::config;
 use crate::folders;
 use crate::messages::message;
 use crate::review::{Command, Playback, Review};
+use crate::update::Updates;
 use chooser::{Chooser, Settling};
 use clips::Clips;
 use instance::Instance;
 use session::{Notify, Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
 use tray::{Requests, Tray};
+use updates::{UpdateScreen, Work};
 
 const NAME: &str = "rewind";
 
@@ -56,16 +59,18 @@ pub struct Launch {
     pub config: Option<PathBuf>,
     pub stop: Receiver<()>,
     pub first: First,
+    pub updated_from: Option<String>,
 }
 
 pub enum First {
     Record(String, Option<Duration>),
     Choose,
+    Continue,
     Wait,
 }
 
 pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
-    let Launch { settings, config, stop, first } = launch;
+    let Launch { settings, config, stop, first, updated_from } = launch;
     let folder = folders::data()?;
     let requests = Arc::new(Requests::default());
     let (mut wanted, mut duration, mut hidden, mut instance) = (None, None, false, None);
@@ -76,7 +81,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     } else {
         instance = Instance::first(&folder)?;
         if instance.is_none() {
-            if matches!(first, First::Choose) {
+            if !matches!(first, First::Wait) {
                 instance::call_first(&folder)?;
             }
             return Ok(None);
@@ -86,6 +91,10 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
     let chooser = Chooser::new(&folder);
+    if matches!(first, First::Continue) {
+        let last = chooser.last().filter(|last| last.find().is_some());
+        wanted = last.cloned().map(Wanted::Program);
+    }
     if let (First::Wait, Some(tray), Some(instance)) = (&first, &mut tray, &instance) {
         match wait(&chooser, tray, &requests, instance, &stop) {
             Waited::Found => {
@@ -125,6 +134,13 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             );
             let clips_folder = buffer::clips_folder(&settings)?;
             requests.set_window(ctx);
+            let updates = instance.as_ref().and_then(|_| {
+                let ctx = ctx.clone();
+                let repaint = move || ctx.request_repaint();
+                Updates::start(&folder, settings.check_for_updates, repaint)
+                    .inspect_err(|error| tracing::error!("can't look for updates: {error:#}"))
+                    .ok()
+            });
             let mut app = App {
                 tray,
                 requests,
@@ -138,6 +154,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
                 menu_open: false,
                 clips: Clips::new(ctx, clips_folder.clone())?,
                 screen: SettingsScreen::new(&settings),
+                updates: updates.map(|updates| UpdateScreen::new(updates, updated_from.as_deref())),
                 session: None,
                 renewal: None,
                 unaccepted: None,
@@ -236,6 +253,7 @@ struct App {
     menu_open: bool,
     clips: Clips,
     screen: SettingsScreen,
+    updates: Option<UpdateScreen>,
     session: Option<Session>,
     renewal: Option<Renewal>,
     unaccepted: Option<Settings>,
@@ -376,6 +394,9 @@ impl eframe::App for App {
         self.show_sidebar(ui, &status, &segments);
         main_area(ui, |ui| {
             page_head(ui, title, |ui| self.actions(ui, &status));
+            if let Some(updates) = &mut self.updates {
+                updates.show_failure(ui);
+            }
             for (index, problem) in status.problems.iter().enumerate() {
                 if notice(ui, Tone::Danger, problem)
                     && let Some(session) = &self.session
@@ -414,7 +435,8 @@ impl eframe::App for App {
                         failed: status.recording == Recording::Failed,
                     };
                     let enabled = self.renewal.is_none() && self.unaccepted.is_none();
-                    let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation);
+                    let updates = self.updates.as_mut();
+                    let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation, updates);
                     if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
                         self.apply(ui.ctx(), settings, &status, &segments);
                     }
@@ -425,6 +447,10 @@ impl eframe::App for App {
             self.ask_about_buffer(ui, &status, &segments);
         }
         self.ask_about_game_capture(ui, &status, &segments);
+        let is_recording = self.session.is_some() && status.recording != Recording::Failed;
+        if let Some(updates) = &mut self.updates {
+            updates.show_dialog(ui, Work { is_recording, is_exporting: status.progress.is_some() });
+        }
     }
 
     fn on_exit(&mut self) {
@@ -500,6 +526,9 @@ impl App {
         if let Err(error) = self.follow_clips_folder(ctx, &settings) {
             tracing::error!(%error, "can't list the clips");
             self.screen.problem = Some(message!("settings.cantReadClipsFolder", error = error));
+        }
+        if let Some(updates) = &self.updates {
+            updates.set_automatic(settings.check_for_updates);
         }
         self.settings = settings;
     }
@@ -657,6 +686,9 @@ impl App {
         let is_choosing = self.is_choosing();
         let can_change = self.session.is_some() && self.renewal.is_none();
         let (mut chosen, mut change) = (None, false);
+        let updated = self.updates.as_ref().and_then(UpdateScreen::result);
+        let updates = &mut self.updates;
+        let mut asks_to_update = false;
         let places = |ui: &mut egui::Ui| {
             for (page, name, count) in [
                 (Page::Buffer, message!("buffer.title"), None),
@@ -675,8 +707,14 @@ impl App {
                 ui.add_space(12.0);
                 change = ui.add(NavItem::new(message!("buffer.recordSomethingElse"))).clicked();
             }
+            if let Some(updates) = updates {
+                asks_to_update = updates.show_in_sidebar(ui);
+            }
         };
         sidebar(ui, NAME, &mut self.menu_open, places, |ui| {
+            if let Some(updated) = updated {
+                dot(ui, Tone::Success, &updated);
+            }
             show_result(ui, status);
             if status.heard == Some(Heard::Everything) {
                 ui.label(message!("sound.allPrograms"));
@@ -687,6 +725,10 @@ impl App {
                 show_buffer(ui, &status.title, segments);
             }
         });
+        if asks_to_update {
+            self.menu_open = false;
+            ui.ctx().request_repaint();
+        }
         if change {
             self.start_renewal(Next::Choose, segments);
             self.menu_open = false;
