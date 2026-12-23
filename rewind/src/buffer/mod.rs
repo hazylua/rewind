@@ -30,7 +30,7 @@ use crate::messages::message;
 use clip::Encoding;
 #[cfg(test)]
 pub use clip::{Clip, Part, save as save_clip};
-pub use clip::{REPEATS_TAG, StreamFormats, name as clip_name};
+pub use clip::{REPEATS_TAG, StreamFormats, TITLE_TAG, name as clip_name};
 use encoding::{EncodeCounters, Links, SegmentEncoder};
 pub use folder::BufferFolder;
 use follower::WindowFollower;

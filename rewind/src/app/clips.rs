@@ -3,28 +3,32 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use crossbeam_channel::{Receiver, bounded};
-use eframe::egui::{Align, Context, Layout, ScrollArea, Ui, vec2};
+use crossbeam_channel::{Receiver, TryRecvError, bounded};
+use eframe::egui::{Align, Context, Label, Layout, RichText, ScrollArea, Ui, vec2};
+use rewind_core::clip_name;
 use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
-use self_egui::widgets::{Row, Tone, has_sidebar, notice, rows, work_area};
+use self_egui::theme;
+use self_egui::widgets::{Icon, Row, Tone, has_sidebar, notice, rows, work_area};
 
 use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
-use crate::clips::{self, Clip, ClipList, OpenError};
+use crate::clips::{self, Clip, ClipList, Deleted, OpenError, Owner};
 use crate::messages::message;
 use crate::review::{Command, Review};
 
 const LIST_WIDTH: f32 = 340.0;
 const SMALL_LIST_WIDTH: f32 = 240.0;
+const GROUP_GAP: f32 = 12.0;
 
 pub struct Clips {
     list: ClipList,
     opening: Option<Opening>,
     open: Option<OpenClip>,
+    deleting: Vec<Deleting>,
     problem: Option<String>,
     visible: bool,
 }
@@ -32,6 +36,11 @@ pub struct Clips {
 struct Opening {
     clip: Clip,
     result: Receiver<Result<(Source, Vec<Segment>), OpenError>>,
+}
+
+struct Deleting {
+    clip: Clip,
+    result: Receiver<Deleted>,
 }
 
 struct OpenClip {
@@ -46,7 +55,14 @@ impl Clips {
     pub fn new(ctx: &Context, folder: PathBuf) -> std::io::Result<Self> {
         let ctx = ctx.clone();
         let list = ClipList::start(folder, move || ctx.request_repaint())?;
-        Ok(Self { list, opening: None, open: None, problem: None, visible: false })
+        Ok(Self {
+            list,
+            opening: None,
+            open: None,
+            deleting: Vec::new(),
+            problem: None,
+            visible: false,
+        })
     }
 
     pub fn update(&self) {
@@ -75,6 +91,7 @@ impl Clips {
     }
 
     pub fn show(&mut self, ui: &mut Ui) {
+        self.finish_deleting();
         let clips = self.list.clips();
         if self.open.as_ref().is_some_and(|open| !clips.iter().any(|clip| clip.path == open.path)) {
             self.open = None;
@@ -94,7 +111,7 @@ impl Clips {
             let size = vec2(width, ui.available_height());
             ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
                 ui.set_width(width);
-                rows(ui, |ui| self.show_list(ui, &clips));
+                self.show_list(ui, &clips);
             });
             let size = ui.available_size();
             ui.allocate_ui_with_layout(size, Layout::bottom_up(Align::Min), |ui| {
@@ -111,21 +128,94 @@ impl Clips {
 
     fn show_list(&mut self, ui: &mut Ui, clips: &[Clip]) {
         let now = SystemTime::now();
-        let mut chosen = None;
+        let muted = theme::colors(ui).text_muted;
+        let (mut chosen, mut unwanted) = (None, None);
         ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-            for (index, clip) in clips.iter().enumerate() {
-                let is_open = self.is_current(&clip.path);
-                let meta = describe(clip, now);
-                let item = Row::new(&clip.name, &meta).first(index == 0).selected(is_open);
-                let path = clip.path.display().to_string();
-                if ui.add(item).on_hover_text(path).clicked() && !is_open {
-                    chosen = Some(clip.clone());
+            for (index, group) in
+                clip_name::by_title(clips, |clip| clip.title.as_deref()).iter().enumerate()
+            {
+                if index > 0 {
+                    ui.add_space(GROUP_GAP);
                 }
+                let heading = group.title.unwrap_or_else(|| message!("clips.otherSources"));
+                ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
+                rows(ui, |ui| {
+                    for (index, clip) in group.clips.iter().enumerate() {
+                        let is_open = self.is_current(&clip.path);
+                        let meta = describe(clip, now);
+                        let name = group.title.map_or(&*clip.name, |title| {
+                            clip_name::without_title(&clip.name, title)
+                        });
+                        let row = Row::new(name, &meta).first(index == 0).selected(is_open);
+                        let delete = message!("clips.moveToRecycleBin");
+                        let show = |ui: &mut Ui| row.show_with_button(ui, Icon::Delete, delete);
+                        let enabled = !self.is_being_deleted(&clip.path);
+                        let show = |ui: &mut Ui| ui.add_enabled_ui(enabled, show).inner;
+                        let (row, button) = ui.push_id(&clip.path, show).inner;
+                        let path = clip.path.display().to_string();
+                        if row.on_hover_text(path).clicked() && !is_open {
+                            chosen = Some((*clip).clone());
+                        }
+                        let button = button.on_hover_text(delete);
+                        let is_repeated = button.double_clicked() || button.triple_clicked();
+                        if button.clicked() && !is_repeated {
+                            unwanted = Some((*clip).clone());
+                        }
+                    }
+                });
             }
         });
         if let Some(clip) = chosen {
             self.start_opening(ui.ctx(), clip);
         }
+        if let Some(clip) = unwanted {
+            self.start_deleting(ui.ctx(), clip);
+        }
+    }
+
+    fn is_being_deleted(&self, path: &Path) -> bool {
+        self.deleting.iter().any(|deleting| deleting.clip.path == path)
+    }
+
+    fn start_deleting(&mut self, ctx: &Context, clip: Clip) {
+        self.problem = None;
+        self.opening.take_if(|opening| opening.clip.path == clip.path);
+        self.open.take_if(|open| open.path == clip.path);
+        let (sender, result) = bounded(1);
+        let (path, ctx, owner) = (clip.path.clone(), ctx.clone(), Owner::foreground());
+        let delete = move || {
+            let _delivered = sender.send(clips::delete(&path, owner));
+            ctx.request_repaint();
+        };
+        match thread::Builder::new().name("delete clip".to_owned()).spawn(delete) {
+            Ok(_) => self.deleting.push(Deleting { clip, result }),
+            Err(error) => {
+                self.problem = Some(message!("clips.notDeleted", name = clip.name, error = error));
+            }
+        }
+    }
+
+    fn finish_deleting(&mut self) {
+        self.deleting.retain(|Deleting { clip, result }| {
+            let result = match result.try_recv() {
+                Ok(result) => result,
+                Err(TryRecvError::Empty) => return true,
+                Err(TryRecvError::Disconnected) => return false,
+            };
+            match result {
+                Ok(true) => {
+                    tracing::info!(path = %clip.path.display(), "deleted a clip");
+                    self.list.remove(&clip.path);
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::error!(path = %clip.path.display(), %error, "can't delete a clip");
+                    self.problem =
+                        Some(message!("clips.notDeleted", name = clip.name, error = error));
+                }
+            }
+            false
+        });
     }
 
     fn is_current(&self, path: &Path) -> bool {
@@ -234,6 +324,7 @@ mod tests {
             bytes: 12_340_000,
             modified,
             length: Some(Ticks::from_millis(69_700)),
+            title: None,
         };
         let later = |minutes: u64| modified + Duration::from_secs(minutes * 60);
         assert_eq!(describe(&clip, later(0)), "1:10, 12.3 MB, just now");

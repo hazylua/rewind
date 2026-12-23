@@ -318,6 +318,13 @@ still loading its own group has to wait for that first, and took up to 212 ms.
 - **Clips say which frames are repeats** in a metadata tag, `rewind_repeats`, with one
   hexadecimal digit for four frames. MP4 has no field for it. In files without the
   tag every frame counts as new.
+- **Clips say what they were recorded from** in another tag, `rewind_title`, with the
+  window's title. The list groups by it. Clips without the tag are grouped by the
+  title in the file name, if the name still ends with the date and time rewind gave it.
+  Titles are compared as they look in a file name, so both kinds share a group.
+- **Clips are deleted into the Recycle Bin, without a question**, since they can be
+  brought back from there. Windows asks by itself when it would delete the file for
+  good. The open clip is closed first, and the deletion waits until its file is.
 - **Files with reordered frames (B-frames) are refused** with a message. rewind never
   writes them, and stepping relies on frames being stored in the order they are shown.
 - **Below 1024 points the sidebar is a drawer** behind a Menu button, as in SELF.

@@ -1,3 +1,4 @@
+mod deletion;
 mod file;
 
 use std::collections::HashMap;
@@ -8,10 +9,13 @@ use std::{fs, io, thread};
 
 use crossbeam_channel::{Receiver, Sender, bounded};
 use ffmpeg_next::{Rescale, media};
+use rewind_core::clip_name;
 use rewind_core::time::Ticks;
 
+use crate::buffer::TITLE_TAG;
 use crate::encode::TIME_BASE;
 
+pub use deletion::{Deleted, Owner, delete};
 pub use file::{OpenError, open};
 
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
@@ -23,6 +27,7 @@ pub struct Clip {
     pub bytes: u64,
     pub modified: SystemTime,
     pub length: Option<Ticks>,
+    pub title: Option<String>,
 }
 
 pub struct ClipList {
@@ -45,8 +50,17 @@ impl ClipList {
     }
 
     pub fn clips(&self) -> Arc<Vec<Clip>> {
-        Arc::clone(&self.clips.lock().unwrap_or_else(PoisonError::into_inner))
+        listed(&self.clips)
     }
+
+    pub fn remove(&self, path: &Path) {
+        let mut clips = self.clips.lock().unwrap_or_else(PoisonError::into_inner);
+        Arc::make_mut(&mut clips).retain(|clip| clip.path != path);
+    }
+}
+
+fn listed(clips: &Mutex<Arc<Vec<Clip>>>) -> Arc<Vec<Clip>> {
+    Arc::clone(&clips.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
 fn keep_looking(
@@ -55,11 +69,10 @@ fn keep_looking(
     woken: &Receiver<()>,
     changed: impl Fn(),
 ) {
-    let mut known = Vec::new();
     while woken.recv().is_ok() {
+        let known = listed(shared);
         match scan(folder, &known) {
-            Ok(found) if found != known => {
-                known.clone_from(&found);
+            Ok(found) if found != *known => {
                 *shared.lock().unwrap_or_else(PoisonError::into_inner) = Arc::new(found);
                 changed();
             }
@@ -90,25 +103,27 @@ fn scan(folder: &Path, known: &[Clip]) -> io::Result<Vec<Clip>> {
             known.get(&*path).filter(|clip| (clip.bytes, clip.modified) == (bytes, modified));
         clips.push(match unchanged {
             Some(clip) => (*clip).clone(),
-            None => Clip {
-                name: path.file_stem().unwrap_or_default().to_string_lossy().into_owned(),
-                length: length(&path),
-                path,
-                bytes,
-                modified,
-            },
+            None => {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                let (length, title) = read(&path).unzip();
+                let title =
+                    title.flatten().or_else(|| clip_name::title_in(&name).map(str::to_owned));
+                Clip { path, name, bytes, modified, length, title }
+            }
         });
     }
     clips.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.name.cmp(&a.name)));
     Ok(clips)
 }
 
-fn length(path: &Path) -> Option<Ticks> {
+fn read(path: &Path) -> Option<(Ticks, Option<String>)> {
     let input = crate::ffi::ffmpeg::open_known(path)
         .inspect_err(|error| tracing::debug!(path = %path.display(), %error, "can't read a clip"))
         .ok()?;
     let video = input.streams().best(media::Type::Video)?;
-    Some(Ticks(video.duration().max(0).rescale(video.time_base(), TIME_BASE)))
+    let length = Ticks(video.duration().max(0).rescale(video.time_base(), TIME_BASE));
+    let title = input.metadata().get(TITLE_TAG).map(str::to_owned);
+    Some((length, title.filter(|title| !title.is_empty())))
 }
 
 #[cfg(test)]

@@ -15,6 +15,7 @@ pub enum Icon {
     Warning,
     Failure,
     Close,
+    Delete,
 }
 
 impl Icon {
@@ -47,7 +48,7 @@ impl Icon {
                 let corners = [(12.0, 5.0, -150.0), (20.0, 19.0, -30.0), (4.0, 19.0, 90.0)];
                 let outline = corners
                     .into_iter()
-                    .flat_map(|(x, y, from)| corner(at(x, y), 2.0 * scale, from))
+                    .flat_map(|(x, y, from)| corner(at(x, y), 2.0 * scale, from, 120.0))
                     .collect();
                 painter.add(Shape::closed_line(outline, stroke));
                 line(&[(12.0, 9.0), (12.0, 13.0)]);
@@ -57,13 +58,34 @@ impl Icon {
                 line(&[(18.0, 6.0), (6.0, 18.0)]);
                 line(&[(6.0, 6.0), (18.0, 18.0)]);
             }
+            Icon::Delete => {
+                let rounded =
+                    |start: (f32, f32), corners: [(f32, f32, f32); 2], end: (f32, f32)| {
+                        let mut points = vec![at(start.0, start.1)];
+                        for (x, y, from) in corners {
+                            points.extend(corner(at(x, y), 2.0 * scale, from, 90.0));
+                        }
+                        points.push(at(end.0, end.1));
+                        painter.line(points, stroke);
+                    };
+                line(&[(3.0, 6.0), (21.0, 6.0)]);
+                rounded((19.0, 6.0), [(17.0, 20.0, 0.0), (7.0, 20.0, 90.0)], (5.0, 6.0));
+                rounded((8.0, 6.0), [(10.0, 4.0, 180.0), (14.0, 4.0, 270.0)], (16.0, 6.0));
+                line(&[(10.0, 11.0), (10.0, 17.0)]);
+                line(&[(14.0, 11.0), (14.0, 17.0)]);
+            }
         }
     }
 }
 
-fn corner(center: Pos2, radius: f32, from_degrees: f32) -> impl Iterator<Item = Pos2> {
+fn corner(
+    center: Pos2,
+    radius: f32,
+    from_degrees: f32,
+    turn_degrees: f32,
+) -> impl Iterator<Item = Pos2> {
     (0..=ARC_POINTS).map(move |point| {
-        let turned = 120.0 * f32::from(point) / f32::from(ARC_POINTS);
+        let turned = turn_degrees * f32::from(point) / f32::from(ARC_POINTS);
         center + radius * Vec2::angled((from_degrees + turned) / 360.0 * TAU)
     })
 }

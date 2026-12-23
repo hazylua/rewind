@@ -1,4 +1,5 @@
 pub mod audio_map;
+pub mod clip_name;
 pub mod cutter;
 pub mod frame_pattern;
 pub mod frame_sequence;

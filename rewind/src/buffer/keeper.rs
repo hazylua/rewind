@@ -222,9 +222,9 @@ impl Keeper {
             self.view.set_clip(whole, Err(message!("clips.nothingToSave").to_owned()));
             return Ok(());
         };
-        let (folder, title) = (self.limits.clips_folder.clone(), self.title.clone());
+        let folder = self.limits.clips_folder.clone();
         let cut = ExactCut { lead: None, copied: range };
-        self.save(cut, whole, work, move |clip| clip::save(clip, &folder, &title))
+        self.save(cut, whole, work, move |clip| clip::save(clip, &folder))
     }
 
     fn export(
@@ -279,6 +279,7 @@ impl Keeper {
             Some(Part { id: segment.id, file, index: segment.index.clone(), frames: part.frames })
         });
         let clip = Clip {
+            title: self.title.clone(),
             start: range.start,
             end: range.end,
             parts: parts.collect(),

@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use ffmpeg_next::codec::Parameters;
 use ffmpeg_next::{Dictionary, Packet, Rational, format, media};
 use rewind_core::audio_map::{PACKET_SAMPLES, SAMPLE_RATE, sample_at, sample_time};
+use rewind_core::clip_name;
 use rewind_core::index::SegmentIndex;
 use rewind_core::repeats;
 use rewind_core::ring::SegmentId;
@@ -19,6 +20,7 @@ use crate::ffi::ffmpeg::describe;
 use crate::messages::message;
 
 pub const REPEATS_TAG: &str = "rewind_repeats";
+pub const TITLE_TAG: &str = "rewind_title";
 const VIDEO: usize = 0;
 const AUDIO: usize = 1;
 
@@ -52,6 +54,7 @@ impl StreamFormats {
 }
 
 pub struct Clip {
+    pub title: String,
     pub start: Ticks,
     pub end: Ticks,
     pub parts: Vec<Part>,
@@ -66,10 +69,10 @@ pub struct Part {
     pub frames: Range<usize>,
 }
 
-pub fn save(clip: &Clip, folder: &Path, title: &str) -> Result<PathBuf, ClipError> {
+pub fn save(clip: &Clip, folder: &Path) -> Result<PathBuf, ClipError> {
     fs::create_dir_all(folder)
         .map_err(|source| ClipError::File { path: folder.to_owned(), source })?;
-    let path = unused_path(folder, &name(title));
+    let path = unused_path(folder, &name(&clip.title));
     save_as(clip, &path, |_| {}).map(|()| path)
 }
 
@@ -137,6 +140,7 @@ impl ClipWriter {
         let repeats: Vec<bool> = frames.map(|frame| frame.repeat).collect();
         let mut metadata = Dictionary::new();
         metadata.set(REPEATS_TAG, &repeats::to_text(&repeats));
+        metadata.set(TITLE_TAG, &clip.title.replace(char::is_control, " "));
         output.set_metadata(metadata);
         let mut options = Dictionary::new();
         options.set("movflags", "use_metadata_tags");
@@ -232,11 +236,8 @@ impl ClipWriter {
 }
 
 fn file_name(title: &str) -> String {
-    const LONGEST: usize = 80;
-    let allowed = |c: char| !c.is_control() && !r#"<>:"/\|?*"#.contains(c);
-    let name: String = title.chars().filter(|c| allowed(*c)).take(LONGEST).collect();
-    let name = name.trim();
-    if name.is_empty() { message!("clips.defaultName").to_owned() } else { name.to_owned() }
+    let name = clip_name::from_title(title);
+    if name.is_empty() { message!("clips.defaultName").to_owned() } else { name }
 }
 
 fn unused_path(folder: &Path, name: &str) -> PathBuf {
@@ -298,13 +299,14 @@ mod tests {
             .map(|frame| (frame.at - range.start).as_millis_f64() / 1000.0)
             .collect();
         let clip = Clip {
+            title: "test".to_owned(),
             start: range.start,
             end: range.end,
             parts: range.parts.iter().map(part).collect(),
             formats,
             lead: None,
         };
-        let path = save(&clip, &folder, "test").unwrap();
+        let path = save(&clip, &folder).unwrap();
 
         let (video, audio) = times(&path);
         assert_eq!(video.len(), expected.len());
@@ -322,9 +324,8 @@ mod tests {
     }
 
     #[test]
-    fn makes_file_names_windows_accepts() {
-        assert_eq!(file_name("Game: The \"Best\" / Part 2?"), "Game The Best  Part 2");
+    fn a_title_without_a_letter_for_a_file_name_becomes_the_default() {
+        assert_eq!(file_name("Game: Part 2"), "Game Part 2");
         assert_eq!(file_name(" ??? "), "clip");
-        assert_eq!(file_name(&"é".repeat(200)).chars().count(), 80);
     }
 }
