@@ -11,6 +11,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DE
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Error, Interface, Result};
 
+use crate::chain::{Composition, open_for_composition, open_for_window};
 use crate::options::Options;
 use crate::overlay::Objects;
 use crate::picture::{WHITE, picture};
@@ -30,6 +31,7 @@ pub struct Renderer {
     buffers: Vec<ID3D12Resource>,
     description: DXGI_SWAP_CHAIN_DESC1,
     _second_queue: Option<SecondQueue>,
+    _composition: Option<Composition>,
 }
 
 struct SecondQueue {
@@ -103,8 +105,13 @@ impl Renderer {
                     Type: kind,
                     ..Default::default()
                 })?;
-            let chain =
-                factory.CreateSwapChainForHwnd(&queue, window.0, &description, None, None)?;
+            let (chain, composition) = if options.composition {
+                let (chain, shown) =
+                    open_for_composition(&factory, &queue.cast()?, window, &description)?;
+                (chain, Some(shown))
+            } else {
+                (open_for_window(&factory, &queue.cast()?, window, &description)?, None)
+            };
             let mut allocators = Vec::new();
             for _ in 0..BUFFERS {
                 allocators.push((device.CreateCommandAllocator(kind)?, 0));
@@ -121,6 +128,7 @@ impl Renderer {
             let second_queue = options.second_queue.then(|| SecondQueue::start(device.clone()));
             let mut renderer = Self {
                 _second_queue: second_queue,
+                _composition: composition,
                 device,
                 queue,
                 chain: chain.cast()?,

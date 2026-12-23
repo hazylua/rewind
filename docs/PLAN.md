@@ -590,6 +590,12 @@ the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 
 - **Another swap chain in the same window is only followed after 500 ms without the
   first**, so that an overlay with its own can't take over. A game that makes a new one
   loses the frames until then. They're counted once the new one is followed.
+- **A swap chain made for DirectComposition doesn't name its window.** Godot games with
+  Direct3D 12 make one, such as Slay the Spire 2. The hook follows it if its size is
+  within 8 pixels of the window's inside when it's chosen: Godot makes a fullscreen window
+  2 pixels wider than its frames. One that names the window goes first, so the hook waits
+  500 ms before it follows one that doesn't, and never changes from the first kind to the
+  second. An overlay's own swap chain can't be mistaken for the game's that way.
 - **A frame that finishes after the game's window is gone counts as lost.** When a process
   ends, Windows can mark its copies as finished that never ran.
 - **The DLL is copied to `%LOCALAPPDATA%\rewind\hook` first**, under a name with its

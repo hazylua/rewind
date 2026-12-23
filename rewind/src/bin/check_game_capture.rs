@@ -6,7 +6,7 @@ use rewind_core::frame_sequence::faults;
 
 const WARP: &str = "Basic Render";
 
-const EVERY_FRAME: [&str; 13] = [
+const EVERY_FRAME: [&str; 16] = [
     "--api 11 --fps 60",
     "--api 12 --fps 60",
     "--api 11 --fps 144",
@@ -20,21 +20,27 @@ const EVERY_FRAME: [&str; 13] = [
     "--api 12 --fps 144 --resize",
     "--api 12 --fps 144 --second-queue",
     "--api 12 --fps 144 --second-queue --resize",
+    "--api 11 --fps 144 --composition",
+    "--api 12 --fps 144 --composition --border 2",
+    "--api 12 --fps 144 --composition --resize",
 ];
 
-const ACCOUNTED_FOR: [&str; 6] = [
+const ACCOUNTED_FOR: [&str; 9] = [
     "--api 11 --fps 0",
     "--api 12 --fps 0",
     "--api 11 --fps 0 --vsync --retry",
     "--api 12 --fps 0 --vsync --retry",
     "--api 11 --fps 60 --renew",
     "--api 12 --fps 60 --renew",
+    "--api 11 --fps 144 --composition --resize",
+    "--api 11 --fps 60 --composition --renew",
+    "--api 12 --fps 60 --composition --renew",
 ];
 
 const OVERLAYS: [&str; 7] =
     ["jump", "long-jump", "table", "follow", "jump-again", "table-again", "overwrite"];
 
-const BESIDE_OVERLAYS: [&str; 9] = [
+const BESIDE_OVERLAYS: [&str; 12] = [
     "--fps 144 --overlay jump --overlay-until 2",
     "--fps 144 --overlay table --overlay-until 2",
     "--fps 144 --overlay follow --overlay-until 2 --resize",
@@ -44,6 +50,9 @@ const BESIDE_OVERLAYS: [&str; 9] = [
     "--fps 144 --overlay follow --second-window",
     "--fps 0 --overlay follow",
     "--fps 144 --deep",
+    "--fps 144 --composition --overlay follow",
+    "--fps 144 --composition --second-window",
+    "--fps 144 --decoy",
 ];
 
 fn main() -> anyhow::Result<()> {

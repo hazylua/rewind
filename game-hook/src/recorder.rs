@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use game_link::{Frame, Refusal, Stage};
-use windows::Win32::Foundation::HWND;
+use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
 use windows::Win32::Graphics::Dxgi::Common::{
@@ -17,7 +17,7 @@ use windows::Win32::Graphics::Dxgi::{
     DXGI_SWAP_CHAIN_DESC, IDXGIOutput6, IDXGISwapChain,
 };
 use windows::Win32::System::Performance::QueryPerformanceCounter;
-use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, IsIconic};
+use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, GetClientRect, IsIconic};
 use windows::core::{HRESULT, Interface};
 
 use crate::direct3d12::Usage;
@@ -27,6 +27,8 @@ use crate::{direct3d11, direct3d12};
 
 const SILENCE: Duration = Duration::from_millis(500);
 const SOON: Duration = Duration::from_millis(1);
+const MOST_BORDER: u32 = 8;
+const NOT_CHOSEN: usize = 0;
 
 static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
 static HAS_RECORDER: AtomicBool = AtomicBool::new(false);
@@ -56,6 +58,7 @@ enum Attempt {
 struct Recorder {
     session: Arc<Session>,
     chain: usize,
+    names_window: bool,
     last_present: Instant,
     checked: Option<DXGI_FORMAT>,
     copier: Option<Copier>,
@@ -92,20 +95,27 @@ pub fn before_present(chain: *mut c_void) -> Option<Pending> {
     }
     // SAFETY: the game presents this swap chain, so it's live.
     let chain = unsafe { IDXGISwapChain::from_raw_borrowed(&chain)? };
+    let window = HWND(session.request.window as *mut c_void);
     // SAFETY: the swap chain is live, and any window handle may be passed.
-    let description = unsafe {
-        let description = chain.GetDesc().ok()?;
-        let window = GetAncestor(description.OutputWindow, GA_ROOT);
-        if window.0 as u64 != session.request.window || IsIconic(window).as_bool() {
-            return None;
-        }
-        description
+    let (description, is_minimised) = unsafe { (chain.GetDesc().ok()?, IsIconic(window)) };
+    let names_window = !description.OutputWindow.is_invalid();
+    let is_followed =
+        recorder.as_ref().is_some_and(|recorder| recorder.chain == chain.as_raw() as usize);
+    let belongs_to_window = if names_window {
+        // SAFETY: any window handle may be passed.
+        unsafe { GetAncestor(description.OutputWindow, GA_ROOT) == window }
+    } else {
+        is_followed || fills(window, &description)
     };
+    if !belongs_to_window || is_minimised.as_bool() {
+        return None;
+    }
     let recorder = recorder.get_or_insert_with(|| {
         HAS_RECORDER.store(true, Ordering::Release);
         Recorder {
             session: Arc::clone(&session),
-            chain: chain.as_raw() as usize,
+            chain: NOT_CHOSEN,
+            names_window: false,
             last_present: Instant::now(),
             checked: None,
             copier: None,
@@ -115,7 +125,7 @@ pub fn before_present(chain: *mut c_void) -> Option<Pending> {
             passed_over: 0,
         }
     });
-    if !recorder.follows(chain) {
+    if !recorder.follows(chain, names_window) {
         return None;
     }
     let attempt = match recorder.copy(chain, &description) {
@@ -233,16 +243,22 @@ impl Recorder {
         }
     }
 
-    fn follows(&mut self, chain: &IDXGISwapChain) -> bool {
+    fn follows(&mut self, chain: &IDXGISwapChain, names_window: bool) -> bool {
         let chain = chain.as_raw() as usize;
         if self.chain != chain {
+            if self.names_window && !names_window {
+                return false;
+            }
             let shared = self.session.shared();
-            if self.is_presenting || self.last_present.elapsed() < SILENCE {
+            let takes_over = names_window && !self.names_window;
+            let is_silent = self.last_present.elapsed() >= SILENCE;
+            if self.is_presenting || !(takes_over || is_silent) {
                 self.passed_over += u64::from(shared.is_recording());
                 return false;
             }
             shared.count_lost(self.passed_over);
             self.chain = chain;
+            self.names_window = names_window;
             self.checked = None;
             self.close_copier();
         }
@@ -347,6 +363,20 @@ impl Recorder {
         self.copier = Some(Copier::Direct3D12(copier));
         Ok(true)
     }
+}
+
+fn fills(window: HWND, description: &DXGI_SWAP_CHAIN_DESC) -> bool {
+    let mut inside = RECT::default();
+    // SAFETY: the pointer refers to a live local, and any window handle may be passed.
+    if unsafe { GetClientRect(window, &mut inside) }.is_err() {
+        return false;
+    }
+    let buffer = &description.BufferDesc;
+    is_near(buffer.Width, inside.right) && is_near(buffer.Height, inside.bottom)
+}
+
+fn is_near(length: u32, window_length: i32) -> bool {
+    u32::try_from(window_length).is_ok_and(|window| window.abs_diff(length) <= MOST_BORDER)
 }
 
 fn check_format(chain: &IDXGISwapChain, format: DXGI_FORMAT) -> Result<(), Refusal> {

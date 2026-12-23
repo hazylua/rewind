@@ -5,6 +5,7 @@ use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DE
 use windows::Win32::Graphics::Dxgi::*;
 use windows::core::{Error, Interface, Result};
 
+use crate::chain::{Composition, open_for_composition, open_for_window};
 use crate::options::Options;
 use crate::overlay::Objects;
 use crate::picture::{WHITE, picture};
@@ -16,6 +17,7 @@ pub struct Renderer {
     chain: IDXGISwapChain1,
     target: Option<ID3D11RenderTargetView>,
     description: DXGI_SWAP_CHAIN_DESC1,
+    _composition: Option<Composition>,
 }
 
 impl Renderer {
@@ -53,9 +55,21 @@ impl Renderer {
             let context = context.ok_or_else(Error::empty)?.cast()?;
             let adapter = device.cast::<IDXGIDevice>()?.GetAdapter()?;
             let factory: IDXGIFactory2 = adapter.GetParent()?;
-            let chain =
-                factory.CreateSwapChainForHwnd(&device, window.0, &description, None, None)?;
-            let mut renderer = Self { device, context, chain, target: None, description };
+            let (chain, composition) = if options.composition {
+                let (chain, shown) =
+                    open_for_composition(&factory, &device.cast()?, window, &description)?;
+                (chain, Some(shown))
+            } else {
+                (open_for_window(&factory, &device.cast()?, window, &description)?, None)
+            };
+            let mut renderer = Self {
+                device,
+                context,
+                chain,
+                target: None,
+                description,
+                _composition: composition,
+            };
             renderer.open_target()?;
             Ok(renderer)
         }

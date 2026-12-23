@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+mod chain;
 mod deep;
 mod direct3d11;
 mod direct3d12;
@@ -46,7 +47,7 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         // SAFETY: whoever runs this names the file, to see how it gets on with the hook.
         unsafe { LoadLibraryW(&HSTRING::from(file))? };
     }
-    let window = Window::open(&options.title, options.size, options.hidden)?;
+    let window = Window::open(&options.title, with_border(options.size, &options), options.hidden)?;
     let mut overlay = None;
     let mut presented_before = 0;
     let mut presented_with = 0;
@@ -61,7 +62,12 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     std::io::stdout().flush()?;
     let flags = if options.retry { DXGI_PRESENT_DO_NOT_WAIT } else { DXGI_PRESENT(0) };
 
-    let second_window = options.second_window.then(|| SecondWindow::open(&options));
+    let second_window = if options.decoy {
+        Some(SecondWindow::open(Options { composition: true, ..options.clone() }))
+    } else {
+        let small = Options { size: (320, 200), ..options.clone() };
+        options.second_window.then(|| SecondWindow::open(small))
+    };
     let mut is_lost = false;
     let start = Instant::now();
     let mut due = start;
@@ -76,7 +82,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             resized = Instant::now();
             size = (size + 1) % SIZES.len();
             let (width, height) = SIZES[size];
-            window.resize(width, height)?;
+            let (outer_width, outer_height) = with_border((width, height), &options);
+            window.resize(outer_width, outer_height)?;
             renderer.resize(width, height)?;
         }
         if options.renew && renewed.elapsed() > Duration::from_millis(1500) {
@@ -169,6 +176,10 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 
+fn with_border((width, height): (u32, u32), options: &Options) -> (u32, u32) {
+    (width + options.border, height)
+}
+
 fn open_renderer(window: &Window, options: &Options) -> Result<Box<dyn Renderer>> {
     Ok(match options.api {
         Api::Direct3D11 => Box::new(direct3d11::Renderer::new(window, options)?),
@@ -182,8 +193,8 @@ struct SecondWindow {
 }
 
 impl SecondWindow {
-    fn open(options: &Options) -> Self {
-        let options = Options { size: (320, 200), title: "second".to_owned(), ..options.clone() };
+    fn open(options: Options) -> Self {
+        let options = Options { title: "second".to_owned(), ..options };
         let stop = Arc::new(AtomicBool::new(false));
         let stops = Arc::clone(&stop);
         let thread = thread::spawn(move || {
