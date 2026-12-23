@@ -2,53 +2,110 @@ use std::ffi::c_void;
 use std::mem::{ManuallyDrop, forget, transmute_copy};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use game_link::{Refusal, SLOTS, fence_name, texture_name};
-use windows::Win32::Foundation::{GENERIC_ALL, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{GENERIC_ALL, HANDLE};
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::DXGI_SAMPLE_DESC;
 use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, IDXGISwapChain3};
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
+use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, WaitForSingleObject};
 use windows::core::{Error, HSTRING, Interface, Result};
 
 use crate::session;
 use crate::textures::{Copied, Names, Shape, adapter_number, next_number};
 
-const PATIENCE_MILLISECONDS: u32 = 1000;
+const PATIENCE: Duration = Duration::from_secs(1);
+const CHECK_MILLISECONDS: u32 = 100;
 
-static NOTED: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
-static QUEUE: Mutex<Option<ID3D12CommandQueue>> = Mutex::new(None);
+const UNUSED_PRESENTS: u32 = 30;
+const MOST_QUEUES: usize = 32;
+const MOST_ALLOCATORS: usize = 2 * SLOTS;
+
+static IS_WATCHING: AtomicBool = AtomicBool::new(false);
+static CHOSEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
+static RUNS: AtomicU64 = AtomicU64::new(0);
+static SEEN: Mutex<Vec<(u32, ID3D12CommandQueue)>> = Mutex::new(Vec::new());
 
 pub fn note_queue(queue: *mut c_void) {
-    if NOTED.load(Ordering::Acquire) == queue || !session::is_active() {
+    if CHOSEN.load(Ordering::Acquire) == queue {
+        RUNS.fetch_add(1, Ordering::AcqRel);
+        return;
+    }
+    if !is_watching() {
         return;
     }
     // SAFETY: the game calls a method of this queue, so it's live.
     let Some(live) = (unsafe { ID3D12CommandQueue::from_raw_borrowed(&queue) }) else { return };
     // SAFETY: as above.
-    if unsafe { live.GetDesc() }.Type == D3D12_COMMAND_LIST_TYPE_DIRECT {
-        *lock() = Some(live.clone());
-        NOTED.store(queue, Ordering::Release);
+    if unsafe { live.GetDesc() }.Type != D3D12_COMMAND_LIST_TYPE_DIRECT {
+        return;
     }
+    // SAFETY: this only reads the number of the thread.
+    let thread = unsafe { GetCurrentThreadId() };
+    let mut seen = lock();
+    if !is_watching() || !session::is_active() {
+        return;
+    }
+    seen.retain(|(other, _)| *other != thread);
+    if seen.len() == MOST_QUEUES {
+        seen.remove(0);
+    }
+    seen.push((thread, live.clone()));
 }
 
-pub fn take_queue(device: &ID3D12Device) -> Option<ID3D12CommandQueue> {
-    let queue = lock().clone()?;
+pub fn is_watching() -> bool {
+    IS_WATCHING.load(Ordering::Acquire)
+}
+
+pub fn watch_queues() {
+    lock().clear();
+    IS_WATCHING.store(true, Ordering::Release);
+}
+
+pub fn choose_queue(device: &ID3D12Device) -> Option<(ID3D12CommandQueue, bool)> {
+    // SAFETY: this only reads the number of the thread.
+    let thread = unsafe { GetCurrentThreadId() };
+    let seen = lock();
+    let usable = || seen.iter().rev().filter(|(_, queue)| is_of(queue, device));
+    let presenting = usable().find(|(other, _)| *other == thread);
+    presenting.or_else(|| usable().next()).map(|(other, queue)| (queue.clone(), *other == thread))
+}
+
+pub fn settle_on(queue: &ID3D12CommandQueue) {
+    let mut seen = lock();
+    IS_WATCHING.store(false, Ordering::Release);
+    CHOSEN.store(queue.as_raw(), Ordering::Release);
+    seen.clear();
+}
+
+pub fn forget_queues() {
+    let mut seen = lock();
+    IS_WATCHING.store(false, Ordering::Release);
+    CHOSEN.store(null_mut(), Ordering::Release);
+    seen.clear();
+}
+
+pub fn runs() -> u64 {
+    RUNS.load(Ordering::Acquire)
+}
+
+fn is_of(queue: &ID3D12CommandQueue, device: &ID3D12Device) -> bool {
     let mut owner: Option<ID3D12Device> = None;
     // SAFETY: the queue is live, and the pointer refers to a live local.
-    unsafe { queue.GetDevice(&mut owner).ok()? };
-    (owner.as_ref() == Some(device)).then_some(queue)
+    unsafe { queue.GetDevice(&mut owner) }.is_ok() && owner.as_ref() == Some(device)
 }
 
-pub fn forget_queue() {
-    NOTED.store(null_mut(), Ordering::Release);
-    *lock() = None;
+fn lock() -> MutexGuard<'static, Vec<(u32, ID3D12CommandQueue)>> {
+    SEEN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn lock() -> std::sync::MutexGuard<'static, Option<ID3D12CommandQueue>> {
-    QUEUE.lock().unwrap_or_else(PoisonError::into_inner)
+pub enum Usage {
+    Same,
+    Other,
+    Unknown,
 }
 
 pub struct Copier {
@@ -60,6 +117,8 @@ pub struct Copier {
     finished: OwnedHandle,
     submitted: u64,
     names: Names,
+    known_runs: u64,
+    unused_for: u32,
 }
 
 struct Objects {
@@ -114,6 +173,8 @@ impl Copier {
                 finished: OwnedHandle::from_raw_handle(finished.0),
                 submitted: 0,
                 names,
+                known_runs: runs(),
+                unused_for: 0,
             })
         }
     }
@@ -122,29 +183,69 @@ impl Copier {
         self.device == *device
     }
 
+    pub fn check_queue(&mut self) -> Usage {
+        let runs = runs();
+        if runs != self.known_runs {
+            self.known_runs = runs;
+            return self.keep_queue();
+        }
+        self.unused_for = self.unused_for.saturating_add(1);
+        if self.unused_for == 1 {
+            watch_queues();
+            return Usage::Unknown;
+        }
+        match choose_queue(&self.device) {
+            Some((queue, _)) if queue == self.objects.queue => self.keep_queue(),
+            Some((_, is_presenting)) if is_presenting || self.unused_for > UNUSED_PRESENTS => {
+                Usage::Other
+            }
+            _ => Usage::Unknown,
+        }
+    }
+
+    pub fn knows_queue(&self) -> bool {
+        self.unused_for == 0
+    }
+
+    fn keep_queue(&mut self) -> Usage {
+        if self.unused_for > 0 {
+            settle_on(&self.objects.queue);
+            self.unused_for = 0;
+        }
+        Usage::Same
+    }
+
     pub fn is_idle(&self) -> bool {
         // SAFETY: the fence is live.
         unsafe { self.fence.GetCompletedValue() >= self.submitted }
     }
 
     pub fn wait(&self) -> bool {
-        if self.is_idle() {
-            return true;
-        }
+        let start = Instant::now();
         let finished = HANDLE(self.finished.as_raw_handle());
-        // SAFETY: the fence and the event are live.
-        unsafe {
-            self.fence.SetEventOnCompletion(self.submitted, finished).is_ok()
-                && WaitForSingleObject(finished, PATIENCE_MILLISECONDS) == WAIT_OBJECT_0
+        while !self.is_idle() {
+            // SAFETY: the fence and the event are live.
+            let is_set = unsafe { self.fence.SetEventOnCompletion(self.submitted, finished) };
+            if is_set.is_err() || start.elapsed() > PATIENCE {
+                return false;
+            }
+            // SAFETY: the event is live. An early return only looks at the fence again.
+            unsafe { WaitForSingleObject(finished, CHECK_MILLISECONDS) };
         }
+        true
     }
 
-    pub fn copy(&mut self, chain: &IDXGISwapChain, slot: usize, shape: Shape) -> Result<Copied> {
+    pub fn copy(
+        &mut self,
+        chain: &IDXGISwapChain,
+        slot: usize,
+        shape: Shape,
+    ) -> Result<Option<Copied>> {
+        let Some(allocator) = self.free_allocator()? else { return Ok(None) };
         if self.objects.slots[slot].as_ref().is_none_or(|slot| slot.shape != shape) {
             let created = self.create_slot(shape)?;
             self.objects.slots[slot] = Some(created);
         }
-        let allocator = self.free_allocator()?;
         let Objects { queue, list, allocators, slots } = &mut *self.objects;
         let (allocator, used_until) = &mut allocators[allocator];
         let slot = slots[slot].as_ref().ok_or_else(Error::empty)?;
@@ -173,21 +274,25 @@ impl Copier {
             *used_until = self.submitted;
             queue.Signal(&self.fence, self.submitted)?;
         }
-        Ok(Copied { texture: slot.number, fence: self.fence_number, fence_value: self.submitted })
+        let (fence, fence_value) = (self.fence_number, self.submitted);
+        Ok(Some(Copied { texture: slot.number, fence, fence_value }))
     }
 
-    fn free_allocator(&mut self) -> Result<usize> {
+    fn free_allocator(&mut self) -> Result<Option<usize>> {
         // SAFETY: the fence is live.
         let completed = unsafe { self.fence.GetCompletedValue() };
         let allocators = &mut self.objects.allocators;
         if let Some(free) = allocators.iter().position(|(_, until)| *until <= completed) {
-            return Ok(free);
+            return Ok(Some(free));
+        }
+        if allocators.len() == MOST_ALLOCATORS {
+            return Ok(None);
         }
         // SAFETY: the device is live.
         let allocator =
             unsafe { self.device.CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT)? };
         allocators.push((allocator, 0));
-        Ok(allocators.len() - 1)
+        Ok(Some(allocators.len() - 1))
     }
 
     fn create_slot(&self, shape: Shape) -> Result<Slot> {
@@ -231,6 +336,7 @@ impl Drop for Copier {
         let objects = unsafe { ManuallyDrop::take(&mut self.objects) };
         if !finished {
             forget(objects);
+            forget(self.fence.clone());
         }
     }
 }

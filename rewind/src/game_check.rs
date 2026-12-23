@@ -25,6 +25,7 @@ const QUIET: Duration = Duration::from_millis(500);
 const BLUE: [u8; 3] = [79, 178, 102];
 const TOLERANCE: u8 = 3;
 
+const STOPS: usize = 8;
 const RECORDED: Duration = Duration::from_secs(6);
 
 pub struct Seen {
@@ -110,6 +111,16 @@ pub fn record_twice(options: &str, adapter: Option<&str>) -> anyhow::Result<Outc
     finish(game, seen)
 }
 
+pub fn record_often(options: &str, adapter: Option<&str>) -> anyhow::Result<Outcome> {
+    let game = TestGame::start(options)?;
+    for _ in 0..STOPS {
+        let (frames, _) = watch(&game, adapter, Some(20))?;
+        ensure!(frames.len() == 20, "a recording has {} frames", frames.len());
+    }
+    let seen = watch(&game, adapter, None)?;
+    finish(game, seen)
+}
+
 pub fn fill_buffer(options: &str, adapter: Option<&str>) -> anyhow::Result<buffer::Report> {
     let folder = env::temp_dir().join(format!("rewind-game-check-{}", std::process::id()));
     let title = format!("test game of {}", std::process::id());
@@ -138,7 +149,7 @@ pub fn fill_buffer(options: &str, adapter: Option<&str>) -> anyhow::Result<buffe
     let first = &gaps[..gaps.len().min(4)];
     ensure!(first.is_empty(), "{} faults: {first:?}, {report:?}", gaps.len());
     ensure!(!numbers.is_empty(), "nothing was recorded: {report:?}");
-    let explained = problems.iter().find(|problem| problem.contains("Game capture"));
+    let explained = problems.iter().find(|problem| problem.contains("game capture"));
     ensure!(explained.is_none(), "{explained:?}");
     Ok(report)
 }

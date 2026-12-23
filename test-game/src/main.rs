@@ -12,6 +12,9 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use rewind_core::frame_pattern::MAX_NUMBER;
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT, DXGI_PRESENT_DO_NOT_WAIT,
+};
 use windows::core::Result;
 
 use options::{Api, Options};
@@ -21,7 +24,7 @@ const SIZES: [(u32, u32); 4] = [(800, 450), (640, 360), (960, 540), (720, 480)];
 
 trait Renderer {
     fn draw(&mut self, number: u32) -> Result<()>;
-    fn present(&mut self, vsync: bool) -> Result<()>;
+    fn present(&mut self, vsync: bool, flags: DXGI_PRESENT) -> Result<()>;
     fn resize(&mut self, width: u32, height: u32) -> Result<()>;
 }
 
@@ -33,14 +36,14 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     let window = Window::open(&options.title, options.size, options.hidden)?;
     println!("window={}", window.id());
     std::io::stdout().flush()?;
-    let mut renderer: Box<dyn Renderer> = match options.api {
-        Api::Direct3D11 => Box::new(direct3d11::Renderer::new(&window, &options)?),
-        Api::Direct3D12 => Box::new(direct3d12::Renderer::new(&window, &options)?),
-    };
+    let mut renderer = open_renderer(&window, &options)?;
+    let flags = if options.retry { DXGI_PRESENT_DO_NOT_WAIT } else { DXGI_PRESENT(0) };
 
     let start = Instant::now();
     let mut due = start;
     let mut resized = start;
+    let mut renewed = start;
+    let mut retried = 0;
     let mut size = 0;
     let mut number = 0;
     let mut times = Vec::new();
@@ -52,9 +55,20 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             window.resize(width, height)?;
             renderer.resize(width, height)?;
         }
+        if options.renew && renewed.elapsed() > Duration::from_millis(1500) {
+            renewed = Instant::now();
+            drop(renderer);
+            renderer = open_renderer(&window, &options)?;
+        }
         renderer.draw(number)?;
         let before = Instant::now();
-        renderer.present(options.vsync)?;
+        while let Err(error) = renderer.present(options.vsync, flags) {
+            if error.code() != DXGI_ERROR_WAS_STILL_DRAWING {
+                return Err(error.into());
+            }
+            retried += 1;
+            thread::yield_now();
+        }
         times.push(before.elapsed());
         number += 1;
         if let Some(frame_time) = options.frame_time {
@@ -67,6 +81,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     }
 
     println!("presented={number}");
+    if options.retry {
+        println!("retried={retried}");
+    }
     println!("seconds={:.3}", start.elapsed().as_secs_f64());
     times.sort();
     for (name, percent) in [("median", 50), ("p99", 99)] {
@@ -74,4 +91,11 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         println!("present_{name}_us={:.1}", time.as_secs_f64() * 1e6);
     }
     Ok(())
+}
+
+fn open_renderer(window: &Window, options: &Options) -> Result<Box<dyn Renderer>> {
+    Ok(match options.api {
+        Api::Direct3D11 => Box::new(direct3d11::Renderer::new(window, options)?),
+        Api::Direct3D12 => Box::new(direct3d12::Renderer::new(window, options)?),
+    })
 }

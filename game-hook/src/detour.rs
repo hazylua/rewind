@@ -3,6 +3,7 @@ use std::ffi::c_void;
 use std::mem::transmute;
 use std::ptr::null_mut;
 use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::{Mutex, PoisonError};
 
 use windows::Win32::Foundation::{E_UNEXPECTED, HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{
@@ -63,6 +64,8 @@ static PRESENT1: Detour = Detour::new();
 static RESIZE_BUFFERS: Detour = Detour::new();
 static RESIZE_BUFFERS1: Detour = Detour::new();
 static EXECUTE_COMMAND_LISTS: Detour = Detour::new();
+
+static INSTALLING: Mutex<()> = Mutex::new(());
 
 thread_local! {
     static IS_INSIDE: Cell<bool> = const { Cell::new(false) };
@@ -245,6 +248,7 @@ impl Installed {
     }
 
     pub fn install_missing(&mut self) -> Result<()> {
+        let _alone = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.direct3d11 && is_loaded(w!("d3d11.dll")) && is_loaded(w!("dxgi.dll")) {
             install_on_swap_chain(&create_direct3d11_device()?.cast()?)?;
             self.direct3d11 = true;

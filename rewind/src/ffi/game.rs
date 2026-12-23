@@ -32,7 +32,7 @@ use windows::core::{BOOL, HSTRING, PCSTR};
 use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, SharedFence, Texture};
-use super::wgc::{OnFrame, is_showing, now, ticks};
+use super::wgc::{OnFrame, is_minimised, is_open, now, ticks};
 use crate::messages::message;
 
 const HOOK_FILE: &str = "rewind_game_hook.dll";
@@ -261,7 +261,7 @@ impl Capture {
         on_frame: OnFrame,
         on_lost: Box<dyn Fn(u64) + Send>,
     ) -> Result<Self, Refusal> {
-        let stop = Arc::new(create_event(&HSTRING::new())?);
+        let stop = Arc::new(create_stop_event()?);
         let failed = Arc::new(AtomicBool::new(false));
         let copied = create_event(&HSTRING::new())?;
         let mut reader = Reader {
@@ -327,51 +327,64 @@ struct Reader {
 impl Reader {
     fn run(&mut self) -> Result<(), Refusal> {
         self.link.shared().start_recording();
-        let mut woken = Woken::ToLook;
+        let mut woken = self.read_all()?;
         while woken == Woken::ToLook {
-            self.read_all()?;
             self.link.check()?;
             woken = self.wait_for(&self.link.event);
+            if woken == Woken::ToLook {
+                woken = self.read_all()?;
+            }
         }
-        if woken == Woken::ByGameEnd {
-            self.read_all()?;
-        }
+        self.read_all()?;
         tracing::info!(slowest_hook_ticks = self.slowest, "the game capture ended");
         Ok(())
     }
 
-    fn read_all(&mut self) -> Result<(), Refusal> {
+    fn read_all(&mut self) -> Result<Woken, Refusal> {
+        let mut woken = Woken::ToLook;
         while let Some((slot, frame)) = self.link.shared().next_frame() {
-            self.read(slot, frame)?;
+            woken = self.read(slot, frame)?;
+            if woken == Woken::ByStop {
+                break;
+            }
             self.link.shared().release_frame();
         }
         self.report_lost();
-        Ok(())
+        Ok(woken)
     }
 
-    fn read(&mut self, slot: usize, frame: Frame) -> Result<(), Refusal> {
+    fn read(&mut self, slot: usize, frame: Frame) -> Result<Woken, Refusal> {
         self.slowest = self.slowest.max(frame.hook_ticks);
         if let Err(error) = self.open(slot, frame) {
             tracing::warn!(%error, "a frame is gone: the game has replaced its texture");
             (self.on_lost)(1);
-            return Ok(());
+            return Ok(Woken::ToLook);
         }
         let (Some((_, texture)), Some((_, fence))) = (&self.textures[slot], &self.fence) else {
-            return Ok(());
+            return Ok(Woken::ToLook);
         };
         if !fence.has_passed(frame.fence_value) {
             fence.signal_at(frame.fence_value, raw(&self.copied))?;
             while !fence.has_passed(frame.fence_value) {
-                if self.wait_for(&self.copied) != Woken::ToLook {
-                    (self.on_lost)(1);
-                    return Ok(());
+                match self.wait_for(&self.copied) {
+                    Woken::ToLook => {}
+                    Woken::ByStop => return Ok(Woken::ByStop),
+                    Woken::ByGameEnd => {
+                        (self.on_lost)(1);
+                        return Ok(Woken::ByGameEnd);
+                    }
                 }
             }
         }
-        if is_showing(self.link.window) {
+        // As a game's process ends, Windows can finish its fences without its copies.
+        if fence.is_gone() || !is_open(self.link.window) {
+            (self.on_lost)(1);
+            return Ok(Woken::ToLook);
+        }
+        if !is_minimised(self.link.window) {
             (self.on_frame)(texture, ticks(frame.presented_at as i64)?)?;
         }
-        Ok(())
+        Ok(Woken::ToLook)
     }
 
     fn open(&mut self, slot: usize, frame: Frame) -> Result<(), d3d::Error> {
@@ -417,6 +430,11 @@ enum Woken {
 
 fn raw(handle: &OwnedHandle) -> HANDLE {
     HANDLE(handle.as_raw_handle())
+}
+
+fn create_stop_event() -> windows::core::Result<OwnedHandle> {
+    // SAFETY: the handle is new and closed once.
+    unsafe { Ok(OwnedHandle::from_raw_handle(CreateEventW(None, true, false, None)?.0)) }
 }
 
 fn create_event(name: &HSTRING) -> windows::core::Result<OwnedHandle> {

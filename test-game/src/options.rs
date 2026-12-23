@@ -25,6 +25,9 @@ pub struct Options {
     pub hidden: bool,
     pub resize: bool,
     pub load: bool,
+    pub second_queue: bool,
+    pub retry: bool,
+    pub renew: bool,
 }
 
 impl Options {
@@ -43,6 +46,9 @@ impl Options {
             hidden: false,
             resize: false,
             load: false,
+            second_queue: false,
+            retry: false,
+            renew: false,
         };
         while let Some(name) = arguments.next() {
             let mut value = || arguments.next().ok_or(format!("{name} needs a value"));
@@ -79,6 +85,9 @@ impl Options {
                 "--hidden" => options.hidden = true,
                 "--resize" => options.resize = true,
                 "--load" => options.load = true,
+                "--second-queue" => options.second_queue = true,
+                "--retry" => options.retry = true,
+                "--renew" => options.renew = true,
                 other => return Err(format!("unknown option {other}")),
             }
         }

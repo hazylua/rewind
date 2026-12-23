@@ -1,4 +1,8 @@
 use std::mem::{ManuallyDrop, transmute_copy};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
 
 use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
@@ -24,6 +28,49 @@ pub struct Renderer {
     views: ID3D12DescriptorHeap,
     buffers: Vec<ID3D12Resource>,
     description: DXGI_SWAP_CHAIN_DESC1,
+    _second_queue: Option<SecondQueue>,
+}
+
+struct SecondQueue {
+    stop: Arc<AtomicBool>,
+    thread: Option<JoinHandle<Result<()>>>,
+}
+
+impl SecondQueue {
+    fn start(device: ID3D12Device) -> Self {
+        let stop = Arc::new(AtomicBool::new(false));
+        let stops = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            let kind = D3D12_COMMAND_LIST_TYPE_DIRECT;
+            let description = D3D12_COMMAND_QUEUE_DESC { Type: kind, ..Default::default() };
+            // SAFETY: the device is live, and each run of the list ends before the next.
+            unsafe {
+                let queue: ID3D12CommandQueue = device.CreateCommandQueue(&description)?;
+                let allocator: ID3D12CommandAllocator = device.CreateCommandAllocator(kind)?;
+                let list: ID3D12GraphicsCommandList =
+                    device.CreateCommandList(0, kind, &allocator, None)?;
+                list.Close()?;
+                let fence: ID3D12Fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+                let mut run = 0;
+                while !stops.load(Ordering::Acquire) {
+                    run += 1;
+                    queue.ExecuteCommandLists(&[Some(list.cast()?)]);
+                    queue.Signal(&fence, run)?;
+                    fence.SetEventOnCompletion(run, HANDLE::default())?;
+                    thread::sleep(Duration::from_micros(200));
+                }
+            }
+            Ok(())
+        });
+        Self { stop, thread: Some(thread) }
+    }
+}
+
+impl Drop for SecondQueue {
+    fn drop(&mut self) {
+        self.stop.store(true, Ordering::Release);
+        let _ended = self.thread.take().map(JoinHandle::join);
+    }
 }
 
 impl Renderer {
@@ -70,7 +117,9 @@ impl Renderer {
                 ..Default::default()
             })?;
             let fence = device.CreateFence(0, D3D12_FENCE_FLAG_NONE)?;
+            let second_queue = options.second_queue.then(|| SecondQueue::start(device.clone()));
             let mut renderer = Self {
+                _second_queue: second_queue,
                 device,
                 queue,
                 chain: chain.cast()?,
@@ -143,9 +192,9 @@ impl crate::Renderer for Renderer {
         Ok(())
     }
 
-    fn present(&mut self, vsync: bool) -> Result<()> {
+    fn present(&mut self, vsync: bool, flags: DXGI_PRESENT) -> Result<()> {
         // SAFETY: the swap chain is live.
-        unsafe { self.chain.Present(vsync.into(), DXGI_PRESENT(0)).ok() }
+        unsafe { self.chain.Present(vsync.into(), flags).ok() }
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<()> {

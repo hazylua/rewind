@@ -139,8 +139,8 @@ impl Shared {
         ((size >> 32) as u32, size as u32)
     }
 
-    pub fn count_lost(&self) {
-        self.lost.fetch_add(1, Ordering::Relaxed);
+    pub fn count_lost(&self, frames: u64) {
+        self.lost.fetch_add(frames, Ordering::Relaxed);
     }
 
     pub fn lost(&self) -> u64 {

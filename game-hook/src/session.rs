@@ -150,7 +150,7 @@ fn run(id: u32) {
         IS_ACTIVE.store(false, Ordering::Release);
         *current = None;
         drop(current);
-        direct3d12::forget_queue();
+        direct3d12::forget_queues();
     }
 }
 

@@ -11,25 +11,44 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020, DXGI_FORMAT, DXGI_FORMAT_R10G10B10A2_UNORM,
     DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
-use windows::Win32::Graphics::Dxgi::{DXGI_SWAP_CHAIN_DESC, IDXGIOutput6, IDXGISwapChain};
+use windows::Win32::Graphics::Dxgi::{
+    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_SWAP_CHAIN_DESC, IDXGIOutput6, IDXGISwapChain,
+};
 use windows::Win32::System::Performance::QueryPerformanceCounter;
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, IsIconic};
 use windows::core::{HRESULT, Interface};
 
+use crate::direct3d12::Usage;
 use crate::session::{self, Session};
 use crate::textures::{Copied, Names, Shape, without_gamma};
 use crate::{direct3d11, direct3d12};
 
 const SILENCE: Duration = Duration::from_millis(500);
+const SOON: Duration = Duration::from_millis(1);
 
 static RECORDER: Mutex<Option<Recorder>> = Mutex::new(None);
 static HAS_RECORDER: AtomicBool = AtomicBool::new(false);
 
 pub struct Pending {
     session: Arc<Session>,
-    copied: Copied,
+    attempt: Attempt,
     presented_at: u64,
     spent: u64,
+}
+
+#[derive(Clone, std::marker::Copy)]
+struct Copy {
+    copied: Copied,
+    slot: usize,
+    shape: Shape,
+    runs: u64,
+    at: Instant,
+}
+
+enum Attempt {
+    Copied(Copy),
+    Lost,
+    NotRecording,
 }
 
 struct Recorder {
@@ -38,6 +57,10 @@ struct Recorder {
     last_present: Instant,
     checked: Option<DXGI_FORMAT>,
     copier: Option<Copier>,
+    is_presenting: bool,
+    is_retry: bool,
+    refused: Option<Copy>,
+    passed_over: u64,
 }
 
 enum Copier {
@@ -84,28 +107,48 @@ pub fn before_present(chain: *mut c_void) -> Option<Pending> {
             last_present: Instant::now(),
             checked: None,
             copier: None,
+            is_presenting: false,
+            is_retry: false,
+            refused: None,
+            passed_over: 0,
         }
     });
     if !recorder.follows(chain) {
         return None;
     }
-    let copied = match recorder.copy(chain, &description) {
-        Ok(copied) => copied?,
+    let attempt = match recorder.copy(chain, &description) {
+        Ok(attempt) => attempt,
         Err(refusal) => {
             session.shared().refuse(refusal);
             return None;
         }
     };
-    Some(Pending { session, copied, presented_at, spent: now().wrapping_sub(presented_at) })
+    recorder.is_presenting = true;
+    Some(Pending { session, attempt, presented_at, spent: now().wrapping_sub(presented_at) })
 }
 
 pub fn after_present(pending: Pending, result: HRESULT) {
+    let returned_at = now();
+    let Pending { session, attempt, presented_at, spent } = pending;
+    let mut recorder = lock();
+    if let Some(recorder) = &mut *recorder
+        && recorder.session.id == session.id
+    {
+        recorder.is_presenting = false;
+        recorder.is_retry = result == DXGI_ERROR_WAS_STILL_DRAWING;
+        recorder.refused = match &attempt {
+            Attempt::Copied(copy) if recorder.is_retry => Some(*copy),
+            _ => None,
+        };
+    }
     if result.is_err() {
         return;
     }
-    let returned_at = now();
-    let Pending { session, copied, presented_at, spent } = pending;
-    let _alone = lock();
+    let copied = match attempt {
+        Attempt::Copied(copy) => copy.copied,
+        Attempt::Lost => return session.shared().count_lost(1),
+        Attempt::NotRecording => return,
+    };
     session.shared().publish(Frame {
         presented_at,
         fence: copied.fence,
@@ -119,9 +162,12 @@ pub fn after_present(pending: Pending, result: HRESULT) {
 pub fn before_resize(chain: *mut c_void) {
     if let Some(recorder) = &mut *lock()
         && recorder.chain == chain as usize
-        && let Some(Copier::Direct3D12(copier)) = &recorder.copier
     {
-        copier.wait();
+        recorder.refused = None;
+        recorder.is_retry = false;
+        if let Some(Copier::Direct3D12(copier)) = &recorder.copier {
+            copier.wait();
+        }
     }
 }
 
@@ -129,8 +175,7 @@ pub fn before_new_queues(chain: *mut c_void) {
     if let Some(recorder) = &mut *lock()
         && recorder.chain == chain as usize
     {
-        recorder.copier = None;
-        direct3d12::forget_queue();
+        recorder.close_copier();
     }
 }
 
@@ -145,23 +190,33 @@ impl Recorder {
     fn follows(&mut self, chain: &IDXGISwapChain) -> bool {
         let chain = chain.as_raw() as usize;
         if self.chain != chain {
-            if self.last_present.elapsed() < SILENCE {
+            let shared = self.session.shared();
+            if self.is_presenting || self.last_present.elapsed() < SILENCE {
+                self.passed_over += u64::from(shared.is_recording());
                 return false;
             }
+            shared.count_lost(self.passed_over);
             self.chain = chain;
             self.checked = None;
-            self.copier = None;
-            direct3d12::forget_queue();
+            self.close_copier();
         }
+        self.passed_over = 0;
         self.last_present = Instant::now();
         true
+    }
+
+    fn close_copier(&mut self) {
+        self.copier = None;
+        self.refused = None;
+        self.is_retry = false;
+        direct3d12::forget_queues();
     }
 
     fn copy(
         &mut self,
         chain: &IDXGISwapChain,
         description: &DXGI_SWAP_CHAIN_DESC,
-    ) -> Result<Option<Copied>, Refusal> {
+    ) -> Result<Attempt, Refusal> {
         let buffer = &description.BufferDesc;
         if self.checked != Some(buffer.Format) {
             check_format(chain, buffer.Format)?;
@@ -169,25 +224,38 @@ impl Recorder {
         }
         let format = without_gamma(buffer.Format).ok_or(Refusal::PixelFormat)?;
         let shape = Shape { width: buffer.Width, height: buffer.Height, format };
-        if !self.open_copier(chain)? {
-            return Ok(None);
-        }
+        let is_open = self.open_copier(chain)?;
         let shared = self.session.shared();
+        if !is_open {
+            return Ok(if shared.is_recording() { Attempt::Lost } else { Attempt::NotRecording });
+        }
         shared.set_size(shape.width, shape.height);
         shared.reach(Stage::Presenting);
         if !shared.is_recording() {
-            return Ok(None);
+            return Ok(Attempt::NotRecording);
         }
         let Some(slot) = shared.free_slot() else {
-            shared.count_lost();
-            return Ok(None);
+            return Ok(Attempt::Lost);
         };
+        let runs = direct3d12::runs();
+        if let Some(refused) = self.refused.take()
+            && (refused.slot, refused.shape) == (slot, shape)
+            && match &self.copier {
+                Some(Copier::Direct3D12(_)) => refused.runs == runs,
+                _ => refused.at.elapsed() < SOON,
+            }
+        {
+            return Ok(Attempt::Copied(refused));
+        }
         let copied = match &mut self.copier {
-            Some(Copier::Direct3D11(copier)) => copier.copy(chain, slot, shape),
+            Some(Copier::Direct3D11(copier)) => copier.copy(chain, slot, shape).map(Some),
             Some(Copier::Direct3D12(copier)) => copier.copy(chain, slot, shape),
-            None => return Ok(None),
+            None => return Ok(Attempt::Lost),
         };
-        copied.map(Some).map_err(|_| Refusal::Direct3D)
+        let Some(copied) = copied.map_err(|_| Refusal::Direct3D)? else {
+            return Ok(Attempt::Lost);
+        };
+        Ok(Attempt::Copied(Copy { copied, slot, shape, runs, at: Instant::now() }))
     }
 
     fn open_copier(&mut self, chain: &IDXGISwapChain) -> Result<bool, Refusal> {
@@ -198,18 +266,37 @@ impl Recorder {
             if matches!(&self.copier, Some(Copier::Direct3D11(copier)) if copier.is_for(&device)) {
                 return Ok(true);
             }
-            self.copier = None;
+            self.close_copier();
             let copier = direct3d11::Copier::new(device, adapter, names)?;
             self.copier = Some(Copier::Direct3D11(copier));
             return Ok(true);
         }
         // SAFETY: the swap chain is live.
         let device = unsafe { chain.GetDevice::<ID3D12Device>() }.map_err(|_| Refusal::Direct3D)?;
-        if matches!(&self.copier, Some(Copier::Direct3D12(copier)) if copier.is_for(&device)) {
-            return Ok(true);
+        if let Some(Copier::Direct3D12(copier)) = &mut self.copier
+            && copier.is_for(&device)
+        {
+            if self.is_retry {
+                return Ok(copier.knows_queue());
+            }
+            match copier.check_queue() {
+                Usage::Same => return Ok(true),
+                Usage::Unknown => return Ok(false),
+                Usage::Other => {}
+            }
         }
         self.copier = None;
-        let Some(queue) = direct3d12::take_queue(&device) else { return Ok(false) };
+        self.refused = None;
+        if !direct3d12::is_watching() {
+            direct3d12::forget_queues();
+            direct3d12::watch_queues();
+            return Ok(false);
+        }
+        if self.is_retry {
+            return Ok(false);
+        }
+        let Some((queue, _)) = direct3d12::choose_queue(&device) else { return Ok(false) };
+        direct3d12::settle_on(&queue);
         let copier = direct3d12::Copier::new(device, queue, adapter, names)?;
         self.copier = Some(Copier::Direct3D12(copier));
         Ok(true)

@@ -1,10 +1,10 @@
 use anyhow::{bail, ensure};
-use rewind::game_check::{Outcome, fill_buffer, record, record_twice, refusal};
+use rewind::game_check::{Outcome, fill_buffer, record, record_often, record_twice, refusal};
 use rewind_core::frame_sequence::faults;
 
 const WARP: &str = "Basic Render";
 
-const EVERY_FRAME: [&str; 11] = [
+const EVERY_FRAME: [&str; 13] = [
     "--api 11 --fps 60",
     "--api 12 --fps 60",
     "--api 11 --fps 144",
@@ -16,6 +16,17 @@ const EVERY_FRAME: [&str; 11] = [
     "--api 11 --fps 60 --format bgra-srgb --blit --samples 4",
     "--api 11 --fps 144 --resize",
     "--api 12 --fps 144 --resize",
+    "--api 12 --fps 144 --second-queue",
+    "--api 12 --fps 144 --second-queue --resize",
+];
+
+const ACCOUNTED_FOR: [&str; 6] = [
+    "--api 11 --fps 0",
+    "--api 12 --fps 0",
+    "--api 11 --fps 0 --vsync --retry",
+    "--api 12 --fps 0 --vsync --retry",
+    "--api 11 --fps 60 --renew",
+    "--api 12 --fps 60 --renew",
 ];
 
 fn main() -> anyhow::Result<()> {
@@ -47,7 +58,10 @@ fn main() -> anyhow::Result<()> {
         }
     };
     if let Some(only) = only {
-        check(&only, record(&format!("{only}{extra}"), adapter).and_then(|o| describe(&o)));
+        check(
+            &only,
+            record(&format!("{only}{extra}"), adapter).and_then(|o| all_accounted_for(&o)),
+        );
         return if failures == 0 { Ok(()) } else { bail!("failed") };
     }
     if encode {
@@ -69,6 +83,12 @@ fn main() -> anyhow::Result<()> {
         check(&format!("{case} twice"), result);
     }
     for case in ["--api 11 --fps 0", "--api 12 --fps 0"] {
+        let options = format!("{case} --seconds 8{extra}");
+        let result =
+            record_often(&options, adapter).and_then(|outcome| all_accounted_for(&outcome));
+        check(&format!("{case} stopped often"), result);
+    }
+    for case in ACCOUNTED_FOR {
         let options = format!("{case} --seconds 4{extra}");
         check(case, record(&options, adapter).and_then(|outcome| all_accounted_for(&outcome)));
     }
@@ -94,9 +114,13 @@ fn every_frame(outcome: &Outcome) -> anyhow::Result<String> {
 }
 
 fn all_accounted_for(outcome: &Outcome) -> anyhow::Result<String> {
-    let numbers: Vec<u32> = outcome.seen.iter().filter_map(|frame| frame.number).collect();
-    ensure!(numbers.len() == outcome.seen.len(), "some frames can't be read");
-    ensure!(numbers.is_sorted_by(|a, b| a < b), "a frame came twice or out of order");
+    let mut numbers: Vec<u32> = Vec::new();
+    for (index, frame) in outcome.seen.iter().enumerate() {
+        let (number, before) = (frame.number, numbers.last().copied());
+        let place = format!("frame {} of {}", index + 1, outcome.seen.len());
+        ensure!(number > before, "{place} has number {number:?} after {before:?}");
+        numbers.extend(number);
+    }
     let first = numbers.first().copied().unwrap_or_default();
     let presented = u64::from(outcome.presented - first);
     let found = numbers.len() as u64 + outcome.lost;

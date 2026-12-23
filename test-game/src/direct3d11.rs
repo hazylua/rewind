@@ -83,9 +83,9 @@ impl crate::Renderer for Renderer {
         Ok(())
     }
 
-    fn present(&mut self, vsync: bool) -> Result<()> {
+    fn present(&mut self, vsync: bool, flags: DXGI_PRESENT) -> Result<()> {
         // SAFETY: the swap chain is live.
-        unsafe { self.chain.Present(vsync.into(), DXGI_PRESENT(0)).ok() }
+        unsafe { self.chain.Present(vsync.into(), flags).ok() }
     }
 
     fn resize(&mut self, width: u32, height: u32) -> Result<()> {

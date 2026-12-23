@@ -94,8 +94,12 @@ pub fn is_open(window: Window) -> bool {
 }
 
 pub fn is_showing(window: Window) -> bool {
+    is_open(window) && !is_minimised(window)
+}
+
+pub fn is_minimised(window: Window) -> bool {
     // SAFETY: any handle value may be passed, valid or not.
-    is_open(window) && !unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
+    unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
 }
 
 pub fn is_cloaked(window: Window) -> bool {

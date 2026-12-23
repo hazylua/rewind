@@ -23,8 +23,17 @@ impl SharedFence {
     }
 
     pub fn has_passed(&self, value: u64) -> bool {
+        self.completed() >= value
+    }
+
+    // Direct3D 12 sets the fences of a removed device to the highest number.
+    pub fn is_gone(&self) -> bool {
+        self.completed() == u64::MAX
+    }
+
+    fn completed(&self) -> u64 {
         // SAFETY: the fence is live.
-        unsafe { self.0.GetCompletedValue() >= value }
+        unsafe { self.0.GetCompletedValue() }
     }
 
     pub fn signal_at(&self, value: u64, event: HANDLE) -> Result<(), Error> {
