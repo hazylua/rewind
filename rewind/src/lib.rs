@@ -8,6 +8,7 @@ pub mod command_line;
 pub mod config;
 pub mod encode;
 mod ffi;
+mod folders;
 pub mod frame_check;
 pub mod game_check;
 pub mod hotkeys;

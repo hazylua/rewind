@@ -64,7 +64,7 @@ $version = ($metadata.packages | Where-Object { $_.name -eq 'rewind' -and -not $
 Invoke-Cargo build --locked --release -p rewind -p game-hook
 
 $output = 'target\package'
-$name = "rewind-$version-windows-x64"
+$name = "rewind-$version-portable"
 $folder = "$output\$name"
 if (Test-Path $output) { Remove-Item $output -Recurse -Force }
 New-Item -ItemType Directory "$folder\licenses" | Out-Null
@@ -84,11 +84,12 @@ Copy-Item 'self-egui\fonts\lilex\OFL.txt' "$folder\licenses\Lilex-OFL.txt"
 $licenses = Get-CrateLicenses $metadata
 [IO.File]::WriteAllLines("$PWD\$folder\licenses\Rust-crates.txt", [string[]]$licenses)
 
-Compress-Archive $folder "$output\$name.zip"
-Write-Hash "$output\$name.zip"
-
 if ($Installer) {
     & $compiler /Qp "/DVersion=$version" "/DSource=$PWD\$folder" 'tools\installer\rewind.iss'
     if ($LASTEXITCODE -ne 0) { throw 'Inno Setup failed' }
-    Write-Hash "$output\rewind-$version-setup.exe"
+    Write-Hash "$output\rewind-$version-installer.exe"
 }
+
+Copy-Item 'tools\portable.txt' $folder
+Compress-Archive $folder "$output\$name.zip"
+Write-Hash "$output\$name.zip"

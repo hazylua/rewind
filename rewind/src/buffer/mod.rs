@@ -24,6 +24,7 @@ use rewind_core::time::Ticks;
 use crate::capture::{self, CaptureCounters, Wanted};
 use crate::encode::VideoFormat;
 use crate::ffi::d3d::Gpu;
+use crate::folders;
 use crate::hotkeys::{self, Hotkey};
 use crate::messages::message;
 use clip::Encoding;
@@ -241,9 +242,7 @@ pub fn buffer_folder(settings: &Settings) -> anyhow::Result<PathBuf> {
     if let Some(folder) = &settings.buffer_folder {
         return Ok(folder.clone());
     }
-    let local = env::var_os("LOCALAPPDATA")
-        .with_context(|| message!("app.missingVariable", name = "LOCALAPPDATA"))?;
-    Ok(PathBuf::from(local).join("rewind").join("buffer"))
+    Ok(folders::data()?.join("buffer"))
 }
 
 pub fn clips_folder(settings: &Settings) -> anyhow::Result<PathBuf> {

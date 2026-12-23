@@ -33,6 +33,7 @@ use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, SharedFence, Texture};
 use super::wgc::{OnFrame, is_minimised, is_open, now, ticks};
+use crate::folders;
 use crate::messages::message;
 
 const HOOK_FILE: &str = "rewind_game_hook.dll";
@@ -472,9 +473,7 @@ fn is_32_bit(process: &OwnedHandle) -> windows::core::Result<bool> {
 fn copy_of_hook() -> Result<PathBuf, Refusal> {
     let source = env::current_exe()?.with_file_name(HOOK_FILE);
     let bytes = fs::read(&source).map_err(|_| Refusal::FileMissing(source))?;
-    let local =
-        env::var_os("LOCALAPPDATA").ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
-    let folder = PathBuf::from(local).join("rewind").join("hook");
+    let folder = folders::data().map_err(io::Error::other)?.join("hook");
     Ok(copy_into(&folder, &bytes)?)
 }
 
