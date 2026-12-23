@@ -582,3 +582,26 @@ the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 
   that they can't disagree about its layout.
 - **The code is written from Microsoft's documentation.** OBS and HesteClips do the same
   under the GPL, so nothing is taken from them.
+
+Measured on the Radeon RX 7700 XT with a 144 Hz monitor and `test-game` at 1080p. Each
+recording went through the encoder and was read back with `check_frames`. The load is
+`test-game --load`:
+
+| Frames missing from about 7 s | Window | Game |
+|---|---|---|
+| 144 fps, Direct3D 11 and 12 | 168 and 167 of about 1,008 | 0 and 0 |
+| 300 fps | 1,194 and 1,259 of about 2,100 | 0 and 0 |
+| 60 fps beside the load | 152 and 178 of about 420 | 0 and 0 |
+| 144 fps beside the load | 639 and 636 of about 1,008 | 0 and 0 |
+| 300 fps beside the load | 1,631 and 1,704 of about 2,100 | 0 and 0 |
+
+| Time in Present at 144 fps | Without | With game capture |
+|---|---|---|
+| Direct3D 11, median and 99th percentile | 106 and 190 µs | 143 and 303 µs |
+| Direct3D 12, median and 99th percentile | 42 and 162 µs | 74 and 294 µs |
+
+- **Three minutes at 300 fps lost none of 54,004 frames**, and three at 144 none of
+  25,921. rewind used 3 to 8% of one core and stayed below 200 MB.
+- **Without a frame limit the encoder can't keep up.** At 1,400 to 2,500 fps, 41 to 72% of
+  the frames were lost and counted. The game itself ran at 1,420 instead of 1,880 fps
+  with Direct3D 11, and at 1,530 instead of 2,050 with Direct3D 12.

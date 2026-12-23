@@ -6,6 +6,7 @@ use anyhow::{Context, bail, ensure};
 use crossbeam_channel::{Receiver, bounded, never};
 use rewind::buffer::{self, BufferView, Controls, Earlier, Segments};
 use rewind::capture::Wanted;
+use rewind::game_check::game_settings;
 use rewind::logging;
 use rewind::review::{Command, Picture, Review, Screen};
 use rewind_core::frame_pattern;
@@ -25,15 +26,18 @@ fn main() -> anyhow::Result<()> {
     let _log_guard = logging::start()?;
     let mut options = env::args().skip(1);
     let seconds = options.next().map_or(Ok(60), |seconds| seconds.parse());
-    let seconds = seconds.context("usage: check_stepping [seconds]")?;
+    let seconds = seconds.context("usage: check_stepping [seconds] [title for game capture]")?;
+    let game = options.next();
 
     let folder = env::temp_dir().join(format!("rewind-check-stepping-{}", std::process::id()));
-    let settings = Settings { buffer_folder: Some(folder.clone()), ..Settings::default() };
+    let settings = if game.is_some() { game_settings() } else { Settings::default() };
+    let settings = Settings { buffer_folder: Some(folder.clone()), ..settings };
+    let title = game.unwrap_or_else(|| "framecounter".to_owned());
     let view = Arc::new(BufferView::new(|| {}));
-    println!("Recording framecounter for {seconds} s");
+    println!("Recording {title} for {seconds} s");
     let duration = Some(Duration::from_secs(seconds));
     let controls = Controls { stop: never(), changes: never() };
-    let wanted = Wanted::Title("framecounter".to_owned());
+    let wanted = Wanted::Title(title);
     let report = buffer::run(&settings, &wanted, Earlier::Delete, duration, &controls, &view)?;
     ensure!(report.lost == 0, "{} frames were lost while recording", report.lost);
 
