@@ -29,7 +29,8 @@ impl SharedFence {
 
     pub fn signal_at(&self, value: u64, event: HANDLE) -> Result<(), Error> {
         // SAFETY: the fence is live, and the caller's event is open.
-        Ok(unsafe { self.0.SetEventOnCompletion(value, event)? })
+        unsafe { self.0.SetEventOnCompletion(value, event)? };
+        Ok(())
     }
 }
 

@@ -1,5 +1,5 @@
 use anyhow::{bail, ensure};
-use rewind::game_check::{Outcome, record, record_twice, refusal};
+use rewind::game_check::{Outcome, fill_buffer, record, record_twice, refusal};
 use rewind_core::frame_sequence::faults;
 
 const WARP: &str = "Basic Render";
@@ -9,8 +9,8 @@ const EVERY_FRAME: [&str; 11] = [
     "--api 12 --fps 60",
     "--api 11 --fps 144",
     "--api 12 --fps 144",
-    "--api 11 --fps 300",
-    "--api 12 --fps 300",
+    "--api 11 --fps 300 --width 400 --height 240",
+    "--api 12 --fps 300 --width 400 --height 240",
     "--api 11 --fps 60 --format rgba",
     "--api 12 --fps 60 --format rgb10",
     "--api 11 --fps 60 --format bgra-srgb --blit --samples 4",
@@ -21,11 +21,16 @@ const EVERY_FRAME: [&str; 11] = [
 fn main() -> anyhow::Result<()> {
     let mut extra = String::new();
     let mut only = None;
+    let mut encode = false;
     let mut adapter = None;
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
         if argument == "--only" {
             only = arguments.next();
+            continue;
+        }
+        if argument == "--encode" {
+            encode = true;
             continue;
         }
         if argument == "--warp" {
@@ -44,6 +49,15 @@ fn main() -> anyhow::Result<()> {
     if let Some(only) = only {
         check(&only, record(&format!("{only}{extra}"), adapter).and_then(|o| describe(&o)));
         return if failures == 0 { Ok(()) } else { bail!("failed") };
+    }
+    if encode {
+        ffmpeg_next::init()?;
+        for case in ["--api 11 --fps 60", "--api 12 --fps 60"] {
+            let result = fill_buffer(&format!("{case} --seconds 12{extra}"), adapter);
+            check(&format!("{case} encoded"), result.map(|report| format!("{report:?}")));
+        }
+        ensure!(failures == 0, "{failures} checks failed");
+        return Ok(());
     }
     for case in EVERY_FRAME {
         let options = format!("{case} --seconds 4{extra}");
@@ -68,7 +82,8 @@ fn main() -> anyhow::Result<()> {
 fn every_frame(outcome: &Outcome) -> anyhow::Result<String> {
     let numbers: Vec<_> = outcome.seen.iter().map(|frame| frame.number).collect();
     let faults = faults(&numbers);
-    ensure!(faults.is_empty(), "{} lost, faults: {faults:?}", outcome.lost);
+    let some = &faults[..faults.len().min(4)];
+    ensure!(some.is_empty(), "{} lost, {} faults: {some:?}", outcome.lost, faults.len());
     let last = numbers.last().copied().flatten();
     ensure!(
         last == outcome.presented.checked_sub(1),

@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
-use rewind_core::settings::{InvalidSetting, Settings};
+use rewind_core::settings::{CaptureMethod, InvalidSetting, Settings};
 
 use crate::messages::message;
 
@@ -45,10 +45,14 @@ pub fn load(path: &Path) -> Result<Settings, ConfigError> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Settings::default()),
         Err(source) => return Err(ConfigError::Unreadable { path, source }),
     };
-    let settings: Settings = match toml::from_str(&text) {
+    let mut settings: Settings = match toml::from_str(&text) {
         Ok(settings) => settings,
         Err(source) => return Err(ConfigError::Malformed { path, source: Box::new(source) }),
     };
+    if settings.needs_game_capture_accepted() {
+        tracing::warn!("game capture isn't accepted in the settings yet: using window capture");
+        settings.capture_method = CaptureMethod::Window;
+    }
     match settings.validate() {
         Ok(()) => Ok(settings),
         Err(problem) => Err(ConfigError::Invalid { path, problem }),
@@ -128,6 +132,14 @@ mod tests {
         }
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);
         fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn game_capture_needs_both_the_choice_and_the_accepted_warning() {
+        let chosen = load_text("chosen", "capture_method = \"game\"").unwrap();
+        assert_eq!(chosen.capture_method, CaptureMethod::Window);
+        let text = "capture_method = \"game\"\ngame_capture_accepted = true";
+        assert_eq!(load_text("accepted", text).unwrap().capture_method, CaptureMethod::Game);
     }
 
     #[test]

@@ -1,8 +1,8 @@
-use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::env;
+use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use rewind::frame_check::{RecordedFrame, read_frames};
+use rewind::frame_check::{RecordedFrame, files, read_frames};
 use rewind_core::frame_sequence::{Fault, faults};
 
 fn main() -> anyhow::Result<()> {
@@ -31,21 +31,6 @@ fn main() -> anyhow::Result<()> {
     }
     println!("No number is missing, unreadable or out of order.");
     Ok(())
-}
-
-fn files(path: &Path) -> io::Result<Vec<PathBuf>> {
-    if !path.is_dir() {
-        return Ok(vec![path.to_owned()]);
-    }
-    let mut segments = Vec::new();
-    for entry in fs::read_dir(path)? {
-        let file = entry?.path();
-        if file.extension().is_some_and(|extension| extension == "ts") {
-            segments.push(file);
-        }
-    }
-    segments.sort();
-    Ok(segments)
 }
 
 fn print_summary(frames: &[RecordedFrame]) {

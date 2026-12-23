@@ -61,7 +61,7 @@ if ($Installer) { $compiler = Find-InnoSetup }
 
 $metadata = Invoke-Cargo metadata --locked --format-version 1 --filter-platform x86_64-pc-windows-msvc | ConvertFrom-Json
 $version = ($metadata.packages | Where-Object { $_.name -eq 'rewind' -and -not $_.source }).version
-Invoke-Cargo build --locked --release -p rewind
+Invoke-Cargo build --locked --release -p rewind -p game-hook
 
 $output = 'target\package'
 $name = "rewind-$version-windows-x64"
@@ -70,7 +70,7 @@ if (Test-Path $output) { Remove-Item $output -Recurse -Force }
 New-Item -ItemType Directory "$folder\licenses" | Out-Null
 
 $libraries = 'avcodec-62', 'avformat-62', 'avutil-60', 'swresample-6', 'swscale-9'
-Copy-Item 'target\release\rewind.exe', 'target\release\rewindw.exe' $folder
+Copy-Item 'target\release\rewind.exe', 'target\release\rewindw.exe', 'target\release\rewind_game_hook.dll' $folder
 Copy-Item ($libraries | ForEach-Object { "third_party\ffmpeg\bin\$_.dll" }) $folder
 Copy-Item 'LICENSE' "$folder\LICENSE.txt"
 Copy-Item 'tools\download-readme.txt' "$folder\README.txt"

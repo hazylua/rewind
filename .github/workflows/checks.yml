@@ -62,6 +62,15 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
+      - name: Build the test tools
+        run: cargo build --locked --workspace
+
+      - name: Record every frame of a test game
+        run: target\debug\check_game_capture.exe --warp --hidden
+
+      - name: Encode every frame of a test game
+        run: target\debug\check_game_capture.exe --warp --encode
+
   installer:
     name: Pack and install
     runs-on: windows-2022

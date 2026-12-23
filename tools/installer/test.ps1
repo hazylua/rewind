@@ -43,7 +43,13 @@ Assert-That 'starts with Windows' ((Get-StartCommand) -eq $startCommand)
 & "$app\rewind.exe" list | Out-Null
 Assert-That 'the installed program runs' ($LASTEXITCODE -eq 0)
 
-# Update while rewind waits beside the clock
+# Update while rewind waits beside the clock and a game still has the old file loaded
+$loaded = "$data\hook\rewind-game-hook-0.0.1.dll"
+New-Item -ItemType Directory (Split-Path $loaded) -Force | Out-Null
+Copy-Item "$app\rewind_game_hook.dll" $loaded
+$game = Start-Process powershell -PassThru -WindowStyle Hidden "-NoProfile -Command `"Add-Type -Name K -Namespace N -MemberDefinition '[DllImport(\`"kernel32\`", CharSet=CharSet.Unicode)] public static extern IntPtr LoadLibraryW(string path);'; [N.K]::LoadLibraryW('$loaded'); Start-Sleep 600`""
+Start-Sleep 5
+Assert-That 'the old file is loaded' (@($game.Modules | Where-Object FileName -eq $loaded).Count -eq 1)
 New-Item -ItemType Directory "$data\buffer", (Split-Path $settings) -Force | Out-Null
 [IO.File]::WriteAllText("$data\last-program.txt", "no-such-game.exe`nNo such game")
 Start-Process "$app\rewindw.exe" '--background'
@@ -51,6 +57,9 @@ Start-Sleep 5
 Assert-That 'rewind waits' ((Get-Running) -eq 1)
 Assert-That 'updates' ((Invoke-Setup) -eq 0)
 Assert-That 'ended the running rewind' ((Get-Running) -eq 0)
+Assert-That 'left the file that the game has loaded' (Test-Path $loaded)
+Stop-Process $game
+$game.WaitForExit()
 Assert-That 'kept the start with Windows and the shortcut' (((Get-StartCommand) -eq $startCommand) -and (Test-Path $desktop))
 
 $terminal = [IO.File]::Open("$app\rewind.exe", 'Open', 'Read', 'Read')
@@ -65,6 +74,7 @@ $clip = "$data\buffer\a clip.mp4"
 foreach ($file in $ours + $clip) { Set-Content -LiteralPath $file 'x' }
 Assert-That 'uninstalls' ((Invoke-Uninstall) -eq 0)
 Assert-That 'removed the program' (-not (Test-Path $app))
+Assert-That 'removed the file for games' (-not (Test-Path "$data\hook"))
 Assert-That 'removed the shortcuts' (-not (Test-Path $startMenu) -and -not (Test-Path $desktop))
 Assert-That 'no longer starts with Windows' (-not (Get-StartCommand))
 Assert-That 'kept the buffer and the settings' (@($ours + $clip | Where-Object { -not (Test-Path $_) }).Count -eq 0)

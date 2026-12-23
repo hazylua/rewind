@@ -327,44 +327,51 @@ struct Reader {
 impl Reader {
     fn run(&mut self) -> Result<(), Refusal> {
         self.link.shared().start_recording();
-        loop {
-            while let Some((slot, frame)) = self.link.shared().next_frame() {
-                if !self.read(slot, frame)? {
-                    return Ok(());
-                }
-                self.link.shared().release_frame();
-            }
-            self.report_lost();
+        let mut woken = Woken::ToLook;
+        while woken == Woken::ToLook {
+            self.read_all()?;
             self.link.check()?;
-            if self.wait_for(&self.link.event, WAKE_MILLISECONDS) == Woken::ByEnd {
-                tracing::info!(slowest_hook_ticks = self.slowest, "the game capture ended");
-                return Ok(());
-            }
+            woken = self.wait_for(&self.link.event);
         }
+        if woken == Woken::ByGameEnd {
+            self.read_all()?;
+        }
+        tracing::info!(slowest_hook_ticks = self.slowest, "the game capture ended");
+        Ok(())
     }
 
-    fn read(&mut self, slot: usize, frame: Frame) -> Result<bool, Refusal> {
+    fn read_all(&mut self) -> Result<(), Refusal> {
+        while let Some((slot, frame)) = self.link.shared().next_frame() {
+            self.read(slot, frame)?;
+            self.link.shared().release_frame();
+        }
+        self.report_lost();
+        Ok(())
+    }
+
+    fn read(&mut self, slot: usize, frame: Frame) -> Result<(), Refusal> {
         self.slowest = self.slowest.max(frame.hook_ticks);
         if let Err(error) = self.open(slot, frame) {
             tracing::warn!(%error, "a frame is gone: the game has replaced its texture");
             (self.on_lost)(1);
-            return Ok(true);
+            return Ok(());
         }
         let (Some((_, texture)), Some((_, fence))) = (&self.textures[slot], &self.fence) else {
-            return Ok(true);
+            return Ok(());
         };
         if !fence.has_passed(frame.fence_value) {
             fence.signal_at(frame.fence_value, raw(&self.copied))?;
             while !fence.has_passed(frame.fence_value) {
-                if self.wait_for(&self.copied, WAKE_MILLISECONDS) == Woken::ByEnd {
-                    return Ok(false);
+                if self.wait_for(&self.copied) != Woken::ToLook {
+                    (self.on_lost)(1);
+                    return Ok(());
                 }
             }
         }
         if is_showing(self.link.window) {
             (self.on_frame)(texture, ticks(frame.presented_at as i64)?)?;
         }
-        Ok(true)
+        Ok(())
     }
 
     fn open(&mut self, slot: usize, frame: Frame) -> Result<(), d3d::Error> {
@@ -389,18 +396,22 @@ impl Reader {
         }
     }
 
-    fn wait_for(&self, event: &OwnedHandle, milliseconds: u32) -> Woken {
+    fn wait_for(&self, event: &OwnedHandle) -> Woken {
         let handles = [raw(&self.stop), raw(&self.link.game), raw(event)];
         // SAFETY: all three handles are open.
-        let woken = unsafe { WaitForMultipleObjects(&handles, false, milliseconds) };
-        let is_end = woken == WAIT_OBJECT_0 || woken.0 == WAIT_OBJECT_0.0 + 1;
-        if is_end { Woken::ByEnd } else { Woken::ToLook }
+        let woken = unsafe { WaitForMultipleObjects(&handles, false, WAKE_MILLISECONDS) };
+        match woken.0.wrapping_sub(WAIT_OBJECT_0.0) {
+            0 => Woken::ByStop,
+            1 => Woken::ByGameEnd,
+            _ => Woken::ToLook,
+        }
     }
 }
 
 #[derive(PartialEq, Eq)]
 enum Woken {
-    ByEnd,
+    ByStop,
+    ByGameEnd,
     ToLook,
 }
 

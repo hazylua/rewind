@@ -133,6 +133,10 @@ impl Settings {
         out_of_range.chain(empty).collect()
     }
 
+    pub fn needs_game_capture_accepted(&self) -> bool {
+        self.capture_method == CaptureMethod::Game && !self.game_capture_accepted
+    }
+
     pub fn loads_into_games(&self) -> bool {
         self.capture_method == CaptureMethod::Game && self.game_capture_accepted
     }
@@ -310,7 +314,10 @@ mod tests {
         let chosen = Settings { capture_method: CaptureMethod::Game, ..Settings::default() };
         assert!(!Settings::default().loads_into_games());
         assert!(!chosen.loads_into_games());
-        assert!(Settings { game_capture_accepted: true, ..chosen }.loads_into_games());
+        assert!(chosen.needs_game_capture_accepted());
+        let accepted = Settings { game_capture_accepted: true, ..chosen };
+        assert!(accepted.loads_into_games());
+        assert!(!accepted.needs_game_capture_accepted());
     }
 
     #[test]

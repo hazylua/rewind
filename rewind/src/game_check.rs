@@ -3,23 +3,29 @@ use std::process::{Child, ChildStdout, Command, Stdio};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
-use std::{env, thread};
+use std::{env, fs, thread};
 
 use anyhow::{Context, bail, ensure};
+use crossbeam_channel::never;
 use rewind_core::frame_pattern;
+use rewind_core::frame_sequence::{Fault, faults};
 use rewind_core::placement::{Size, encoded_size, place};
 use rewind_core::settings::{CaptureMethod, OutputScale, Settings};
 use rewind_core::time::Ticks;
 use windows_capture::monitor::Monitor;
 use windows_capture::window::Window;
 
-use crate::capture::{self, CaptureCounters, Method, Received};
+use crate::buffer::{self, BufferView, Controls, Earlier};
+use crate::capture::{self, CaptureCounters, Method, Received, Wanted};
 use crate::ffi::d3d::{Gpu, Nv12Converter, Nv12Planes, Nv12Readback};
+use crate::frame_check::{files, read_frames};
 
 const PATIENCE: Duration = Duration::from_secs(10);
 const QUIET: Duration = Duration::from_millis(500);
 const BLUE: [u8; 3] = [79, 178, 102];
 const TOLERANCE: u8 = 3;
+
+const RECORDED: Duration = Duration::from_secs(6);
 
 pub struct Seen {
     pub number: Option<u32>,
@@ -42,10 +48,15 @@ pub struct TestGame {
 }
 
 impl TestGame {
-    pub fn start(options: &str) -> anyhow::Result<Self> {
+    fn start(options: &str) -> anyhow::Result<Self> {
+        Self::start_with_title(options, "rewind test game")
+    }
+
+    fn start_with_title(options: &str, title: &str) -> anyhow::Result<Self> {
         let program = env::current_exe()?.with_file_name("test-game.exe");
         let mut child = Command::new(&program)
             .args(options.split_whitespace())
+            .args(["--title", title])
             .stdout(Stdio::piped())
             .spawn()
             .with_context(|| format!("can't start {}", program.display()))?;
@@ -97,6 +108,39 @@ pub fn record_twice(options: &str, adapter: Option<&str>) -> anyhow::Result<Outc
     thread::sleep(QUIET);
     let seen = watch(&game, adapter, None)?;
     finish(game, seen)
+}
+
+pub fn fill_buffer(options: &str, adapter: Option<&str>) -> anyhow::Result<buffer::Report> {
+    let folder = env::temp_dir().join(format!("rewind-game-check-{}", std::process::id()));
+    let title = format!("test game of {}", std::process::id());
+    let game = TestGame::start_with_title(options, &title)?;
+    let settings = Settings {
+        buffer_folder: Some(folder.clone()),
+        save_hotkey: "Ctrl+Alt+Shift+F11".to_owned(),
+        capture_adapter: adapter.map(str::to_owned),
+        audio: false,
+        ..game_settings()
+    };
+    let view = Arc::new(BufferView::new(|| {}));
+    let controls = Controls { stop: never(), changes: never() };
+    let wanted = Wanted::Title(title);
+    let report =
+        buffer::run(&settings, &wanted, Earlier::Delete, Some(RECORDED), &controls, &view)?;
+    game.finish()?;
+    let problems = view.status().problems;
+    let mut numbers = Vec::new();
+    for file in files(&folder)? {
+        numbers.extend(read_frames(&file)?.into_iter().map(|frame| frame.number));
+    }
+    fs::remove_dir_all(&folder)?;
+    let gaps: Vec<_> =
+        faults(&numbers).into_iter().filter(|fault| !matches!(fault, Fault::Repeated(_))).collect();
+    let first = &gaps[..gaps.len().min(4)];
+    ensure!(first.is_empty(), "{} faults: {first:?}, {report:?}", gaps.len());
+    ensure!(!numbers.is_empty(), "nothing was recorded: {report:?}");
+    let explained = problems.iter().find(|problem| problem.contains("Game capture"));
+    ensure!(explained.is_none(), "{explained:?}");
+    Ok(report)
 }
 
 fn finish(game: TestGame, (seen, lost): (Vec<Seen>, u64)) -> anyhow::Result<Outcome> {
