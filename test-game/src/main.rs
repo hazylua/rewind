@@ -28,7 +28,7 @@ use overlay::{Objects, Overlay, STYLES};
 use window::Window;
 
 const SECOND_WINDOW_STARTS: u32 = 10_000;
-const SIZES: [(u32, u32); 4] = [(800, 450), (640, 360), (960, 540), (720, 480)];
+const SIZES_IN_PERCENT: [u32; 4] = [100, 80, 120, 90];
 
 trait Renderer {
     fn draw(&mut self, number: u32) -> Result<()>;
@@ -80,8 +80,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     while start.elapsed() < options.duration && window.handle_messages() && number < MAX_NUMBER {
         if options.resize && resized.elapsed() > Duration::from_millis(200) {
             resized = Instant::now();
-            size = (size + 1) % SIZES.len();
-            let (width, height) = SIZES[size];
+            size = (size + 1) % SIZES_IN_PERCENT.len();
+            let scaled = |length: u32| (length * SIZES_IN_PERCENT[size] / 100).next_multiple_of(2);
+            let (width, height) = (scaled(options.size.0), scaled(options.size.1));
             let (outer_width, outer_height) = with_border((width, height), &options);
             window.resize(outer_width, outer_height)?;
             renderer.resize(width, height)?;

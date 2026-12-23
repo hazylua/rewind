@@ -66,10 +66,10 @@ jobs:
         run: cargo build --locked --workspace
 
       - name: Record every frame of a test game
-        run: target\debug\check_game_capture.exe --warp --hidden
+        run: target\debug\check_game_capture.exe --warp --hidden --width 400 --height 240
 
       - name: Record a test game that has an overlay
-        run: target\debug\check_game_capture.exe --warp --hidden --overlays
+        run: target\debug\check_game_capture.exe --warp --hidden --overlays --width 400 --height 240
 
       - name: Encode every frame of a test game
         run: target\debug\check_game_capture.exe --warp --encode
