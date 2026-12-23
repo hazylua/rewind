@@ -2,8 +2,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::core::{HSTRING, Result, w};
 
-// Windows only captures windows that have a taskbar button.
-const EXTENDED_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0 | WS_EX_APPWINDOW.0);
+const CAPTURABLE_STYLE: WINDOW_EX_STYLE = WINDOW_EX_STYLE(WS_EX_NOACTIVATE.0 | WS_EX_APPWINDOW.0);
 const STYLE: WINDOW_STYLE = WINDOW_STYLE(WS_CAPTION.0 | WS_SYSMENU.0 | WS_MINIMIZEBOX.0);
 
 pub struct Window(pub HWND);
@@ -19,7 +18,7 @@ impl Window {
         let window = unsafe {
             RegisterClassW(&class);
             CreateWindowExW(
-                EXTENDED_STYLE,
+                CAPTURABLE_STYLE,
                 class.lpszClassName,
                 &HSTRING::from(title),
                 STYLE,
@@ -50,7 +49,7 @@ impl Window {
         let mut outer = RECT { left: 0, top: 0, right: width as i32, bottom: height as i32 };
         // SAFETY: the pointer refers to a live local, and the window is open.
         unsafe {
-            AdjustWindowRectEx(&mut outer, STYLE, false, EXTENDED_STYLE)?;
+            AdjustWindowRectEx(&mut outer, STYLE, false, CAPTURABLE_STYLE)?;
             let (width, height) = (outer.right - outer.left, outer.bottom - outer.top);
             let flags = SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE;
             SetWindowPos(self.0, None, 0, 0, width, height, flags)

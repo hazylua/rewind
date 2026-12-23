@@ -166,7 +166,7 @@ impl Detour {
         unsafe {
             let patch = Patch::prepare(target, ours)?;
             self.next.store(patch.next(), Ordering::Release);
-            self.clean.store(patch.clean(), Ordering::Release);
+            self.clean.store(patch.as_in_file(), Ordering::Release);
             patch.apply()?;
             placed.patch = Some(patch);
         }

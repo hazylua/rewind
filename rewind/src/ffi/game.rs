@@ -379,8 +379,9 @@ impl Reader {
                 }
             }
         }
-        // As a game's process ends, Windows can finish its fences without its copies.
-        if fence.is_gone() || !is_open(self.link.window) {
+        let may_be_signalled_without_its_copy =
+            fence.is_of_removed_device() || !is_open(self.link.window);
+        if may_be_signalled_without_its_copy {
             (self.on_lost)(1);
             return Ok(Woken::ToLook);
         }

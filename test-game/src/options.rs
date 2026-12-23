@@ -46,7 +46,7 @@ pub struct Options {
 impl Options {
     pub fn from_arguments(mut arguments: impl Iterator<Item = String>) -> Result<Self, String> {
         let mut options = Self {
-            title: "rewind test game".to_owned(),
+            title: "rewind-test-game".to_owned(),
             api: Api::Direct3D11,
             frame_time: Some(Duration::from_secs(1) / 60),
             duration: Duration::from_secs(10),
@@ -74,7 +74,7 @@ impl Options {
             overlay_until: None,
         };
         while let Some(name) = arguments.next() {
-            let mut value = || arguments.next().ok_or(format!("{name} needs a value"));
+            let mut value = || arguments.next().ok_or(format!("no value for {name}"));
             match name.as_str() {
                 "--title" => options.title = value()?,
                 "--api" => {

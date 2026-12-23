@@ -49,10 +49,7 @@ pub struct Patch {
 }
 
 impl Patch {
-    /// Prepares to send the calls of `target` to `ours`, and changes nothing yet.
-    ///
-    /// # Safety
-    /// `target` must be the first instruction of a function in a loaded file.
+    // SAFETY: `target` must be the first instruction of a function in a loaded file.
     pub unsafe fn prepare(target: *mut c_void, ours: *const c_void) -> Result<Self> {
         let image = Image::around(target)?;
         let target = target as usize;
@@ -103,13 +100,11 @@ impl Patch {
         self.target as *mut c_void
     }
 
-    /// Goes on as before the patch, through what other programs had put there.
     pub fn next(&self) -> *mut c_void {
         self.next as *mut c_void
     }
 
-    /// Runs the function as its file has it, whatever anyone has put at its start.
-    pub fn clean(&self) -> *mut c_void {
+    pub fn as_in_file(&self) -> *mut c_void {
         self.clean as *mut c_void
     }
 
@@ -127,30 +122,21 @@ impl Patch {
         }
     }
 
-    /// Puts the jump in place.
-    ///
-    /// # Safety
-    /// The function that `prepare` got as `ours` must have the signature of the target.
+    // SAFETY: the function that `prepare` got as `ours` must have the target's signature.
     pub unsafe fn apply(&self) -> Result<()> {
         // SAFETY: the new start leads to a function with the same signature.
         unsafe { replace_start(self.target(), self.before, self.after, &self.starts) }
     }
 
-    /// Takes the jump out again, unless another program has put its own over it.
-    ///
-    /// # Safety
-    /// What `next` leads to must still be loaded.
+    // SAFETY: what `next` leads to must still be loaded.
     pub unsafe fn undo(&self) -> Result<()> {
         // SAFETY: the old start is a whole one, and no thread waits inside a jump.
         unsafe { replace_start(self.target(), self.after, self.before, &[]) }
     }
 }
 
-/// Replaces the first eight bytes of a function at once, if they're still the expected.
-///
-/// # Safety
-/// The new bytes must be valid code for the function, `target` must be aligned to eight,
-/// and `starts` must name each instruction after the first that a thread could be at.
+// SAFETY: the new bytes must be valid code for the function, `target` must be aligned to
+// eight, and `starts` must name each instruction after the first that a thread could be at.
 pub unsafe fn replace_start(
     target: *mut c_void,
     expected: u64,

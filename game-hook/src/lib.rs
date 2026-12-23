@@ -22,12 +22,9 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use windows::core::{HSTRING, PCWSTR};
 
-/// Windows calls this in the game for each message that reaches the hooked thread.
-///
-/// # Safety
-/// Only Windows may call this, as a `WH_GETMESSAGE` hook procedure.
+// SAFETY: only Windows may call this, as a `WH_GETMESSAGE` hook procedure.
 #[unsafe(no_mangle)]
-pub unsafe extern "system" fn rewind_receive_message(
+unsafe extern "system" fn rewind_receive_message(
     code: i32,
     removed: WPARAM,
     message: LPARAM,

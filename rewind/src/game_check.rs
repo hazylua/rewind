@@ -50,7 +50,7 @@ pub struct TestGame {
 
 impl TestGame {
     fn start(options: &str) -> anyhow::Result<Self> {
-        Self::start_with_title(options, "rewind test game")
+        Self::start_with_title(options, "rewind-test-game")
     }
 
     fn start_with_title(options: &str, title: &str) -> anyhow::Result<Self> {
@@ -139,7 +139,7 @@ pub fn record_often(options: &str, adapter: Option<&str>) -> anyhow::Result<Outc
 
 pub fn fill_buffer(options: &str, adapter: Option<&str>) -> anyhow::Result<buffer::Report> {
     let folder = env::temp_dir().join(format!("rewind-game-check-{}", std::process::id()));
-    let title = format!("test game of {}", std::process::id());
+    let title = format!("rewind-test-game-{}", std::process::id());
     let game = TestGame::start_with_title(options, &title)?;
     let settings = Settings {
         buffer_folder: Some(folder.clone()),

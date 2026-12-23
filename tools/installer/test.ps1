@@ -43,7 +43,7 @@ Assert-That 'starts with Windows' ((Get-StartCommand) -eq $startCommand)
 & "$app\rewind.exe" list | Out-Null
 Assert-That 'the installed program runs' ($LASTEXITCODE -eq 0)
 
-# Update while rewind waits beside the clock and a game still has the old file loaded
+# Update while rewind waits beside the clock
 $loaded = "$data\hook\rewind-game-hook-0.0.1.dll"
 New-Item -ItemType Directory (Split-Path $loaded) -Force | Out-Null
 Copy-Item "$app\rewind_game_hook.dll" $loaded

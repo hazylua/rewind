@@ -70,7 +70,7 @@ pub fn is_watching() -> bool {
 
 pub fn watch_queues(chain: &IDXGISwapChain) {
     let is_inside = is_inside_another(chain);
-    let presented_from = is_inside.then(|| Callers::now().beyond_the_nearest());
+    let presented_from = is_inside.then(|| Callers::now().first_outside_the_calling_file());
     IS_INSIDE.store(is_inside, Ordering::Release);
     PRESENTED_FROM.store(presented_from.flatten().unwrap_or_default(), Ordering::Release);
     lock().clear();

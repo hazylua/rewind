@@ -4,7 +4,7 @@ use rewind::game_check::{
 };
 use rewind_core::frame_sequence::faults;
 
-const WARP: &str = "Basic Render";
+const WARP: &str = "basic render";
 
 const EVERY_FRAME: [&str; 16] = [
     "--api 11 --fps 60",
@@ -99,7 +99,7 @@ fn main() -> anyhow::Result<()> {
         ffmpeg_next::init()?;
         for case in ["--api 11 --fps 60", "--api 12 --fps 60"] {
             let result = fill_buffer(&format!("{case} --seconds 12{extra}"), adapter);
-            check(&format!("{case} encoded"), result.map(|report| format!("{report:?}")));
+            check(&format!("encoded: {case}"), result.map(|report| format!("{report:?}")));
         }
         ensure!(failures == 0, "{failures} checks failed");
         return Ok(());
@@ -124,10 +124,10 @@ fn main() -> anyhow::Result<()> {
                 let result = record(&format!("{case} --seconds 4{extra}"), adapter);
                 check(&case, result.and_then(|outcome| all_accounted_for(&outcome)));
             }
-            let case = format!("{api} --fps 144 --overlay follow");
+            let case = [api, "--fps 144 --overlay follow"].join(" ");
             let result = record_often(&format!("{case} --seconds 8{extra}"), adapter);
             let result = result.and_then(|outcome| all_accounted_for(&outcome));
-            check(&format!("{case} stopped often"), result);
+            check(&format!("stopped often: {case}"), result);
         }
         for case in
             ["--lose-device", "--lose-device --overlay follow", "--overlay table --second-queue"]
@@ -146,13 +146,13 @@ fn main() -> anyhow::Result<()> {
     for case in ["--api 11 --fps 60", "--api 12 --fps 60"] {
         let options = format!("{case} --seconds 6{extra}");
         let result = record_twice(&options, adapter).and_then(|outcome| every_frame(&outcome));
-        check(&format!("{case} twice"), result);
+        check(&format!("recorded twice: {case}"), result);
     }
     for case in ["--api 11 --fps 0", "--api 12 --fps 0"] {
         let options = format!("{case} --seconds 8{extra}");
         let result =
             record_often(&options, adapter).and_then(|outcome| all_accounted_for(&outcome));
-        check(&format!("{case} stopped often"), result);
+        check(&format!("stopped often: {case}"), result);
     }
     for case in ACCOUNTED_FOR {
         let options = format!("{case} --seconds 4{extra}");

@@ -28,8 +28,7 @@ impl Callers {
         self.addresses[..self.count].iter().any(|caller| *caller as usize == address)
     }
 
-    /// The first caller outside this file and outside the file that called it.
-    pub fn beyond_the_nearest(&self) -> Option<usize> {
+    pub fn first_outside_the_calling_file(&self) -> Option<usize> {
         let own = module_of(Self::now as fn() -> Self as *const c_void);
         let modules =
             self.addresses[..self.count].iter().map(|caller| (*caller, module_of(*caller)));

@@ -15,6 +15,8 @@ pub fn open_texture(gpu: &Gpu, name: &str) -> Result<Texture, Error> {
     Ok(Texture { raw, size })
 }
 
+const VALUE_AFTER_DEVICE_REMOVAL: u64 = u64::MAX;
+
 pub struct SharedFence(ID3D12Fence);
 
 impl SharedFence {
@@ -26,9 +28,8 @@ impl SharedFence {
         self.completed() >= value
     }
 
-    // Direct3D 12 sets the fences of a removed device to the highest number.
-    pub fn is_gone(&self) -> bool {
-        self.completed() == u64::MAX
+    pub fn is_of_removed_device(&self) -> bool {
+        self.completed() == VALUE_AFTER_DEVICE_REMOVAL
     }
 
     fn completed(&self) -> u64 {

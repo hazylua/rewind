@@ -180,12 +180,9 @@ fn draw(chain: *mut c_void) {
     }
 }
 
-/// Hooks the functions of the swap chain and, if there is one, of the queue.
-///
-/// # Safety
-/// Both must be live objects of their kinds, except that the queue may be null.
+// SAFETY: both must be live objects of their kinds, except that the queue may be null.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn overlay_start(style: u32, chain: *mut c_void, queue: *mut c_void) -> bool {
+unsafe extern "C" fn overlay_start(style: u32, chain: *mut c_void, queue: *mut c_void) -> bool {
     let Some(style) = Style::from_number(style) else { return false };
     // SAFETY: the caller passes live objects.
     let is_hooked = unsafe {
