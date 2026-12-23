@@ -148,7 +148,7 @@ impl SegmentEncoder {
 
     pub fn encoder(&self) -> EncoderInUse {
         let name = self.video.kind.ffmpeg_name(self.settings.codec);
-        EncoderInUse { kind: self.video.kind, hand_off: self.video.hand_off, name }
+        EncoderInUse { kind: self.video.kind, name }
     }
 
     pub fn stream_formats(&self) -> StreamFormats {
