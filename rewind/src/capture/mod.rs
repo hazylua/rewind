@@ -12,7 +12,9 @@ pub use crate::ffi::wgc::{
     Capture, Error, handle_messages, is_cloaked, is_open, is_showing, now, visible_size,
 };
 pub use ring::{CaptureCounters, CapturedFrame, FrameReceiver, Received};
-pub use target::{Choice, Target, TargetError, Wanted, choices, find_window, list_windows};
+pub use target::{
+    Choice, Target, TargetError, Wanted, choices, find_window, list_windows, primary_refresh_rate,
+};
 
 use crate::ffi::d3d::{Gpu, Texture};
 

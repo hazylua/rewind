@@ -501,3 +501,38 @@ so it's now at most 120 there. A test for the exact cut found this.
   wizard only offers what isn't there, because the settings can turn the first one off.
 - **Uninstalling deletes data only after asking**, and only files with rewind's own
   names. A clips folder could be anywhere, also inside the buffer's.
+
+## Picture quality
+
+- **The bitrate limit follows the frame rate that is recorded**, with the same bits per
+  frame as at 60. It was always the limit for 60 frames per second, so on a 144 Hz
+  monitor each frame got less than half of that. In Path of Exile 2 at 1080p and high
+  quality every recording sat at the 30 Mbit/s limit, and the quantizer averaged 35 in
+  30 s of play and 31 in a shorter fight, where the quality setting asks for 20. The
+  limit at 144 Hz is now 72 Mbit/s. Easy scenes stay below it, since the quality setting
+  still says when to stop.
+- **A frame-rate cap reaches the encoder too.** It was told the monitor's rate, and
+  spent each frame's share of the limit as if none had been left out.
+- **H.264 uses the High profile** with NVENC and AMF. FFmpeg's default is Main.
+- **The preview is decoded in exactly the size it's shown in**, and drawn on whole
+  pixels. It was up to 31 pixels too wide and high, and the graphics card scaled it a
+  second time. While the window is being resized the old picture is stretched, and a new
+  one is made once the size has stayed the same for 150 ms.
+- **swscale scales with its bicubic filter**, on four threads. It's sharper than the
+  bilinear one, and takes about as long per frame.
+
+Measured on the Radeon RX 7700 XT with a 144 Hz monitor and no game running. Detail is
+compared with the original frame scaled to the same size:
+
+| What | Before | After |
+|---|---|---|
+| 1080p at 144 fps for 20 s, bitrate | 30.0 Mbit/s | 64.6 Mbit/s |
+| Its average quantizer | 25.0 | 20.1 |
+| Frames lost | 0 of 2,880 | 0 of 2,879 |
+| A video player showing 62 to 84 fps, average quantizer | 35.4 and 36.6 | 29.2 and 28.9 |
+| Detail kept in the paused preview, default window | 45% | 85% |
+| CPU while the preview plays 1080p at 144 fps | 1.1 to 1.2 cores | about 1.5 cores |
+
+**A program that draws fewer frames than the monitor shows still gets less than the
+limit.** The encoder gives each frame a share for the monitor's rate, so at 62 to 84 fps
+the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 20.

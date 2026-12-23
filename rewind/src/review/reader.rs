@@ -142,7 +142,7 @@ impl Open {
     }
 }
 
-const SHRINK_THREADS: u32 = 4;
+const SCALE_THREADS: u32 = 4;
 
 #[derive(Default)]
 pub struct PictureMaker {
@@ -155,7 +155,8 @@ impl PictureMaker {
     pub fn make(&mut self, decoded: Decoded, room: Size) -> Result<Picture, ffmpeg_next::Error> {
         let Decoded { entry, frame, .. } = decoded;
         let size = fitted(size_of(&frame), room);
-        let rgba = fitting(&mut self.direct, &frame, size, Scaler::to_rgba)?.run(&frame)?;
+        let to_rgba = |from: &_, to| Scaler::to_rgba(from, to, SCALE_THREADS);
+        let rgba = fitting(&mut self.direct, &frame, size, to_rgba)?.run(&frame)?;
         let rgba = pixels(&rgba);
         Ok(Picture { size, rgba, at: entry.at, number: entry.number, asked: None })
     }
@@ -163,7 +164,7 @@ impl PictureMaker {
     pub fn shrink(&mut self, decoded: Decoded, room: Size) -> Result<Small, ffmpeg_next::Error> {
         let Decoded { entry, frame, .. } = decoded;
         let size = fitted(size_of(&frame), room);
-        let to_planes = |from: &_, to| Scaler::to_planes(from, to, SHRINK_THREADS);
+        let to_planes = |from: &_, to| Scaler::to_planes(from, to, SCALE_THREADS);
         let small = fitting(&mut self.shrinking, &frame, size, to_planes)?.run(&frame)?;
         Ok(Small { frame: small, at: entry.at, number: entry.number })
     }
@@ -171,7 +172,8 @@ impl PictureMaker {
     pub fn color(&mut self, small: &Small) -> Result<Picture, ffmpeg_next::Error> {
         let Small { frame, at, number } = small;
         let size = size_of(frame);
-        let rgba = fitting(&mut self.coloring, frame, size, Scaler::to_rgba)?.run(frame)?;
+        let to_rgba = |from: &_, to| Scaler::to_rgba(from, to, 1);
+        let rgba = fitting(&mut self.coloring, frame, size, to_rgba)?.run(frame)?;
         let rgba = pixels(&rgba);
         Ok(Picture { size, rgba, at: *at, number: *number, asked: None })
     }

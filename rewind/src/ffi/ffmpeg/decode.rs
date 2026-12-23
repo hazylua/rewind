@@ -82,8 +82,8 @@ impl Shape {
 unsafe impl Send for Scaler {}
 
 impl Scaler {
-    pub fn to_rgba(from: &frame::Video, to: Size) -> Result<Self, Error> {
-        let scaler = Self::new(from, Shape { format: format::Pixel::RGBA, size: to }, 1)?;
+    pub fn to_rgba(from: &frame::Video, to: Size, threads: u32) -> Result<Self, Error> {
+        let scaler = Self::new(from, Shape { format: format::Pixel::RGBA, size: to }, threads)?;
         // SAFETY: the context is live, and the coefficients are static tables.
         unsafe {
             let bt709 = sys::sws_getCoefficients(sys::SWS_CS_ITU709);
@@ -120,7 +120,7 @@ impl Scaler {
             let context = context.ok_or(Error::Other { errno: ffmpeg_next::error::ENOMEM })?;
             let scaler = Self { context, from, to };
             let fields = &mut *context.as_ptr();
-            fields.flags = sys::SwsFlags::SWS_BILINEAR as u32;
+            fields.flags = sys::SwsFlags::SWS_BICUBIC as u32;
             fields.threads = threads as i32;
             fields.src_w = length(from.size.width)?;
             fields.src_h = length(from.size.height)?;

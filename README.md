@@ -45,7 +45,7 @@ This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\b
 - **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
 - While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
 - Starting again goes on with the buffer that is there, also after a crash. The timeline shows a short gap in between, however long it was, and labels where each recording started with the date and time. If the last recording was of another program, or its format was different, its buffer is deleted. Saved clips stay.
-- The buffer takes at most twice its estimated size on disk: about 2.3 GB for five minutes of 1080p at high quality.
+- The buffer takes at most twice its estimated size on disk: about 2.3 GB for five minutes of 1080p at 60 frames per second and high quality, and 5.4 GB at 144.
 
 In the window:
 
@@ -57,7 +57,7 @@ In the window:
 - **Live** follows the newest frames, about two to four seconds behind the game.
 - **Clips** lists the MP4 files in the clips folder, also those from before. Choose one to play it and step through it with the same keys. A paused clip can be renamed, moved or deleted in Explorer while it's open.
 - What you are looking at, and 30 seconds on either side, isn't deleted until you move on, switch to the clips or minimise the window. If a part is marked, that part is kept instead.
-- Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one CPU core.
+- Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one and a half CPU cores.
 
 `--no-window` records without the window.
 
