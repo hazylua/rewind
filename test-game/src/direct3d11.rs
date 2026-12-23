@@ -1,4 +1,4 @@
-use windows::Win32::Foundation::HMODULE;
+use windows::Win32::Foundation::{E_NOTIMPL, HMODULE};
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
@@ -104,5 +104,9 @@ impl crate::Renderer for Renderer {
 
     fn objects(&self) -> Objects {
         Objects { chain: self.chain.as_raw(), queue: std::ptr::null_mut() }
+    }
+
+    fn lose_device(&self) -> Result<()> {
+        Err(E_NOTIMPL.into())
     }
 }

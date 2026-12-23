@@ -2,10 +2,12 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::transmute;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use windows::Win32::Foundation::{E_UNEXPECTED, HMODULE, HWND};
+use code_patch::{Image, Patch, Start};
+use game_link::Refusal;
+use windows::Win32::Foundation::{HMODULE, HWND};
 use windows::Win32::Graphics::Direct3D::{
     D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP, D3D_FEATURE_LEVEL_11_0,
 };
@@ -21,14 +23,14 @@ use windows::Win32::Graphics::Dxgi::Common::{
 use windows::Win32::Graphics::Dxgi::{
     DXGI_PRESENT, DXGI_PRESENT_PARAMETERS, DXGI_PRESENT_TEST, DXGI_SWAP_CHAIN_DESC1,
     DXGI_SWAP_EFFECT_FLIP_DISCARD, DXGI_USAGE_RENDER_TARGET_OUTPUT, IDXGIDevice, IDXGIFactory2,
-    IDXGISwapChain3,
+    IDXGISwapChain, IDXGISwapChain3,
 };
 use windows::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
-use windows::Win32::System::Memory::{PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualProtect};
+use windows::Win32::System::Threading::GetCurrentThreadStackLimits;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DestroyWindow, WINDOW_EX_STYLE, WS_POPUP,
 };
-use windows::core::{Error, HRESULT, IUnknown, Interface, PCSTR, PCWSTR, Result, s, w};
+use windows::core::{HRESULT, IUnknown, Interface, PCSTR, PCWSTR, Result, s, w};
 
 use crate::{direct3d12, guarded, recorder};
 
@@ -37,6 +39,10 @@ const RESIZE_BUFFERS_INDEX: usize = 13;
 const PRESENT1_INDEX: usize = 22;
 const RESIZE_BUFFERS1_INDEX: usize = 39;
 const EXECUTE_COMMAND_LISTS_INDEX: usize = 10;
+
+const LEAST_STACK: usize = 64 * 1024;
+const MOST_RESTORED: u32 = 3;
+const MOST_SILENT_CHECKS: u32 = 50;
 
 type Present = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
 type Present1 = unsafe extern "system" fn(
@@ -59,51 +65,58 @@ type ResizeBuffers1 = unsafe extern "system" fn(
 ) -> HRESULT;
 type ExecuteCommandLists = unsafe extern "system" fn(*mut c_void, u32, *const *mut c_void);
 
-static PRESENT: Detour = Detour::new();
-static PRESENT1: Detour = Detour::new();
-static RESIZE_BUFFERS: Detour = Detour::new();
-static RESIZE_BUFFERS1: Detour = Detour::new();
-static EXECUTE_COMMAND_LISTS: Detour = Detour::new();
+static PRESENT: Detour = Detour::new(1);
+static PRESENT1: Detour = Detour::new(2);
+static RESIZE_BUFFERS: Detour = Detour::new(4);
+static RESIZE_BUFFERS1: Detour = Detour::new(8);
+static EXECUTE_COMMAND_LISTS: Detour = Detour::new(16);
 
 static INSTALLING: Mutex<()> = Mutex::new(());
+static PRESENTS: AtomicU64 = AtomicU64::new(0);
 
 thread_local! {
-    static IS_INSIDE: Cell<bool> = const { Cell::new(false) };
+    static RUNNING: Cell<u32> = const { Cell::new(0) };
 }
 
-struct Inside;
-
-impl Inside {
-    fn enter() -> Option<Self> {
-        let was_inside = IS_INSIDE.try_with(|inside| inside.replace(true));
-        (was_inside == Ok(false)).then_some(Self)
-    }
+struct Call {
+    next: *mut c_void,
+    is_outermost: bool,
+    before: u32,
 }
 
-impl Drop for Inside {
+impl Drop for Call {
     fn drop(&mut self) {
-        let _thread_ends = IS_INSIDE.try_with(|inside| inside.set(false));
+        RUNNING.set(self.before);
     }
 }
 
 struct Detour {
-    place: AtomicPtr<*mut c_void>,
-    original: AtomicPtr<c_void>,
+    bit: u32,
     next: AtomicPtr<c_void>,
+    clean: AtomicPtr<c_void>,
+    patch: Mutex<Placed>,
+}
+
+#[derive(Default)]
+struct Placed {
+    patch: Option<Patch>,
+    restored: u32,
 }
 
 impl Detour {
-    const fn new() -> Self {
+    const fn new(bit: u32) -> Self {
         Self {
-            place: AtomicPtr::new(null_mut()),
-            original: AtomicPtr::new(null_mut()),
+            bit,
             next: AtomicPtr::new(null_mut()),
+            clean: AtomicPtr::new(null_mut()),
+            patch: Mutex::new(Placed { patch: None, restored: 0 }),
         }
     }
 
-    fn target(&self, inside: &Option<Inside>) -> *mut c_void {
-        let which = if inside.is_some() { &self.next } else { &self.original };
-        which.load(Ordering::Acquire)
+    fn enter(&self) -> Call {
+        let before = RUNNING.replace(RUNNING.get() | self.bit);
+        let which = if before & self.bit == 0 { &self.next } else { &self.clean };
+        Call { next: which.load(Ordering::Acquire), is_outermost: before == 0, before }
     }
 
     unsafe fn install<T: Interface>(
@@ -111,44 +124,74 @@ impl Detour {
         object: &T,
         index: usize,
         ours: *mut c_void,
-    ) -> Result<()> {
+    ) -> code_patch::Result<()> {
         // SAFETY: the caller says the live object's table has this many entries.
         let place = unsafe { (*object.as_raw().cast::<*mut *mut c_void>()).add(index) };
-        // SAFETY: the entry is a pointer in memory that stays while its module does.
-        let entry = unsafe { AtomicPtr::from_ptr(place) };
-        let current = entry.load(Ordering::Acquire);
-        if current == ours {
-            return Ok(());
+        let target = Image::around(place.cast())?.function_at(place.cast())?;
+        let mut placed = self.lock();
+        match &placed.patch {
+            Some(patch) if patch.target() == target => Ok(()),
+            Some(_) => Err(code_patch::Error::Changed),
+            // SAFETY: the target comes from this method's entry in the file's own table.
+            None => unsafe { self.put(&mut placed, target, ours) },
         }
-        let known = self.place.load(Ordering::Acquire);
-        if known.is_null() {
-            self.original.store(current, Ordering::Release);
-            self.place.store(place, Ordering::Release);
-        } else if known != place && current != self.original.load(Ordering::Acquire) {
-            return Err(E_UNEXPECTED.into());
-        }
-        self.next.store(current, Ordering::Release);
+    }
 
-        let mut before = PAGE_PROTECTION_FLAGS(0);
-        // SAFETY: only the protection of this one entry changes, and it's put back.
+    unsafe fn put(
+        &self,
+        placed: &mut Placed,
+        target: *mut c_void,
+        ours: *mut c_void,
+    ) -> code_patch::Result<()> {
+        // SAFETY: the caller vouches for the target and its signature.
         unsafe {
-            let bytes = size_of::<*mut c_void>();
-            VirtualProtect(place.cast(), bytes, PAGE_READWRITE, &mut before)?;
-            let swapped =
-                entry.compare_exchange(current, ours, Ordering::AcqRel, Ordering::Acquire);
-            VirtualProtect(place.cast(), bytes, before, &mut before)?;
-            swapped.map(|_| ()).map_err(|_| E_UNEXPECTED.into())
+            let patch = Patch::prepare(target, ours)?;
+            self.next.store(patch.next(), Ordering::Release);
+            self.clean.store(patch.clean(), Ordering::Release);
+            patch.apply()?;
+            placed.patch = Some(patch);
         }
+        Ok(())
+    }
+
+    fn keep(&self, ours: *mut c_void) -> code_patch::Result<bool> {
+        let mut placed = self.lock();
+        let Some(patch) = &placed.patch else { return Ok(true) };
+        match patch.start() {
+            Start::Ours => Ok(true),
+            Start::Foreign => Ok(false),
+            Start::AsInFile if placed.restored == MOST_RESTORED => Err(code_patch::Error::Changed),
+            Start::AsInFile => {
+                let target = patch.target();
+                placed.restored += 1;
+                // SAFETY: the target is the one that was patched before.
+                unsafe { self.put(&mut placed, target, ours) }.map(|()| true)
+            }
+        }
+    }
+
+    fn has_another_outside(&self, chain: &IDXGISwapChain, index: usize) -> bool {
+        // SAFETY: the live swap chain's table has this many entries.
+        let entry = unsafe { *(*chain.as_raw().cast::<*const *mut c_void>()).add(index) };
+        let placed = self.lock();
+        placed
+            .patch
+            .as_ref()
+            .is_some_and(|patch| patch.target() != entry || patch.start() != Start::Ours)
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Placed> {
+        self.patch.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
 unsafe extern "system" fn present(chain: *mut c_void, sync: u32, flags: DXGI_PRESENT) -> HRESULT {
-    let inside = Inside::enter();
-    // SAFETY: the pointer came from this method's entry in the table.
-    let next = unsafe { transmute::<*mut c_void, Present>(PRESENT.target(&inside)) };
+    let call = PRESENT.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, Present>(call.next) };
     // SAFETY: these are the game's own arguments.
-    let call = || unsafe { next(chain, sync, flags) };
-    record(&inside, chain, flags, call)
+    let go_on = || unsafe { next(chain, sync, flags) };
+    record(&call, chain, flags, go_on)
 }
 
 unsafe extern "system" fn present1(
@@ -157,21 +200,26 @@ unsafe extern "system" fn present1(
     flags: DXGI_PRESENT,
     parameters: *const DXGI_PRESENT_PARAMETERS,
 ) -> HRESULT {
-    let inside = Inside::enter();
-    // SAFETY: the pointer came from this method's entry in the table.
-    let next = unsafe { transmute::<*mut c_void, Present1>(PRESENT1.target(&inside)) };
+    let call = PRESENT1.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, Present1>(call.next) };
     // SAFETY: these are the game's own arguments.
-    let call = || unsafe { next(chain, sync, flags, parameters) };
-    record(&inside, chain, flags, call)
+    let go_on = || unsafe { next(chain, sync, flags, parameters) };
+    record(&call, chain, flags, go_on)
 }
 
 fn record(
-    inside: &Option<Inside>,
+    call: &Call,
     chain: *mut c_void,
     flags: DXGI_PRESENT,
     present: impl FnOnce() -> HRESULT,
 ) -> HRESULT {
-    if inside.is_none() || flags.contains(DXGI_PRESENT_TEST) {
+    if !call.is_outermost || flags.contains(DXGI_PRESENT_TEST) {
+        return present();
+    }
+    PRESENTS.fetch_add(1, Ordering::Relaxed);
+    if !has_room() {
+        guarded(recorder::pass_over);
         return present();
     }
     let copied = guarded(|| recorder::before_present(chain)).flatten();
@@ -190,10 +238,10 @@ unsafe extern "system" fn resize_buffers(
     format: DXGI_FORMAT,
     flags: u32,
 ) -> HRESULT {
-    let inside = Inside::enter();
-    // SAFETY: the pointer came from this method's entry in the table.
-    let next = unsafe { transmute::<*mut c_void, ResizeBuffers>(RESIZE_BUFFERS.target(&inside)) };
-    if inside.is_some() {
+    let call = RESIZE_BUFFERS.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, ResizeBuffers>(call.next) };
+    if call.is_outermost {
         guarded(|| recorder::before_resize(chain));
     }
     // SAFETY: these are the game's own arguments.
@@ -210,10 +258,10 @@ unsafe extern "system" fn resize_buffers1(
     nodes: *const u32,
     queues: *const *mut c_void,
 ) -> HRESULT {
-    let inside = Inside::enter();
-    // SAFETY: the pointer came from this method's entry in the table.
-    let next = unsafe { transmute::<*mut c_void, ResizeBuffers1>(RESIZE_BUFFERS1.target(&inside)) };
-    if inside.is_some() {
+    let call = RESIZE_BUFFERS1.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, ResizeBuffers1>(call.next) };
+    if call.is_outermost {
         guarded(|| recorder::before_new_queues(chain));
     }
     // SAFETY: these are the game's own arguments.
@@ -225,21 +273,60 @@ unsafe extern "system" fn execute_command_lists(
     count: u32,
     lists: *const *mut c_void,
 ) {
-    let inside = Inside::enter();
-    let target = EXECUTE_COMMAND_LISTS.target(&inside);
-    // SAFETY: the pointer came from this method's entry in the table.
-    let next = unsafe { transmute::<*mut c_void, ExecuteCommandLists>(target) };
-    if inside.is_some() {
+    let call = EXECUTE_COMMAND_LISTS.enter();
+    // SAFETY: the pointer leads to this method.
+    let next = unsafe { transmute::<*mut c_void, ExecuteCommandLists>(call.next) };
+    if call.is_outermost {
         guarded(|| direct3d12::note_queue(queue));
     }
     // SAFETY: these are the game's own arguments.
     unsafe { next(queue, count, lists) }
 }
 
+pub fn is_inside_another(chain: &IDXGISwapChain) -> bool {
+    PRESENT.has_another_outside(chain, PRESENT_INDEX)
+        || PRESENT1.has_another_outside(chain, PRESENT1_INDEX)
+}
+
+fn has_room() -> bool {
+    let (mut low, mut high) = (0, 0);
+    // SAFETY: both pointers refer to live locals.
+    unsafe { GetCurrentThreadStackLimits(&mut low, &mut high) };
+    (&raw const low as usize).saturating_sub(low) > LEAST_STACK
+}
+
+pub enum Error {
+    Patch(code_patch::Error),
+    Direct3D,
+}
+
+impl From<code_patch::Error> for Error {
+    fn from(error: code_patch::Error) -> Self {
+        Self::Patch(error)
+    }
+}
+
+impl From<windows::core::Error> for Error {
+    fn from(_: windows::core::Error) -> Self {
+        Self::Direct3D
+    }
+}
+
+impl From<Error> for Refusal {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Patch(_) => Self::OtherProgram,
+            Error::Direct3D => Self::Direct3D,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Installed {
     direct3d11: bool,
     direct3d12: bool,
+    presents: u64,
+    silent_checks: u32,
 }
 
 impl Installed {
@@ -247,7 +334,7 @@ impl Installed {
         self.direct3d11 || self.direct3d12
     }
 
-    pub fn install_missing(&mut self) -> Result<()> {
+    pub fn install_missing(&mut self) -> std::result::Result<(), Error> {
         let _alone = INSTALLING.lock().unwrap_or_else(PoisonError::into_inner);
         if !self.direct3d11 && is_loaded(w!("d3d11.dll")) && is_loaded(w!("dxgi.dll")) {
             install_on_swap_chain(&create_direct3d11_device()?.cast()?)?;
@@ -263,11 +350,39 @@ impl Installed {
             install_on_swap_chain(&queue.cast()?)?;
             self.direct3d12 = true;
         }
+        self.keep_in_place()
+    }
+
+    fn keep_in_place(&mut self) -> std::result::Result<(), Error> {
+        let mut are_first = true;
+        for (detour, _, ours) in on_swap_chain() {
+            are_first &= detour.keep(ours)?;
+        }
+        EXECUTE_COMMAND_LISTS.keep(execute_command_lists as ExecuteCommandLists as *mut c_void)?;
+        let presents = PRESENTS.load(Ordering::Relaxed);
+        if are_first || presents != self.presents {
+            self.silent_checks = 0;
+        } else {
+            self.silent_checks += 1;
+        }
+        self.presents = presents;
+        if self.silent_checks > MOST_SILENT_CHECKS {
+            return Err(code_patch::Error::Changed.into());
+        }
         Ok(())
     }
 }
 
-fn install_on_swap_chain(device: &IUnknown) -> Result<()> {
+fn on_swap_chain() -> [(&'static Detour, usize, *mut c_void); 4] {
+    [
+        (&RESIZE_BUFFERS, RESIZE_BUFFERS_INDEX, resize_buffers as ResizeBuffers as *mut c_void),
+        (&RESIZE_BUFFERS1, RESIZE_BUFFERS1_INDEX, resize_buffers1 as ResizeBuffers1 as *mut c_void),
+        (&PRESENT, PRESENT_INDEX, present as Present as *mut c_void),
+        (&PRESENT1, PRESENT1_INDEX, present1 as Present1 as *mut c_void),
+    ]
+}
+
+fn install_on_swap_chain(device: &IUnknown) -> std::result::Result<(), Error> {
     let window = HiddenWindow::open()?;
     let description = DXGI_SWAP_CHAIN_DESC1 {
         Width: 8,
@@ -285,16 +400,7 @@ fn install_on_swap_chain(device: &IUnknown) -> Result<()> {
         let factory: IDXGIFactory2 = create_factory()?;
         let chain = factory.CreateSwapChainForHwnd(device, window.0, &description, None, None)?;
         let chain: IDXGISwapChain3 = chain.cast()?;
-        for (detour, index, ours) in [
-            (&RESIZE_BUFFERS, RESIZE_BUFFERS_INDEX, resize_buffers as ResizeBuffers as *mut c_void),
-            (
-                &RESIZE_BUFFERS1,
-                RESIZE_BUFFERS1_INDEX,
-                resize_buffers1 as ResizeBuffers1 as *mut c_void,
-            ),
-            (&PRESENT, PRESENT_INDEX, present as Present as *mut c_void),
-            (&PRESENT1, PRESENT1_INDEX, present1 as Present1 as *mut c_void),
-        ] {
+        for (detour, index, ours) in on_swap_chain() {
             detour.install(&chain, index, ours)?;
         }
     }
@@ -330,7 +436,8 @@ fn is_loaded(module: PCWSTR) -> bool {
 
 fn loaded_function(module: PCWSTR, name: PCSTR) -> Result<unsafe extern "system" fn() -> isize> {
     // SAFETY: both names are live strings.
-    unsafe { GetProcAddress(GetModuleHandleW(module)?, name) }.ok_or_else(Error::from_thread)
+    unsafe { GetProcAddress(GetModuleHandleW(module)?, name) }
+        .ok_or_else(windows::core::Error::from_thread)
 }
 
 fn create_factory() -> Result<IDXGIFactory2> {
@@ -344,7 +451,7 @@ fn create_factory() -> Result<IDXGIFactory2> {
         let create = transmute::<unsafe extern "system" fn() -> isize, Create>(create);
         create(&IDXGIFactory2::IID, (&raw mut factory).cast()).ok()?;
     }
-    factory.ok_or_else(Error::empty)
+    factory.ok_or_else(windows::core::Error::empty)
 }
 
 fn create_direct3d11_device() -> Result<IDXGIDevice> {
@@ -383,7 +490,7 @@ fn create_direct3d11_device() -> Result<IDXGIDevice> {
         };
         open(D3D_DRIVER_TYPE_HARDWARE).or_else(|_| open(D3D_DRIVER_TYPE_WARP))?;
     }
-    device.ok_or_else(Error::empty)?.cast()
+    device.ok_or_else(windows::core::Error::empty)?.cast()
 }
 
 fn create_direct3d12_queue() -> Result<ID3D12CommandQueue> {
@@ -403,6 +510,6 @@ fn create_direct3d12_queue() -> Result<ID3D12CommandQueue> {
         let create = transmute::<unsafe extern "system" fn() -> isize, Create>(create);
         create(null_mut(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, (&raw mut device).cast())
             .ok()?;
-        device.ok_or_else(Error::empty)?.CreateCommandQueue(&description)
+        device.ok_or_else(windows::core::Error::empty)?.CreateCommandQueue(&description)
     }
 }

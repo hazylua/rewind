@@ -12,7 +12,8 @@ use windows::Win32::Graphics::Dxgi::Common::{
     DXGI_FORMAT_R16G16B16A16_FLOAT,
 };
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_SWAP_CHAIN_DESC, IDXGIOutput6, IDXGISwapChain,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET, DXGI_ERROR_WAS_STILL_DRAWING,
+    DXGI_SWAP_CHAIN_DESC, IDXGIOutput6, IDXGISwapChain,
 };
 use windows::Win32::System::Performance::QueryPerformanceCounter;
 use windows::Win32::UI::WindowsAndMessaging::{GA_ROOT, GetAncestor, IsIconic};
@@ -140,6 +141,9 @@ pub fn after_present(pending: Pending, result: HRESULT) {
             Attempt::Copied(copy) if recorder.is_retry => Some(*copy),
             _ => None,
         };
+        if [DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_DEVICE_RESET].contains(&result) {
+            recorder.close_copier();
+        }
     }
     if result.is_err() {
         return;
@@ -159,6 +163,25 @@ pub fn after_present(pending: Pending, result: HRESULT) {
     session.wake_owner();
 }
 
+pub fn pass_over() {
+    if let Some(session) = session::current()
+        && session.shared().is_recording()
+    {
+        session.shared().count_lost(1);
+    }
+}
+
+pub fn let_go_of_lost_device() {
+    if !HAS_RECORDER.load(Ordering::Acquire) {
+        return;
+    }
+    if let Some(recorder) = &mut *lock()
+        && recorder.copier.as_ref().is_some_and(Copier::has_lost_device)
+    {
+        recorder.close_copier();
+    }
+}
+
 pub fn before_resize(chain: *mut c_void) {
     if let Some(recorder) = &mut *lock()
         && recorder.chain == chain as usize
@@ -176,6 +199,15 @@ pub fn before_new_queues(chain: *mut c_void) {
         && recorder.chain == chain as usize
     {
         recorder.close_copier();
+    }
+}
+
+impl Copier {
+    fn has_lost_device(&self) -> bool {
+        match self {
+            Self::Direct3D11(copier) => copier.has_lost_device(),
+            Self::Direct3D12(copier) => copier.has_lost_device(),
+        }
     }
 }
 
@@ -279,7 +311,7 @@ impl Recorder {
             if self.is_retry {
                 return Ok(copier.knows_queue());
             }
-            match copier.check_queue() {
+            match copier.check_queue(chain) {
                 Usage::Same => return Ok(true),
                 Usage::Unknown => return Ok(false),
                 Usage::Other => {}
@@ -287,9 +319,9 @@ impl Recorder {
         }
         self.copier = None;
         self.refused = None;
-        if !direct3d12::is_watching() {
+        if !direct3d12::is_watching() || !direct3d12::is_watch_valid(chain) {
             direct3d12::forget_queues();
-            direct3d12::watch_queues();
+            direct3d12::watch_queues(chain);
             return Ok(false);
         }
         if self.is_retry {

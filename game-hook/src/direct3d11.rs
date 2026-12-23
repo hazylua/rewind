@@ -71,6 +71,11 @@ impl Copier {
         }
     }
 
+    pub fn has_lost_device(&self) -> bool {
+        // SAFETY: the device is live.
+        unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+    }
+
     pub fn is_for(&self, device: &ID3D11Device) -> bool {
         self.device == *device
     }

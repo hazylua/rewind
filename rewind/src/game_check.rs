@@ -72,7 +72,10 @@ impl TestGame {
     fn finish(mut self) -> anyhow::Result<String> {
         let mut printed = String::new();
         self.output.read_to_string(&mut printed)?;
-        ensure!(self.child.wait()?.success(), "the test game failed");
+        let ended = self.child.wait()?;
+        let printed_on_one_line = printed.split_whitespace().collect::<Vec<_>>().join(" ");
+        ensure!(ended.success(), "the test game crashed: {ended}, {printed_on_one_line}");
+        ensure!(!printed.contains("=false"), "the test game failed: {printed_on_one_line}");
         Ok(printed)
     }
 }
@@ -98,8 +101,21 @@ pub fn refusal(options: &str, adapter: Option<&str>) -> anyhow::Result<String> {
 
 pub fn record(options: &str, adapter: Option<&str>) -> anyhow::Result<Outcome> {
     let game = TestGame::start(options)?;
-    let seen = watch(&game, adapter, None)?;
-    finish(game, seen)
+    match watch(&game, adapter, None) {
+        Ok(seen) => finish(game, seen),
+        Err(error) => Err(game.finish().err().unwrap_or(error)),
+    }
+}
+
+pub fn record_until_it_stops(options: &str, adapter: Option<&str>) -> anyhow::Result<String> {
+    let game = TestGame::start(options)?;
+    let watched = watch(&game, adapter, None);
+    let printed = game.finish()?;
+    let printed = printed.split_whitespace().collect::<Vec<_>>().join(" ");
+    Ok(match watched {
+        Ok((seen, lost)) => format!("frames={} lost={lost} {printed}", seen.len()),
+        Err(error) => format!("the hook stopped: {error:#}, {printed}"),
+    })
 }
 
 pub fn record_twice(options: &str, adapter: Option<&str>) -> anyhow::Result<Outcome> {

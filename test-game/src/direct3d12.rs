@@ -213,6 +213,12 @@ impl crate::Renderer for Renderer {
     fn objects(&self) -> Objects {
         Objects { chain: self.chain.as_raw(), queue: self.queue.as_raw() }
     }
+
+    fn lose_device(&self) -> Result<()> {
+        // SAFETY: the device is live.
+        unsafe { self.device.cast::<ID3D12Device5>()?.RemoveDevice() };
+        Ok(())
+    }
 }
 
 impl Drop for Renderer {

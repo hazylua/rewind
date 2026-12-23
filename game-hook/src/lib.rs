@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+mod callers;
 mod detour;
 mod direct3d11;
 mod direct3d12;
@@ -36,8 +37,9 @@ pub unsafe extern "system" fn rewind_receive_message(
             // SAFETY: with this code Windows passes a pointer to a live message.
             let message = unsafe { &*(message.0 as *const MSG) };
             if message.message == start_message() {
-                stay_loaded();
-                session::start(message.wParam.0 as u32);
+                if stay_loaded() {
+                    session::start(message.wParam.0 as u32);
+                }
             }
         });
     }
@@ -55,14 +57,14 @@ fn start_message() -> u32 {
     *MESSAGE.get_or_init(|| unsafe { RegisterWindowMessageW(&HSTRING::from(START_MESSAGE)) })
 }
 
-fn stay_loaded() {
+fn stay_loaded() -> bool {
     static STAYS: OnceLock<bool> = OnceLock::new();
-    STAYS.get_or_init(|| {
+    *STAYS.get_or_init(|| {
         panic::set_hook(Box::new(|_| {}));
-        let address = PCWSTR((stay_loaded as fn() as *const c_void).cast());
+        let address = PCWSTR((stay_loaded as fn() -> bool as *const c_void).cast());
         let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
         let mut module = HMODULE::default();
         // SAFETY: the address is in this file, and the pointer refers to a live local.
         unsafe { GetModuleHandleExW(flags, address, &mut module).is_ok() }
-    });
+    })
 }

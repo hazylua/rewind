@@ -78,7 +78,11 @@ unsafe extern "system" fn present(chain: *mut c_void, sync: u32, flags: DXGI_PRE
     let _deeper = Deeper::enter();
     draw(chain);
     // SAFETY: the hook leads on to a function with this signature.
-    unsafe { transmute::<*mut c_void, Present>(PRESENT.next())(chain, sync, flags) }
+    let result = unsafe { transmute::<*mut c_void, Present>(PRESENT.next())(chain, sync, flags) };
+    if result.is_err() {
+        QUEUE.lock().unwrap_or_else(PoisonError::into_inner).take();
+    }
+    result
 }
 
 unsafe extern "system" fn present1(

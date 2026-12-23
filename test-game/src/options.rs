@@ -13,6 +13,7 @@ pub enum Api {
     Direct3D12,
 }
 
+#[derive(Clone)]
 pub struct Options {
     pub title: String,
     pub api: Api,
@@ -30,6 +31,9 @@ pub struct Options {
     pub second_queue: bool,
     pub retry: bool,
     pub renew: bool,
+    pub second_window: bool,
+    pub deep: bool,
+    pub lose_device: bool,
     pub overlay: Option<u32>,
     pub overlay_after: Duration,
     pub overlay_until: Option<Duration>,
@@ -54,6 +58,9 @@ impl Options {
             second_queue: false,
             retry: false,
             renew: false,
+            second_window: false,
+            deep: false,
+            lose_device: false,
             overlay: None,
             overlay_after: Duration::ZERO,
             overlay_until: None,
@@ -96,6 +103,9 @@ impl Options {
                 "--second-queue" => options.second_queue = true,
                 "--retry" => options.retry = true,
                 "--renew" => options.renew = true,
+                "--second-window" => options.second_window = true,
+                "--deep" => options.deep = true,
+                "--lose-device" => options.lose_device = true,
                 "--overlay" => {
                     let style = value()?;
                     let known = STYLES.iter().position(|known| *known == style);

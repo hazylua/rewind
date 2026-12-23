@@ -1,13 +1,19 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use windows::Win32::Foundation::HMODULE;
 use windows::Win32::System::Diagnostics::Debug::FlushInstructionCache;
+use windows::Win32::System::LibraryLoader::{
+    GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN, GetModuleHandleExW,
+};
 use windows::Win32::System::Memory::{
     PAGE_EXECUTE_READWRITE, PAGE_PROTECTION_FLAGS, VirtualProtect,
 };
 use windows::Win32::System::Threading::GetCurrentProcess;
+use windows::core::PCWSTR;
 
 use crate::copy::{Source, absolute_jump, copy, near_jump, starts_within};
+use crate::decode::{Kind, decode};
 use crate::image::Image;
 use crate::near::Page;
 use crate::threads::run_while_none_is_at;
@@ -17,6 +23,8 @@ const NEAR_JUMP: usize = 5;
 const LONGEST_JUMP: usize = 16;
 const COMPARED: usize = 32;
 const READ: usize = 48;
+
+const MOST_JUMPS: usize = 4;
 
 const RELAY_AT: usize = 0;
 const NEXT_AT: usize = 0x100;
@@ -66,6 +74,9 @@ impl Patch {
         let least = if changed > 0 { NEAR_JUMP } else { LONGEST_JUMP };
         // SAFETY: the other program's own jump reads its target from there.
         let read = |place: usize| unsafe { (place as *const usize).read_unaligned() };
+        if changed > 0 {
+            keep_loaded(target);
+        }
         page.write(NEXT_AT, &copy(&source, least, next, read)?)?;
 
         let clean = page.address() + CLEAN_AT;
@@ -166,4 +177,26 @@ pub unsafe fn replace_start(
 fn first_eight(code: &[u8]) -> Result<u64> {
     let bytes = code.get(..8).and_then(|bytes| bytes.try_into().ok());
     bytes.map(u64::from_le_bytes).ok_or(Error::UnknownCode)
+}
+
+fn keep_loaded(start: usize) {
+    let mut at = start;
+    for _ in 0..MOST_JUMPS {
+        // SAFETY: a function starts here or a jump of the running program leads here.
+        let code = unsafe { std::slice::from_raw_parts(at as *const u8, LONGEST_JUMP) };
+        let Some(instruction) = decode(code) else { break };
+        let after = at + instruction.length;
+        at = match instruction.kind {
+            Kind::Jump { by } => after.wrapping_add_signed(by as isize),
+            // SAFETY: the jump itself reads its target from there.
+            Kind::JumpThrough { by } => unsafe {
+                (after.wrapping_add_signed(by as isize) as *const usize).read_unaligned()
+            },
+            _ => break,
+        };
+    }
+    let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+    let mut module = HMODULE::default();
+    // SAFETY: any address may be passed, and the pointer refers to a live local.
+    let _is_no_file = unsafe { GetModuleHandleExW(flags, PCWSTR(at as *const _), &mut module) };
 }

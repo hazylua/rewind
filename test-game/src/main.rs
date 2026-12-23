@@ -1,5 +1,6 @@
 #![allow(unsafe_code)]
 
+mod deep;
 mod direct3d11;
 mod direct3d12;
 mod load;
@@ -9,12 +10,14 @@ mod picture;
 mod window;
 
 use std::io::Write;
-use std::thread;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use rewind_core::frame_pattern::MAX_NUMBER;
 use windows::Win32::Graphics::Dxgi::{
-    DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT, DXGI_PRESENT_DO_NOT_WAIT,
+    DXGI_ERROR_DEVICE_REMOVED, DXGI_ERROR_WAS_STILL_DRAWING, DXGI_PRESENT, DXGI_PRESENT_DO_NOT_WAIT,
 };
 use windows::core::Result;
 
@@ -22,6 +25,7 @@ use options::{Api, Options};
 use overlay::{Objects, Overlay};
 use window::Window;
 
+const SECOND_WINDOW_STARTS: u32 = 10_000;
 const SIZES: [(u32, u32); 4] = [(800, 450), (640, 360), (960, 540), (720, 480)];
 
 trait Renderer {
@@ -29,6 +33,7 @@ trait Renderer {
     fn present(&mut self, vsync: bool, flags: DXGI_PRESENT) -> Result<()>;
     fn resize(&mut self, width: u32, height: u32) -> Result<()>;
     fn objects(&self) -> Objects;
+    fn lose_device(&self) -> Result<()>;
 }
 
 fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
@@ -51,6 +56,8 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
     std::io::stdout().flush()?;
     let flags = if options.retry { DXGI_PRESENT_DO_NOT_WAIT } else { DXGI_PRESENT(0) };
 
+    let second_window = options.second_window.then(|| SecondWindow::open(&options));
+    let mut is_lost = false;
     let start = Instant::now();
     let mut due = start;
     let mut resized = start;
@@ -86,9 +93,25 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
             running.stop();
             presented_with = number - presented_before;
         }
+        if options.lose_device && !is_lost && start.elapsed() > options.duration / 2 {
+            is_lost = true;
+            renderer.lose_device()?;
+            let lost = renderer.present(false, flags).err().map(|error| error.code());
+            println!("lost_device={}", lost == Some(DXGI_ERROR_DEVICE_REMOVED));
+            drop(renderer);
+            renderer = open_renderer(&window, &options)?;
+        }
         renderer.draw(number)?;
         let before = Instant::now();
-        while let Err(error) = renderer.present(options.vsync, flags) {
+        let is_deep = options.deep && number % 10 == 0;
+        let mut present = || {
+            if is_deep {
+                deep::run_deep(&mut || renderer.present(options.vsync, flags))
+            } else {
+                renderer.present(options.vsync, flags)
+            }
+        };
+        while let Err(error) = present() {
             if error.code() != DXGI_ERROR_WAS_STILL_DRAWING {
                 return Err(error.into());
             }
@@ -106,6 +129,9 @@ fn main() -> std::result::Result<(), Box<dyn std::error::Error>> {
         }
     }
 
+    if let Some(second) = second_window {
+        println!("second_window={}", second.close());
+    }
     println!("presented={number}");
     if let Some(overlay) = &overlay {
         if !is_overlay_closed {
@@ -131,4 +157,35 @@ fn open_renderer(window: &Window, options: &Options) -> Result<Box<dyn Renderer>
         Api::Direct3D11 => Box::new(direct3d11::Renderer::new(window, options)?),
         Api::Direct3D12 => Box::new(direct3d12::Renderer::new(window, options)?),
     })
+}
+
+struct SecondWindow {
+    stop: Arc<AtomicBool>,
+    thread: JoinHandle<Result<u32>>,
+}
+
+impl SecondWindow {
+    fn open(options: &Options) -> Self {
+        let options = Options { size: (320, 200), title: "second".to_owned(), ..options.clone() };
+        let stop = Arc::new(AtomicBool::new(false));
+        let stops = Arc::clone(&stop);
+        let thread = thread::spawn(move || {
+            let window = Window::open(&options.title, options.size, options.hidden)?;
+            let mut renderer = open_renderer(&window, &options)?;
+            let mut number = 0;
+            while !stops.load(Ordering::Acquire) && window.handle_messages() {
+                renderer.draw(SECOND_WINDOW_STARTS + number)?;
+                renderer.present(false, DXGI_PRESENT(0))?;
+                number += 1;
+                thread::sleep(Duration::from_millis(2));
+            }
+            Ok(number)
+        });
+        Self { stop, thread }
+    }
+
+    fn close(self) -> bool {
+        self.stop.store(true, Ordering::Release);
+        self.thread.join().is_ok_and(|presented| presented.is_ok_and(|presented| presented > 0))
+    }
 }

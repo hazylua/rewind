@@ -23,16 +23,18 @@ pub enum Refusal {
     PixelFormat,
     Direct3D,
     Crashed,
+    OtherProgram,
 }
 
 impl Refusal {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::OtherVersion,
         Self::OtherAdapter,
         Self::HighDynamicRange,
         Self::PixelFormat,
         Self::Direct3D,
         Self::Crashed,
+        Self::OtherProgram,
     ];
 }
 

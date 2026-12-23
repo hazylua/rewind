@@ -59,6 +59,8 @@ pub enum Refusal {
     HighDynamicRange,
     #[error("{}", message!("gameCapture.pixelFormat"))]
     PixelFormat,
+    #[error("{}", message!("gameCapture.otherProgram"))]
+    OtherProgram,
     #[error("{}", message!("gameCapture.failedInGame"))]
     FailedInGame,
     #[error(transparent)]
@@ -71,6 +73,7 @@ impl From<HookRefusal> for Refusal {
             HookRefusal::OtherAdapter => Self::OtherAdapter,
             HookRefusal::HighDynamicRange => Self::HighDynamicRange,
             HookRefusal::PixelFormat => Self::PixelFormat,
+            HookRefusal::OtherProgram => Self::OtherProgram,
             HookRefusal::OtherVersion | HookRefusal::Direct3D | HookRefusal::Crashed => {
                 Self::FailedInGame
             }

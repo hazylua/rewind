@@ -15,7 +15,7 @@ use windows::Win32::System::Threading::{
 use windows::core::{Error, HSTRING, Result};
 
 use crate::detour::Installed;
-use crate::{direct3d12, guarded};
+use crate::{direct3d12, guarded, recorder};
 
 const CHECK_MILLISECONDS: u32 = 100;
 
@@ -134,9 +134,10 @@ fn run(id: u32) {
 
     let mut installed = Installed::default();
     loop {
-        if installed.install_missing().is_err() {
-            session.shared().refuse(Refusal::Direct3D);
+        if let Err(error) = installed.install_missing() {
+            session.shared().refuse(error.into());
         }
+        recorder::let_go_of_lost_device();
         if installed.any() {
             session.shared().reach(Stage::Hooked);
         }

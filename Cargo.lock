@@ -766,6 +766,7 @@ dependencies = [
 name = "game-hook"
 version = "0.1.0"
 dependencies = [
+ "code-patch",
  "game-link",
  "windows",
 ]

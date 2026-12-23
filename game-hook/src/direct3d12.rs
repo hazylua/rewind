@@ -2,7 +2,7 @@ use std::ffi::c_void;
 use std::mem::{ManuallyDrop, forget, transmute_copy};
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -14,6 +14,8 @@ use windows::Win32::Graphics::Dxgi::{IDXGISwapChain, IDXGISwapChain3};
 use windows::Win32::System::Threading::{CreateEventW, GetCurrentThreadId, WaitForSingleObject};
 use windows::core::{Error, HSTRING, Interface, Result};
 
+use crate::callers::Callers;
+use crate::detour::is_inside_another;
 use crate::session;
 use crate::textures::{Copied, Names, Shape, adapter_number, next_number};
 
@@ -25,6 +27,8 @@ const MOST_QUEUES: usize = 32;
 const MOST_ALLOCATORS: usize = 2 * SLOTS;
 
 static IS_WATCHING: AtomicBool = AtomicBool::new(false);
+static PRESENTED_FROM: AtomicUsize = AtomicUsize::new(0);
+static IS_INSIDE: AtomicBool = AtomicBool::new(false);
 static CHOSEN: AtomicPtr<c_void> = AtomicPtr::new(null_mut());
 static RUNS: AtomicU64 = AtomicU64::new(0);
 static SEEN: Mutex<Vec<(u32, ID3D12CommandQueue)>> = Mutex::new(Vec::new());
@@ -35,6 +39,10 @@ pub fn note_queue(queue: *mut c_void) {
         return;
     }
     if !is_watching() {
+        return;
+    }
+    let presented_from = PRESENTED_FROM.load(Ordering::Acquire);
+    if presented_from != 0 && Callers::now().include(presented_from) {
         return;
     }
     // SAFETY: the game calls a method of this queue, so it's live.
@@ -60,9 +68,17 @@ pub fn is_watching() -> bool {
     IS_WATCHING.load(Ordering::Acquire)
 }
 
-pub fn watch_queues() {
+pub fn watch_queues(chain: &IDXGISwapChain) {
+    let is_inside = is_inside_another(chain);
+    let presented_from = is_inside.then(|| Callers::now().beyond_the_nearest());
+    IS_INSIDE.store(is_inside, Ordering::Release);
+    PRESENTED_FROM.store(presented_from.flatten().unwrap_or_default(), Ordering::Release);
     lock().clear();
     IS_WATCHING.store(true, Ordering::Release);
+}
+
+pub fn is_watch_valid(chain: &IDXGISwapChain) -> bool {
+    IS_INSIDE.load(Ordering::Acquire) == is_inside_another(chain)
 }
 
 pub fn choose_queue(device: &ID3D12Device) -> Option<(ID3D12CommandQueue, bool)> {
@@ -179,11 +195,16 @@ impl Copier {
         }
     }
 
+    pub fn has_lost_device(&self) -> bool {
+        // SAFETY: the device is live.
+        unsafe { self.device.GetDeviceRemovedReason() }.is_err()
+    }
+
     pub fn is_for(&self, device: &ID3D12Device) -> bool {
         self.device == *device
     }
 
-    pub fn check_queue(&mut self) -> Usage {
+    pub fn check_queue(&mut self, chain: &IDXGISwapChain) -> Usage {
         let runs = runs();
         if runs != self.known_runs {
             self.known_runs = runs;
@@ -191,7 +212,11 @@ impl Copier {
         }
         self.unused_for = self.unused_for.saturating_add(1);
         if self.unused_for == 1 {
-            watch_queues();
+            watch_queues(chain);
+            return Usage::Unknown;
+        }
+        if !is_watch_valid(chain) {
+            watch_queues(chain);
             return Usage::Unknown;
         }
         match choose_queue(&self.device) {

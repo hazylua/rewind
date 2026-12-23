@@ -13,6 +13,7 @@ name = "rewind_game_hook"
 crate-type = ["cdylib"]
 
 [dependencies]
+code-patch = { path = "../code-patch" }
 game-link = { path = "../game-link" }
 windows = { workspace = true }
 
