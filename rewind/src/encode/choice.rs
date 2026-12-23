@@ -56,7 +56,7 @@ pub fn options(
     codec: Codec,
     quality: Quality,
 ) -> Vec<(&'static str, &'static str)> {
-    match kind {
+    let mut options = match kind {
         EncoderKind::Nvenc => vec![
             ("preset", "p4"),
             ("tune", "hq"),
@@ -82,7 +82,11 @@ pub fn options(
         EncoderKind::MediaFoundation => {
             vec![("rate_control", "quality"), ("quality", by_quality(quality, ["55", "70", "85"]))]
         }
+    };
+    if codec == Codec::H264 && matches!(kind, EncoderKind::Nvenc | EncoderKind::Amf) {
+        options.push(("profile", "high"));
     }
+    options
 }
 
 pub fn qsv_quality(quality: Quality) -> i32 {

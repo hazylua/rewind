@@ -1,9 +1,9 @@
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use eframe::egui::{
     self, Align, Color32, ColorImage, Label, Layout, Rect, RichText, Sense, TextureHandle,
-    TextureOptions, Ui, UiBuilder, pos2, vec2,
+    TextureOptions, Ui, UiBuilder, Vec2, pos2, vec2,
 };
 use rewind_core::placement::Size;
 use rewind_core::timeline::{Span, timecode};
@@ -14,7 +14,7 @@ use crate::buffer::Recording;
 use crate::messages::message;
 use crate::review::{Command, Picture, Playback, Review, Screen};
 
-const ROOM_STEP: u32 = 32;
+const RESIZE_SETTLES: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Showing {
@@ -27,6 +27,7 @@ pub struct Viewer {
     texture: Option<TextureHandle>,
     picture: Option<Arc<Picture>>,
     room: Option<Size>,
+    resizing: Option<(Size, Instant)>,
     stepped: Option<Instant>,
 }
 
@@ -57,9 +58,7 @@ impl Viewer {
         };
         match (&self.texture, &screen.picture) {
             (Some(texture), Some(_)) if screen.error.is_none() => {
-                let size = texture.resolution_vec2();
-                let scale = (area.width() / size.x).min(area.height() / size.y);
-                let picture = Rect::from_center_size(area.center(), size * scale);
+                let picture = placed(area, texture.size_vec2(), ui.ctx().pixels_per_point());
                 let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
                 ui.painter().image(texture.id(), picture, whole, Color32::WHITE);
             }
@@ -68,13 +67,26 @@ impl Viewer {
     }
 
     fn ask_for_size(&mut self, ui: &Ui, area: Rect, review: &Review) {
-        let pixels = area.size() * ui.ctx().pixels_per_point();
-        let stepped = |length: f32| (length as u32).next_multiple_of(ROOM_STEP).max(ROOM_STEP);
-        let room = Size { width: stepped(pixels.x), height: stepped(pixels.y) };
-        if self.room != Some(room) {
-            self.room = Some(room);
-            review.send(Command::Resize(room));
+        let pixels = in_pixels(area, ui.ctx().pixels_per_point());
+        let room = Size { width: pixels.x as u32, height: pixels.y as u32 };
+        if self.room == Some(room) {
+            self.resizing = None;
+            return;
         }
+        if self.room.is_some() {
+            let since = match self.resizing {
+                Some((size, since)) if size == room => since,
+                _ => self.resizing.insert((room, Instant::now())).1,
+            };
+            let left = RESIZE_SETTLES.saturating_sub(since.elapsed());
+            if !left.is_zero() {
+                ui.ctx().request_repaint_after(left);
+                return;
+            }
+        }
+        self.resizing = None;
+        self.room = Some(room);
+        review.send(Command::Resize(room));
     }
 
     fn update_texture(&mut self, ctx: &egui::Context, screen: &Screen) {
@@ -95,6 +107,17 @@ impl Viewer {
         }
         self.picture = Some(Arc::clone(picture));
     }
+}
+
+fn in_pixels(area: Rect, pixels_per_point: f32) -> Vec2 {
+    (area.size() * pixels_per_point).round().max(Vec2::splat(1.0))
+}
+
+fn placed(area: Rect, picture: Vec2, pixels_per_point: f32) -> Rect {
+    let room = in_pixels(area, pixels_per_point);
+    let size = (picture * (room / picture).min_elem()).round();
+    let corner = (area.center() * pixels_per_point - size / 2.0).round();
+    Rect::from_min_size(corner / pixels_per_point, size / pixels_per_point)
 }
 
 pub fn row(ui: &mut Ui, content: impl FnOnce(&mut Ui)) {
@@ -183,5 +206,33 @@ fn controls(
         );
         ui.add(Label::new(RichText::new(text).color(muted)).truncate())
             .on_hover_text(message!("viewer.sincePreviousHint"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_picture_made_for_the_room_covers_whole_pixels_one_to_one() {
+        for pixels_per_point in [1.0, 1.25, 1.5] {
+            for (x, width, picture) in [(240.3, 669.1, 836.0), (17.7, 801.0, 1001.0)] {
+                let width = width * 1.25 / pixels_per_point;
+                let area = Rect::from_min_size(pos2(x, 51.4), vec2(width, 700.0));
+                let picture = vec2(picture, 470.0);
+                let shown = placed(area, picture, pixels_per_point);
+                let size = shown.size() * pixels_per_point;
+                let corner = shown.min.to_vec2() * pixels_per_point;
+                assert!((size - picture).length() < 0.01, "{size} instead of {picture}");
+                assert!((corner - corner.round()).length() < 0.01, "{corner}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_small_picture_is_enlarged_to_the_room() {
+        let area = Rect::from_min_size(pos2(0.0, 0.0), vec2(1000.0, 1000.0));
+        let shown = placed(area, vec2(320.0, 240.0), 1.0);
+        assert_eq!((shown.min, shown.size()), (pos2(0.0, 125.0), vec2(1000.0, 750.0)));
     }
 }

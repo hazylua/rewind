@@ -1,4 +1,5 @@
 use rewind_core::placement::Size;
+use windows_capture::monitor::Monitor;
 use windows_capture::window::{self, Window};
 
 use super::{is_cloaked, is_showing, visible_size};
@@ -121,6 +122,12 @@ pub fn choices() -> Result<Vec<Choice>, TargetError> {
         .sort_by_key(|Choice { target, .. }| (target.title.to_lowercase(), target.program.clone()));
     choices.dedup_by(|a, b| a.target == b.target);
     Ok(choices)
+}
+
+const USUAL_REFRESH_RATE: u32 = 60;
+
+pub fn primary_refresh_rate() -> u32 {
+    Monitor::primary().and_then(|monitor| monitor.refresh_rate()).unwrap_or(USUAL_REFRESH_RATE)
 }
 
 fn is_desktop(target: &Target) -> bool {

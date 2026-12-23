@@ -296,9 +296,10 @@ fn open_encoder(
     video.set_height(format.size.height);
     video.set_format(format::Pixel::NV12);
     video.set_time_base(TIME_BASE);
+    let recorded = settings.frame_rate(format.refresh_rate);
     let rate = match kind {
-        EncoderKind::MediaFoundation => format.refresh_rate.min(FASTEST_SOFTWARE),
-        _ => format.refresh_rate,
+        EncoderKind::MediaFoundation => recorded.min(FASTEST_SOFTWARE),
+        _ => recorded,
     };
     video.set_frame_rate(Some(Rational(rate as i32, 1)));
     video.set_gop(format.refresh_rate * UNFORCED_KEYFRAME_SECONDS);
@@ -311,7 +312,7 @@ fn open_encoder(
     if kind == EncoderKind::Qsv {
         video.set_global_quality(qsv_quality(settings.quality));
     } else {
-        let limit = settings.max_bitrate(format.size) as usize;
+        let limit = settings.max_bitrate(format.size, format.refresh_rate) as usize;
         video.set_bit_rate(limit);
         video.set_max_bit_rate(limit);
     }

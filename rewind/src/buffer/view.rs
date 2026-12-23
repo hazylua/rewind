@@ -12,7 +12,7 @@ use super::folder::BufferFolder;
 use super::keeper::{Cut, Message};
 use super::runs::Run;
 use crate::audio::Heard;
-use crate::encode::{EncoderKind, HandOff, TIME_BASE};
+use crate::encode::{EncoderKind, HandOff, TIME_BASE, VideoFormat};
 use crate::messages::message;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -69,7 +69,7 @@ pub struct Status {
     pub clip: Option<Result<PathBuf, String>>,
     pub progress: Option<f32>,
     pub saved_buffer: Option<Result<PathBuf, String>>,
-    pub captured: Option<Size>,
+    pub captured: Option<VideoFormat>,
     pub encoder: Option<EncoderInUse>,
     pub runs: Arc<[Run]>,
     pub heard: Option<Heard>,
@@ -178,8 +178,8 @@ impl BufferView {
         self.change(|state| state.status.runs = runs.into());
     }
 
-    pub(super) fn set_captured(&self, size: Size) {
-        self.change(|state| state.status.captured = Some(size));
+    pub(super) fn set_captured(&self, format: VideoFormat) {
+        self.change(|state| state.status.captured = Some(format));
     }
 
     pub(super) fn set_encoder(&self, encoder: EncoderInUse) {

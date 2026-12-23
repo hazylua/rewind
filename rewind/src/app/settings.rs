@@ -12,9 +12,9 @@ use self_egui::{theme, tokens};
 use super::ask_for_path;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
-use crate::encode::{EncoderKind, HandOff};
+use crate::encode::{EncoderKind, HandOff, VideoFormat};
 use crate::messages::message;
-use crate::{autostart, buffer, hotkeys};
+use crate::{autostart, buffer, capture, hotkeys};
 
 const WIDTH: f32 = 560.0;
 const NUMBER: f32 = 120.0;
@@ -26,6 +26,7 @@ pub struct SettingsScreen {
     draft: Draft,
     choosing: Option<(Folder, Receiver<Option<PathBuf>>)>,
     starts: bool,
+    assumed: VideoFormat,
     pub problem: Option<String>,
 }
 
@@ -37,7 +38,7 @@ enum Folder {
 
 pub struct Situation<'a> {
     pub current: &'a Settings,
-    pub captured: Option<Size>,
+    pub captured: Option<VideoFormat>,
     pub encoder: Option<EncoderInUse>,
     pub heard: Option<Heard>,
     pub failed: bool,
@@ -60,7 +61,8 @@ type Problems = Vec<(&'static str, String)>;
 impl SettingsScreen {
     pub fn new(current: &Settings) -> Self {
         let starts = autostart::is_on();
-        Self { draft: Draft::of(current), choosing: None, starts, problem: None }
+        let assumed = VideoFormat { size: FULL_HD, refresh_rate: capture::primary_refresh_rate() };
+        Self { draft: Draft::of(current), choosing: None, starts, assumed, problem: None }
     }
 
     pub fn show(
@@ -138,16 +140,18 @@ impl SettingsScreen {
         settings: &Settings,
         problems: &Problems,
     ) {
-        let size = encoded_size(situation.captured.unwrap_or(FULL_HD), settings.output_scale);
+        let VideoFormat { size, refresh_rate } = situation.captured.unwrap_or(self.assumed);
+        let size = encoded_size(size, settings.output_scale);
         let seconds = settings.buffer_seconds;
         let estimate = message!(
             "settings.diskEstimate",
-            size = file_size(settings.estimated_bytes(size)),
+            size = file_size(settings.estimated_bytes(size, refresh_rate)),
             length = format!("{}:{:02}", seconds / 60, seconds % 60),
             width = size.width,
             height = size.height
         );
-        let automatic = Settings { max_disk_gb: None, ..settings.clone() }.max_disk_bytes(size);
+        let automatic = Settings { max_disk_gb: None, ..settings.clone() };
+        let automatic = automatic.max_disk_bytes(size, refresh_rate);
         let draft = &mut self.draft;
         let mut choose = false;
         fieldset(ui, message!("buffer.title"), &estimate, |ui| {

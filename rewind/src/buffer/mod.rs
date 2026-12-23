@@ -114,9 +114,9 @@ pub fn run(
         Ok(runs) => view.set_runs(runs),
         Err(error) => tracing::warn!(%error, "can't note when the recording started"),
     }
-    view.set_captured(format.size);
+    view.set_captured(format);
     view.set_encoder(in_use);
-    let limits = limits_of(settings, format.size)?;
+    let limits = limits_of(settings, format)?;
     let keeper = Keeper {
         ring: Ring::new(limits.length, limits.max_bytes),
         recovered,
@@ -168,7 +168,7 @@ pub fn run(
                 stopping = true;
                 break;
             };
-            let _delivered = messages.send(Message::Limit(limits_of(&changed, format.size)?));
+            let _delivered = messages.send(Message::Limit(limits_of(&changed, format)?));
             if changed.save_hotkey != keys {
                 drop(hotkey.take());
                 hotkey = register_hotkey(&changed, messages.clone(), view);
@@ -219,11 +219,11 @@ fn register_hotkey(
         .ok()
 }
 
-fn limits_of(settings: &Settings, captured: Size) -> anyhow::Result<Limits> {
-    let encoded = encoded_size(captured, settings.output_scale);
+fn limits_of(settings: &Settings, captured: VideoFormat) -> anyhow::Result<Limits> {
+    let encoded = encoded_size(captured.size, settings.output_scale);
     Ok(Limits {
         length: seconds(settings.buffer_seconds),
-        max_bytes: settings.max_disk_bytes(encoded),
+        max_bytes: settings.max_disk_bytes(encoded, captured.refresh_rate),
         clips_folder: clips_folder(settings)?,
         clip_length: seconds(settings.hotkey_save_seconds),
     })

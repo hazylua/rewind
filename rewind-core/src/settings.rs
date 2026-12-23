@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::placement::Size;
 use crate::time::Ticks;
 
-const BITRATE_FRAME_RATE: u64 = 60;
+const SLOWEST_BUDGETED_RATE: u32 = 60;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -137,7 +137,11 @@ impl Settings {
         Ticks::from_millis(i64::from(self.keyframe_interval_ms))
     }
 
-    pub fn max_bitrate(&self, encoded: Size) -> u64 {
+    pub fn frame_rate(&self, refresh_rate: u32) -> u32 {
+        self.frame_rate_cap.frames_per_second().map_or(refresh_rate, |cap| cap.min(refresh_rate))
+    }
+
+    pub fn max_bitrate(&self, encoded: Size, refresh_rate: u32) -> u64 {
         if let Some(megabits) = self.custom_bitrate_mbps {
             return u64::from(megabits) * 1_000_000;
         }
@@ -147,18 +151,19 @@ impl Settings {
             Quality::High => 240,
         };
         let pixels = u64::from(encoded.width) * u64::from(encoded.height);
-        (pixels * BITRATE_FRAME_RATE * millibits_per_pixel / 1000).max(2_000_000)
+        let rate = u64::from(self.frame_rate(refresh_rate).max(SLOWEST_BUDGETED_RATE));
+        (pixels * rate * millibits_per_pixel / 1000).max(2_000_000)
     }
 
-    pub fn estimated_bytes(&self, encoded: Size) -> u64 {
+    pub fn estimated_bytes(&self, encoded: Size, refresh_rate: u32) -> u64 {
         const SOUND: u64 = 160_000;
-        (self.max_bitrate(encoded) + SOUND) / 8 * u64::from(self.buffer_seconds)
+        (self.max_bitrate(encoded, refresh_rate) + SOUND) / 8 * u64::from(self.buffer_seconds)
     }
 
-    pub fn max_disk_bytes(&self, encoded: Size) -> u64 {
+    pub fn max_disk_bytes(&self, encoded: Size, refresh_rate: u32) -> u64 {
         match self.max_disk_gb {
             Some(gigabytes) => u64::from(gigabytes) * 1_000_000_000,
-            None => self.estimated_bytes(encoded) * 2,
+            None => self.estimated_bytes(encoded, refresh_rate) * 2,
         }
     }
 }
@@ -207,10 +212,10 @@ mod tests {
     fn the_disk_cap_defaults_to_twice_the_largest_buffer() {
         let mut settings =
             Settings { custom_bitrate_mbps: Some(40), buffer_seconds: 100, ..Settings::default() };
-        assert_eq!(settings.estimated_bytes(FULL_HD), 502_000_000);
-        assert_eq!(settings.max_disk_bytes(FULL_HD), 1_004_000_000);
+        assert_eq!(settings.estimated_bytes(FULL_HD, 144), 502_000_000);
+        assert_eq!(settings.max_disk_bytes(FULL_HD, 144), 1_004_000_000);
         settings.max_disk_gb = Some(3);
-        assert_eq!(settings.max_disk_bytes(FULL_HD), 3_000_000_000);
+        assert_eq!(settings.max_disk_bytes(FULL_HD, 144), 3_000_000_000);
     }
 
     #[test]
@@ -247,7 +252,8 @@ mod tests {
 
     #[test]
     fn bitrate_limit_follows_quality_and_size() {
-        let limit = |quality, size| Settings { quality, ..Settings::default() }.max_bitrate(size);
+        let limit =
+            |quality, size| Settings { quality, ..Settings::default() }.max_bitrate(size, 60);
         assert_eq!(limit(Quality::High, FULL_HD), 29_859_840);
         assert!(limit(Quality::Low, FULL_HD) < limit(Quality::Medium, FULL_HD));
         assert_eq!(limit(Quality::Low, Size { width: 160, height: 120 }), 2_000_000);
@@ -256,7 +262,18 @@ mod tests {
     #[test]
     fn custom_bitrate_replaces_the_preset_limit() {
         let settings = Settings { custom_bitrate_mbps: Some(50), ..Settings::default() };
-        assert_eq!(settings.max_bitrate(FULL_HD), 50_000_000);
+        assert_eq!(settings.max_bitrate(FULL_HD, 144), 50_000_000);
+    }
+
+    #[test]
+    fn bitrate_limit_follows_the_frame_rate_recorded() {
+        let limit = |frame_rate_cap, refresh_rate| {
+            Settings { frame_rate_cap, ..Settings::default() }.max_bitrate(FULL_HD, refresh_rate)
+        };
+        assert_eq!(limit(FrameRateCap::Off, 144), 71_663_616);
+        assert_eq!(limit(FrameRateCap::Fps60, 144), limit(FrameRateCap::Off, 60));
+        assert_eq!(limit(FrameRateCap::Fps120, 60), limit(FrameRateCap::Off, 60));
+        assert_eq!(limit(FrameRateCap::Fps30, 144), limit(FrameRateCap::Off, 60));
     }
 
     #[test]
