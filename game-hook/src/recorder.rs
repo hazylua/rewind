@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
-use game_link::{Frame, Refusal, Stage};
+use game_link::{Frame, Obstacle, Refusal, Stage};
 use windows::Win32::Foundation::{HWND, RECT};
 use windows::Win32::Graphics::Direct3D11::ID3D11Device;
 use windows::Win32::Graphics::Direct3D12::ID3D12Device;
@@ -23,7 +23,7 @@ use windows::core::{HRESULT, Interface};
 use crate::direct3d12::Usage;
 use crate::session::{self, Session};
 use crate::textures::{Copied, Names, Shape, without_gamma};
-use crate::{direct3d11, direct3d12};
+use crate::{detour, direct3d11, direct3d12};
 
 const SILENCE: Duration = Duration::from_millis(500);
 const SOON: Duration = Duration::from_millis(1);
@@ -107,7 +107,11 @@ pub fn before_present(chain: *mut c_void) -> Option<Pending> {
     } else {
         is_followed || fills(window, &description)
     };
-    if !belongs_to_window || is_minimised.as_bool() {
+    if !belongs_to_window {
+        session.shared().meet(Obstacle::OtherWindow);
+        return None;
+    }
+    if is_minimised.as_bool() {
         return None;
     }
     let recorder = recorder.get_or_insert_with(|| {
@@ -289,6 +293,7 @@ impl Recorder {
         let is_open = self.open_copier(chain)?;
         let shared = self.session.shared();
         if !is_open {
+            shared.meet(Obstacle::NoQueue);
             return Ok(if shared.is_recording() { Attempt::Lost } else { Attempt::NotRecording });
         }
         shared.set_size(shape.width, shape.height);
@@ -349,6 +354,7 @@ impl Recorder {
         }
         self.copier = None;
         self.refused = None;
+        detour::note_device(&device);
         if !direct3d12::is_watching() || !direct3d12::is_watch_valid(chain) {
             direct3d12::forget_queues();
             direct3d12::watch_queues(chain);

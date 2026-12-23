@@ -1,5 +1,5 @@
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use crossbeam_channel::Sender;
 use ffmpeg_next::{Rational, Rescale};
@@ -23,6 +23,13 @@ pub enum Recording {
     TargetLost,
     Stopped,
     Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureInUse {
+    Game,
+    Window,
+    WindowInstead,
 }
 
 #[derive(Clone)]
@@ -64,6 +71,7 @@ pub struct EncoderInUse {
 pub struct Status {
     pub title: String,
     pub recording: Recording,
+    pub capture: Option<CaptureInUse>,
     pub clip: Option<Result<PathBuf, String>>,
     pub progress: Option<f32>,
     pub saved_buffer: Option<Result<PathBuf, String>>,
@@ -79,7 +87,10 @@ pub type Segments = Arc<Vec<Arc<Segment>>>;
 pub struct BufferView {
     state: Mutex<State>,
     changed: Box<dyn Fn() + Send + Sync>,
+    notify: OnceLock<Notify>,
 }
+
+type Notify = Box<dyn Fn(&str) + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -87,11 +98,12 @@ struct State {
     status: Status,
     source: Option<Source>,
     requests: Option<Sender<Message>>,
+    why_not_game: Option<String>,
 }
 
 impl BufferView {
     pub fn new(changed: impl Fn() + Send + Sync + 'static) -> Self {
-        Self { state: Mutex::default(), changed: Box::new(changed) }
+        Self { state: Mutex::default(), changed: Box::new(changed), notify: OnceLock::new() }
     }
 
     pub fn of_clip(
@@ -102,8 +114,12 @@ impl BufferView {
     ) -> Self {
         let status = Status { title, recording: Recording::Stopped, ..Status::default() };
         let segments = Arc::new(segments.into_iter().map(Arc::new).collect());
-        let state = State { segments, status, source: Some(source), requests: None };
-        Self { state: Mutex::new(state), changed: Box::new(changed) }
+        let state = State { segments, status, source: Some(source), ..State::default() };
+        Self { state: Mutex::new(state), changed: Box::new(changed), notify: OnceLock::new() }
+    }
+
+    pub fn notify_with(&self, notify: impl Fn(&str) + Send + Sync + 'static) {
+        let _first = self.notify.set(Box::new(notify));
     }
 
     pub fn is_growing(&self) -> bool {
@@ -157,6 +173,26 @@ impl BufferView {
     fn request(&self, message: Message) -> bool {
         let requests = self.state().requests.clone();
         requests.is_some_and(|requests| requests.try_send(message).is_ok())
+    }
+
+    pub(super) fn set_capture(&self, capture: CaptureInUse) {
+        self.change(|state| {
+            state.status.capture = Some(capture);
+            if capture == CaptureInUse::Game
+                && let Some(solved) = state.why_not_game.take()
+            {
+                state.status.problems.retain(|problem| *problem != solved);
+            }
+        });
+    }
+
+    pub(super) fn explain_window_capture(&self, why_not_game: String) {
+        let is_shown = self.state().status.problems.contains(&why_not_game);
+        self.add_problem(why_not_game.clone());
+        if !is_shown && let Some(notify) = self.notify.get() {
+            notify(&why_not_game);
+        }
+        self.state().why_not_game = Some(why_not_game);
     }
 
     pub(super) fn set_heard(&self, heard: Result<Heard, String>) {
@@ -239,5 +275,28 @@ impl BufferView {
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_fallback_notifies_once_and_goes_away_with_game_capture() {
+        let view = BufferView::new(|| {});
+        let (sender, notified) = crossbeam_channel::unbounded();
+        view.notify_with(move |text| sender.send(text.to_owned()).unwrap());
+        view.add_problem("no sound".to_owned());
+
+        view.set_capture(CaptureInUse::WindowInstead);
+        view.explain_window_capture("no frames".to_owned());
+        view.explain_window_capture("no frames".to_owned());
+        assert_eq!(notified.try_iter().collect::<Vec<_>>(), ["no frames"]);
+        assert_eq!(view.status().problems, ["no sound", "no frames"]);
+
+        view.set_capture(CaptureInUse::Game);
+        assert_eq!(view.status().problems, ["no sound"]);
+        assert_eq!(view.status().capture, Some(CaptureInUse::Game));
     }
 }

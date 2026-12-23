@@ -26,7 +26,9 @@ use self_egui::widgets::{
 };
 
 use crate::audio::Heard;
-use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
+use crate::buffer::{
+    self, BufferFolder, CaptureInUse, Change, Earlier, Recording, Report, Segments, Status,
+};
 use crate::capture::{self, Wanted};
 use crate::config;
 use crate::folders;
@@ -35,7 +37,7 @@ use crate::review::{Command, Playback, Review};
 use chooser::{Chooser, Settling};
 use clips::Clips;
 use instance::Instance;
-use session::{Outcome, Session, Start};
+use session::{Notify, Outcome, Session, Start};
 use settings::{SettingsScreen, Situation};
 use tray::{Requests, Tray};
 
@@ -445,6 +447,7 @@ impl App {
             duration: self.end.map(|end| end.saturating_duration_since(Instant::now())),
             stop: self.stop.clone(),
             outcome: Arc::clone(&self.outcome),
+            notify: self.tray.as_ref().map(|tray| Box::new(tray.notifier()) as Notify),
         };
         let session = Session::start(ctx, start)?;
         self.requests.set_recorder(&session.view, session.changes());
@@ -678,6 +681,7 @@ impl App {
                 ui.label(message!("sound.allPrograms"));
             }
             show_recording(ui, status, is_choosing);
+            show_capture(ui, status);
             if !is_choosing {
                 show_buffer(ui, &status.title, segments);
             }
@@ -780,6 +784,18 @@ fn show_recording(ui: &mut egui::Ui, status: &Status, is_choosing: bool) {
         Recording::Failed => (Tone::Danger, message!("recording.failed")),
     };
     dot(ui, tone, word);
+}
+
+fn show_capture(ui: &mut egui::Ui, status: &Status) {
+    if !matches!(status.recording, Recording::Running | Recording::Paused) {
+        return;
+    }
+    match status.capture {
+        Some(CaptureInUse::Game) => ui.label(message!("capture.game")),
+        Some(CaptureInUse::Window) => ui.label(message!("capture.window")),
+        Some(CaptureInUse::WindowInstead) => dot(ui, Tone::Warning, message!("capture.window")),
+        None => return,
+    };
 }
 
 fn show_buffer(ui: &mut egui::Ui, title: &str, segments: &Segments) {

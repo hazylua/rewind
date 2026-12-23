@@ -18,6 +18,8 @@ use crate::review::{Command, Review};
 
 pub type Outcome = Arc<Mutex<Option<anyhow::Result<Report>>>>;
 
+pub type Notify = Box<dyn Fn(&str) + Send + Sync>;
+
 pub struct Session {
     pub view: Arc<BufferView>,
     pub review: Review,
@@ -35,15 +37,19 @@ pub struct Start {
     pub duration: Option<Duration>,
     pub stop: Receiver<()>,
     pub outcome: Outcome,
+    pub notify: Option<Notify>,
 }
 
 impl Session {
-    pub fn start(ctx: &Context, start: Start) -> std::io::Result<Self> {
+    pub fn start(ctx: &Context, mut start: Start) -> std::io::Result<Self> {
         let repaint = {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
         };
         let view = Arc::new(BufferView::new(repaint.clone()));
+        if let Some(notify) = start.notify.take() {
+            view.notify_with(notify);
+        }
         let review = Review::start(&view, repaint)?;
         review.send(Command::Live);
         let recorder = Recorder::start(start, &view)?;
@@ -112,7 +118,7 @@ impl Recorder {
     fn start(start: Start, view: &Arc<BufferView>) -> std::io::Result<Self> {
         let (changes, changed) = unbounded();
         let view = Arc::clone(view);
-        let Start { settings, wanted, earlier, duration, stop, outcome } = start;
+        let Start { settings, wanted, earlier, duration, stop, outcome, .. } = start;
         let controls = Controls { stop, changes: changed };
         let record = move || {
             let mut result = buffer::run(&settings, &wanted, earlier, duration, &controls, &view);

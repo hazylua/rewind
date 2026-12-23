@@ -38,6 +38,7 @@ pub struct Options {
     pub deep: bool,
     pub lose_device: bool,
     pub load_file: Option<String>,
+    pub own_direct3d12: Option<String>,
     pub overlay: Option<u32>,
     pub overlay_after: Duration,
     pub overlay_until: Option<Duration>,
@@ -69,6 +70,7 @@ impl Options {
             deep: false,
             lose_device: false,
             load_file: None,
+            own_direct3d12: None,
             overlay: None,
             overlay_after: Duration::ZERO,
             overlay_until: None,
@@ -118,6 +120,7 @@ impl Options {
                 "--deep" => options.deep = true,
                 "--lose-device" => options.lose_device = true,
                 "--load-file" => options.load_file = Some(value()?),
+                "--own-d3d12" => options.own_direct3d12 = Some(value()?),
                 "--overlay" => {
                     let style = value()?;
                     let known = STYLES.iter().position(|known| *known == style);

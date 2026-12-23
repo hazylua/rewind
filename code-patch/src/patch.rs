@@ -71,8 +71,9 @@ impl Patch {
         let least = if changed > 0 { NEAR_JUMP } else { LONGEST_JUMP };
         // SAFETY: the other program's own jump reads its target from there.
         let read = |place: usize| unsafe { (place as *const usize).read_unaligned() };
+        keep_loaded(target);
         if changed > 0 {
-            keep_loaded(target);
+            keep_loaded(end_of_jumps(target));
         }
         page.write(NEXT_AT, &copy(&source, least, next, read)?)?;
 
@@ -165,7 +166,7 @@ fn first_eight(code: &[u8]) -> Result<u64> {
     bytes.map(u64::from_le_bytes).ok_or(Error::UnknownCode)
 }
 
-fn keep_loaded(start: usize) {
+fn end_of_jumps(start: usize) -> usize {
     let mut at = start;
     for _ in 0..MOST_JUMPS {
         // SAFETY: a function starts here or a jump of the running program leads here.
@@ -181,6 +182,10 @@ fn keep_loaded(start: usize) {
             _ => break,
         };
     }
+    at
+}
+
+fn keep_loaded(at: usize) {
     let flags = GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
     let mut module = HMODULE::default();
     // SAFETY: any address may be passed, and the pointer refers to a live local.

@@ -38,7 +38,9 @@ pub use keeper::Cut;
 pub(crate) use keeper::Message;
 use keeper::{Keeper, Kept, Limits};
 pub use runs::{LocalTime, Run};
-pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status};
+pub use view::{
+    BufferView, CaptureInUse, ClipFile, EncoderInUse, Files, Recording, Segments, Source, Status,
+};
 
 const CHECK: Duration = Duration::from_millis(250);
 const MESSAGES: usize = 16;

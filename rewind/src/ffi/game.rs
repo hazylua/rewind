@@ -202,6 +202,13 @@ impl Link {
         }
     }
 
+    pub fn log_what_it_met(&self) {
+        let shared = self.shared();
+        let (presents, obstacle) = (shared.presents(), shared.obstacle());
+        let is_hooked = shared.has_reached(Stage::Hooked);
+        tracing::warn!(is_hooked, presents, ?obstacle, "the hook has no frame to copy");
+    }
+
     fn check(&self) -> Result<(), Refusal> {
         self.shared().refusal().map_or(Ok(()), |refusal| {
             tracing::warn!(?refusal, "the hook can't record this game");
