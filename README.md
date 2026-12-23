@@ -6,9 +6,13 @@ It's in development. The specification is in [docs/PROMPT.md](docs/PROMPT.md) an
 
 ## Install
 
-Run the setup program from a [release](https://github.com/hazylua/rewind/releases). It installs rewind for your user without asking for an administrator, adds it to the Start menu, and can let it start with Windows. Running a newer one updates rewind and stops it first if it's running. Uninstalling asks whether to delete the buffer and the settings too, and keeps your clips.
+Each [release](https://github.com/hazylua/rewind/releases) has two downloads.
 
-rewind isn't signed, so Windows may say that it protected your PC. **More info** and then **Run anyway** starts it. The zip has the same programs without the installer: unpack it and start `rewindw.exe`.
+**`rewind-…-installer.exe`** installs rewind for your user without asking for an administrator, adds it to the Start menu, and can let it start with Windows. Running a newer one updates rewind and stops it first if it's running. Uninstalling asks whether to delete the buffer and the settings too, and keeps your clips.
+
+**`rewind-…-portable.zip`** runs without installing: unpack it and start `rewindw.exe`. Settings, buffer and logs are in its own `data` folder, because of the file `portable.txt` beside the program. Clips go to `Videos\rewind`, as with the installed one. To update, unpack the newer one and move `data` into it.
+
+rewind isn't signed, so Windows may say that it protected your PC. **More info** and then **Run anyway** starts it.
 
 ## Build
 
@@ -40,7 +44,7 @@ target\release\rewind list
 target\release\rewind run --window "part of the title"
 ```
 
-This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer` and deletes the oldest as new ones arrive. The game's sound is recorded with it. A window shows the buffer. To stop, use its Stop and quit button, the menu of the icon beside the clock, or Enter in the terminal.
+This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\buffer`, or `data\buffer` in the portable version, and deletes the oldest as new ones arrive. The game's sound is recorded with it. A window shows the buffer. To stop, use its Stop and quit button, the menu of the icon beside the clock, or Enter in the terminal.
 
 - **Ctrl+Alt+F10** saves the last 60 seconds as an MP4 in `Videos\rewind`, also while the game has the focus. The clip starts at the keyframe before that, so it can be up to a second longer.
 - While the window is minimised, nothing is recorded. If it closes, recording goes on when the same program opens a window again.
@@ -81,7 +85,7 @@ It works with 64-bit games that use Direct3D 11 or 12, without HDR. For others, 
 target\release\rewind record --window "part of the title" --seconds 60 --out clip.mp4
 ```
 
-Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Both ways of recording use `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`. Logs go to `%LOCALAPPDATA%\rewind\logs`.
+Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Both ways of recording use `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`. Logs go to `%LOCALAPPDATA%\rewind\logs`. The portable version has both in its `data` folder.
 
 ## Text
 
@@ -113,7 +117,7 @@ Every pull request is formatted, linted and tested on GitHub with [checks.yml](.
 
 ## Release
 
-`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into a zip in `target\package`, which runs on a PC without any developer tools. With `-Installer` it also builds the install wizard from [rewind.iss](tools/installer/rewind.iss), which needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests rewind, packs both, and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
+`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into the portable zip in `target\package`, which runs on a PC without any developer tools. With `-Installer` it also builds the install wizard from [rewind.iss](tools/installer/rewind.iss), which needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests rewind, packs both, and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
 
 ## FFmpeg
 

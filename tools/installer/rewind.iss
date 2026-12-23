@@ -34,7 +34,7 @@ SolidCompression=yes
 ; StopRewind below does this without ending a recording by force.
 CloseApplications=no
 OutputDir=..\..\target\package
-OutputBaseFilename=rewind-{#Version}-setup
+OutputBaseFilename=rewind-{#Version}-installer
 
 [Languages]
 Name: "en"; MessagesFile: "compiler:Default.isl,locales\en.isl"

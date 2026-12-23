@@ -67,4 +67,11 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           gh run download "$GITHUB_RUN_ID" --name package
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "rewind ${GITHUB_REF_NAME#v}" --notes "Run the setup program, or unpack the zip and start rewindw.exe. Windows may warn that it doesn't know them, because they aren't signed: choose More info and then Run anyway." ./*.exe ./*.zip ./*.sha256
+          version="${GITHUB_REF_NAME#v}"
+          cat > notes.md <<NOTES
+          - **Installer:** \`rewind-$version-installer.exe\` installs rewind for your user and adds it to the Start menu.
+          - **Portable:** unpack \`rewind-$version-portable.zip\` and start \`rewindw.exe\`. Its settings and buffer stay in its own folder.
+
+          Windows may warn that it doesn't know rewind, because it isn't signed: choose **More info** and then **Run anyway**.
+          NOTES
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "rewind ${GITHUB_REF_NAME#v}" --notes-file notes.md ./*.exe ./*.zip ./*.sha256

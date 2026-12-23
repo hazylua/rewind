@@ -1,6 +1,3 @@
-use std::env;
-use std::path::PathBuf;
-
 use anyhow::Context;
 use tracing_appender::non_blocking::WorkerGuard;
 use tracing_appender::rolling::{RollingFileAppender, Rotation};
@@ -8,13 +5,12 @@ use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 use tracing_subscriber::{EnvFilter, fmt};
 
+use crate::folders;
 use crate::messages::message;
 
 pub fn start() -> anyhow::Result<WorkerGuard> {
     ffmpeg_next::init()?;
-    let folder = env::var_os("LOCALAPPDATA")
-        .with_context(|| message!("app.missingVariable", name = "LOCALAPPDATA"))?;
-    let folder = PathBuf::from(folder).join("rewind").join("logs");
+    let folder = folders::data()?.join("logs");
     let file = RollingFileAppender::builder()
         .rotation(Rotation::DAILY)
         .filename_prefix("rewind")

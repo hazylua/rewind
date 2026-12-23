@@ -1,8 +1,9 @@
 use std::path::{Path, PathBuf};
-use std::{env, fs, io};
+use std::{fs, io};
 
 use rewind_core::settings::{CaptureMethod, InvalidSetting, Settings};
 
+use crate::folders;
 use crate::messages::message;
 
 #[derive(Debug, thiserror::Error)]
@@ -35,7 +36,7 @@ fn describe_invalid(path: &Path, problem: &InvalidSetting) -> String {
 }
 
 pub fn default_path() -> Option<PathBuf> {
-    Some(PathBuf::from(env::var_os("APPDATA")?).join("rewind").join("config.toml"))
+    Some(folders::settings()?.join("config.toml"))
 }
 
 pub fn load(path: &Path) -> Result<Settings, ConfigError> {
@@ -74,6 +75,8 @@ pub fn save(path: &Path, settings: &Settings) -> Result<(), ConfigError> {
 
 #[cfg(test)]
 mod tests {
+    use std::env;
+
     use rewind_core::settings::{Codec, FrameRateCap, OutputScale, Quality};
 
     use super::*;

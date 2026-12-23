@@ -2,8 +2,9 @@ $ErrorActionPreference = 'Stop'
 if (-not $env:CI) { throw 'This would replace the rewind on this PC, so it only runs on GitHub' }
 Set-Location (Split-Path (Split-Path $PSScriptRoot -Parent) -Parent)
 
-$setup = (Get-Item 'target\package\rewind-*-setup.exe').FullName
-$packed = (Get-Item 'target\package\rewind-*-x64').FullName
+$setup = (Get-Item 'target\package\rewind-*-installer.exe').FullName
+$packed = (Get-Item 'target\package\rewind-*-portable').FullName
+$zip = (Get-Item 'target\package\rewind-*-portable.zip').FullName
 $app = "$env:LOCALAPPDATA\Programs\rewind"
 $data = "$env:LOCALAPPDATA\rewind"
 $settings = "$env:APPDATA\rewind\config.toml"
@@ -31,13 +32,28 @@ function Get-StartCommand {
 
 function Get-Running { @(Get-Process rewindw -ErrorAction SilentlyContinue).Count }
 
+$unpacked = "$env:TEMP\rewind-portable-test"
+Expand-Archive $zip $unpacked
+$portable = (Get-Item "$unpacked\rewind-*-portable").FullName
+Assert-That 'no data before the first start' (-not (Test-Path $data) -and -not (Test-Path (Split-Path $settings)))
+New-Item -ItemType Directory "$portable\data" | Out-Null
+Set-Content "$portable\data\config.toml" 'buffer_seconds = "wrong"'
+$ErrorActionPreference = 'Continue'
+$refusal = & "$portable\rewind.exe" run --window 'no such window' 2>&1 | ForEach-Object { "$_" }
+$ErrorActionPreference = 'Stop'
+Assert-That 'the portable version reads its own settings' ($LASTEXITCODE -ne 0 -and "$refusal".Contains('data\config.toml'))
+Assert-That 'it logs in its own folder' (Test-Path "$portable\data\logs\rewind.*.log")
+Assert-That 'it leaves nothing in AppData' (-not (Test-Path $data) -and -not (Test-Path (Split-Path $settings)))
+Remove-Item $unpacked -Recurse -Force
+
 # Install
 Assert-That 'installs' ((Invoke-Setup '/TASKS=autostart,desktop') -eq 0)
-foreach ($file in Get-ChildItem $packed -Recurse -File) {
+foreach ($file in Get-ChildItem $packed -Recurse -File -Exclude portable.txt) {
     $installed = $file.FullName.Replace($packed, $app)
     if ((Get-FileHash $file.FullName).Hash -ne (Get-FileHash $installed).Hash) { throw "$installed differs" }
 }
 Assert-That 'has every file of the zip' $true
+Assert-That 'isn''t portable' (-not (Test-Path "$app\portable.txt"))
 Assert-That 'is in the Start menu and on the desktop' ((Test-Path $startMenu) -and (Test-Path $desktop))
 Assert-That 'starts with Windows' ((Get-StartCommand) -eq $startCommand)
 & "$app\rewind.exe" list | Out-Null

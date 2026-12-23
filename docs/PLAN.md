@@ -486,6 +486,10 @@ so it's now at most 120 there. A test for the exact cut found this.
 - **The zip has everything rewind needs to run.** Microsoft's C runtime is built into
   the programs (`crt-static`), because a PC without the Visual C++ Redistributable
   couldn't start them otherwise. FFmpeg stays as separate DLLs, as its license asks.
+- **The zip is portable because of `portable.txt`.** With that file beside the program,
+  settings, buffer, logs and the DLL for games go into `data` there, and otherwise into
+  AppData. The installer leaves the file out. Both can be on one PC: each has its own
+  buffer, and the hotkey belongs to the one that started first.
 - **The license texts of all crates are collected from their sources** when packing.
   Packing fails if a crate comes without one and isn't under Apache-2.0 or WTFPL.
 - **The programs aren't signed**, so Windows may warn at the first start. A certificate

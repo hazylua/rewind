@@ -8,12 +8,12 @@ mod timeline;
 mod tray;
 mod viewer;
 
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, Weak};
+use std::thread;
 use std::time::{Duration, Instant};
-use std::{env, thread};
 
-use anyhow::{Context, anyhow};
+use anyhow::anyhow;
 use crossbeam_channel::{Receiver, bounded};
 use eframe::egui::{self, Key, ViewportCommand};
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
@@ -29,6 +29,7 @@ use crate::audio::Heard;
 use crate::buffer::{self, BufferFolder, Change, Earlier, Recording, Report, Segments, Status};
 use crate::capture::{self, Wanted};
 use crate::config;
+use crate::folders;
 use crate::messages::message;
 use crate::review::{Command, Playback, Review};
 use chooser::{Chooser, Settling};
@@ -62,7 +63,7 @@ pub enum First {
 
 pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     let Launch { settings, config, stop, first } = launch;
-    let folder = state_folder()?;
+    let folder = folders::data()?;
     let requests = Arc::new(Requests::default());
     let (mut wanted, mut duration, mut hidden, mut instance) = (None, None, false, None);
     if let First::Record(title, length) = &first {
@@ -158,13 +159,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
 }
 
 pub fn quit() -> anyhow::Result<()> {
-    instance::end_first(&state_folder()?, CLIP_SAVE_PATIENCE)
-}
-
-fn state_folder() -> anyhow::Result<PathBuf> {
-    let local = env::var_os("LOCALAPPDATA")
-        .with_context(|| message!("app.missingVariable", name = "LOCALAPPDATA"))?;
-    Ok(Path::new(&local).join("rewind"))
+    instance::end_first(&folders::data()?, CLIP_SAVE_PATIENCE)
 }
 
 const OUT_OF_SIGHT: [f32; 2] = [-20_000.0, -20_000.0];
