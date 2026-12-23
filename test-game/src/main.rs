@@ -7,6 +7,7 @@ mod direct3d12;
 mod load;
 mod options;
 mod overlay;
+mod own_direct3d12;
 mod picture;
 mod window;
 

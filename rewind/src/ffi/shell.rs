@@ -1,7 +1,39 @@
-use windows::Win32::Foundation::ERROR_SUCCESS;
+use std::ops::RangeInclusive;
+
+use windows::Win32::Foundation::{ERROR_SUCCESS, HWND};
 use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows::Win32::UI::Shell::{
+    NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW,
+};
 use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON};
 use windows::core::w;
+
+const ICON_NUMBERS: RangeInclusive<u32> = 1..=8;
+
+pub fn notify(icon_window: usize, title: &str, text: &str) -> bool {
+    let mut notification = NOTIFYICONDATAW {
+        cbSize: size_of::<NOTIFYICONDATAW>() as u32,
+        hWnd: HWND(icon_window as *mut _),
+        uFlags: NIF_INFO,
+        dwInfoFlags: NIIF_WARNING,
+        ..Default::default()
+    };
+    copy_text(title, &mut notification.szInfoTitle);
+    copy_text(text, &mut notification.szInfo);
+    ICON_NUMBERS.into_iter().any(|number| {
+        notification.uID = number;
+        // SAFETY: the pointer refers to a live local with its size in it, and any window
+        // and number may be passed.
+        unsafe { Shell_NotifyIconW(NIM_MODIFY, &notification) }.as_bool()
+    })
+}
+
+fn copy_text(text: &str, field: &mut [u16]) {
+    let room = field.len() - 1;
+    for (unit, letter) in field[..room].iter_mut().zip(text.encode_utf16()) {
+        *unit = letter;
+    }
+}
 
 pub fn is_taskbar_light() -> bool {
     let mut value = 0u32;
@@ -26,4 +58,23 @@ pub fn small_icon_size() -> u32 {
     // SAFETY: reading a system metric has no preconditions.
     let size = unsafe { GetSystemMetrics(SM_CXSMICON) };
     u32::try_from(size).unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_long_text_is_cut_and_still_ends_with_a_zero() {
+        let mut field = [0; 4];
+        copy_text("ab", &mut field);
+        assert_eq!(field, [97, 98, 0, 0]);
+        copy_text("abcdef", &mut field);
+        assert_eq!(field, [97, 98, 99, 0]);
+    }
+
+    #[test]
+    fn a_window_without_an_icon_shows_no_notification() {
+        assert!(!notify(0, "title", "text"));
+    }
 }

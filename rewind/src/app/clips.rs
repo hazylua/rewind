@@ -10,6 +10,7 @@ use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
 use self_egui::widgets::{Row, Tone, has_sidebar, notice, rows, work_area};
 
+use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
@@ -186,13 +187,14 @@ impl OpenClip {
         let view = Arc::new(BufferView::of_clip(repaint.clone(), name, source, segments));
         let review = Review::start(&view, repaint)?;
         review.send(Command::Show { time: Ticks(0), exact: true });
-        let (viewer, timeline) = (Viewer::default(), Timeline::default());
+        let (viewer, timeline) = (Viewer::default(), Timeline::of_clip());
         Ok(Self { path, view, review, viewer, timeline })
     }
 
     fn show(&mut self, ui: &mut Ui) {
         let (segments, screen) = (self.view.segments(), self.review.screen());
         self.review.thumbnails.update();
+        shortcuts::show_for_clip(ui);
         self.timeline.show(ui, &segments, &[], &screen, &self.review, None);
         self.viewer.show(ui, &screen, &self.review, recorded(&segments), Showing::Clip);
     }

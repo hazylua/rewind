@@ -54,7 +54,9 @@ This records the window into a buffer of short files in `%LOCALAPPDATA%\rewind\b
 In the window:
 
 - Click or drag on the timeline to go to a moment. Dragging shows the nearest keyframe, letting go the exact frame.
-- The mouse wheel zooms the timeline. Drag it with the right or middle button, or use the scrollbar, to move along.
+- The timeline shows the last seconds up close, and the bar above it is the whole buffer. While the picture is live, the timeline follows the newest frames. It holds still as soon as you scroll, click or pause. **Live** goes back to the newest.
+- Scroll with the mouse wheel, by dragging the bar, by dragging the timeline with the right or middle button, or with the left and right arrow keys. Ctrl and the wheel zoom, as do + and -.
+- Shift with an arrow key moves the picture by a second. Home goes to the oldest frame, and End to the newest.
 - Space plays and pauses. L plays forwards and J backwards, each press doubling the speed up to 8x. K pauses. Above 2x only keyframes are shown.
 - `,` and `.` step one frame back and forward. Frames that only repeat the picture before them are skipped. Next to the frame's number and time is how long after the frame before it appeared.
 - I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose. **Fast** copies it without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked. **Exact** saves exactly the frames you marked, and encodes the ones before the first keyframe again.
@@ -101,7 +103,7 @@ Every pull request is formatted, linted and tested on GitHub with [checks.yml](.
 - `check_encoders` tries every video encoder on this PC in the order rewind does, and prints how long each takes per frame. rewind uses the first one that works, and Settings shows which.
 - `check_stepping 60` records a running `framecounter` for 60 seconds, steps through all of it in both directions, jumps around in it, and fails if any number is missing, repeated or wrong. It prints how long the steps took. With a title after the seconds, it records that window with game capture instead, for example one of `test-game`.
 - `test-game` draws its frame number with Direct3D 11 or 12, at any frame rate, and prints how long each Present took. `--load` keeps the graphics card busy.
-- `check_game_capture` records `test-game` with game capture at several frame rates, sizes and formats, and fails if a frame is missing, repeated or wrong. Above the speed the PC can copy, it fails if a lost frame isn't counted. `--overlays` runs it beside a stand-in for another program's overlay instead. `--warp` draws without a graphics card, `--hidden` without a window, and `--encode` checks the finished recording. Build everything first with `cargo build --workspace`.
+- `check_game_capture` records `test-game` with game capture at several frame rates, sizes and formats, and fails if a frame is missing, repeated or wrong. Above the speed the PC can copy, it fails if a lost frame isn't counted. `--overlays` runs it beside a stand-in for another program's overlay instead. `--own-d3d12 third_party\direct3d12` makes the game use its own copy of Direct3D 12, which `tools\fetch-direct3d12.ps1` downloads. `--warp` draws without a graphics card, `--hidden` without a window, and `--encode` checks the finished recording. Build everything first with `cargo build --workspace`.
 - `zero_copy_test` takes the same options as `rewind record`, runs for 10 s by default and fails if frames can't go straight to the hardware encoder as textures. It supports NVIDIA and AMD adapters.
 
 ## Limits

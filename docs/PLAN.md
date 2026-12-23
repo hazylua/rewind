@@ -435,6 +435,10 @@ Why the 99th percentile is lower with rewind isn't known.
   window title, and the same parameter sets for picture and sound. Otherwise it's
   deleted, as it was at every start before. A new buffer for changed settings always
   starts empty, because the user was asked.
+- **The timeline is a close-up that only moves while the picture is live.** Otherwise it
+  would slide away under the pointer, since the buffer keeps growing at one end and
+  losing its oldest part at the other. It shows as many seconds as fit with one picture
+  per segment. While it plays, it turns a page when the playhead reaches the edge.
 - **The gap between two runs is one second on the timeline.** A real gap of a night
   would make the timeline useless.
 - **A label shows the date and time each run started.** They're in `runs.txt` beside the
@@ -578,6 +582,9 @@ the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 
   and the hook looks again. Direct3D 12 gives a game the same device twice, so a new swap
   chain can look like the old one and still have another queue. If an overlay runs around
   the hook, its queues don't count: their callers include the game's call of Present.
+- **A game can bring its own Direct3D 12.** Its queues then run code from its own
+  `D3D12Core.dll`, not from the copy in Windows that the hook patched first. The hook
+  makes a queue on the game's device to find that code, and patches it as well.
 - **It lets go of the game's device early**: before the window gets a new swap chain, and
   once the device is lost. Otherwise the game can't make a new one and ends.
 - **With less than 128 KB of stack left it only passes the call on**, and the frame counts
@@ -605,8 +612,11 @@ the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 
 - **The DLL is copied to `%LOCALAPPDATA%\rewind\hook` first**, under a name with its
   version and contents. Games keep that copy open, so an update can replace the
   installed file. Copies that no game uses are deleted at the next start.
-- **A game without frames yet is recorded as a window.** If it presents one within a
-  minute, rewind changes to game capture.
+- **A game without frames yet is recorded as a window.** rewind changes to game capture
+  with its first frame. After 15 seconds without one it says why, writes to the log what
+  the hook saw instead, and goes on waiting.
+- **The capture in use is always on screen**, and falling back to window capture also
+  shows a Windows notification, since rewind is usually behind the game.
 - **`game-link` is the memory both sides share**, in a crate without dependencies, so
   that they can't disagree about its layout.
 - **The code is written from Microsoft's documentation.** OBS and HesteClips do the same

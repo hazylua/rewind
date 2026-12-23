@@ -71,6 +71,12 @@ jobs:
       - name: Record a test game that has an overlay
         run: target\debug\check_game_capture.exe --warp --hidden --overlays --width 400 --height 240
 
+      - name: Get Direct3D 12 as games bring it along
+        run: powershell -ExecutionPolicy Bypass -File tools\fetch-direct3d12.ps1
+
+      - name: Record a test game that brings its own Direct3D 12
+        run: target\debug\check_game_capture.exe --warp --hidden --own-d3d12 third_party\direct3d12 --width 400 --height 240
+
       - name: Encode every frame of a test game
         run: target\debug\check_game_capture.exe --warp --encode
 

@@ -9,6 +9,7 @@ use rewind_core::settings::Settings;
 use rewind_core::timeline::recorded;
 
 use super::selection::Marks;
+use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
@@ -17,6 +18,8 @@ use crate::messages::message;
 use crate::review::{Command, Review};
 
 pub type Outcome = Arc<Mutex<Option<anyhow::Result<Report>>>>;
+
+pub type Notify = Box<dyn Fn(&str) + Send + Sync>;
 
 pub struct Session {
     pub view: Arc<BufferView>,
@@ -35,15 +38,19 @@ pub struct Start {
     pub duration: Option<Duration>,
     pub stop: Receiver<()>,
     pub outcome: Outcome,
+    pub notify: Option<Notify>,
 }
 
 impl Session {
-    pub fn start(ctx: &Context, start: Start) -> std::io::Result<Self> {
+    pub fn start(ctx: &Context, mut start: Start) -> std::io::Result<Self> {
         let repaint = {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
         };
         let view = Arc::new(BufferView::new(repaint.clone()));
+        if let Some(notify) = start.notify.take() {
+            view.notify_with(notify);
+        }
         let review = Review::start(&view, repaint)?;
         review.send(Command::Live);
         let recorder = Recorder::start(start, &view)?;
@@ -53,7 +60,7 @@ impl Session {
             recorder,
             visible: false,
             viewer: Viewer::default(),
-            timeline: Timeline::default(),
+            timeline: Timeline::of_buffer(),
             marks: Marks::default(),
         })
     }
@@ -83,10 +90,13 @@ impl Session {
         ui.with_layout(Layout::bottom_up(Align::Min), |ui: &mut egui::Ui| {
             self.marks.show(ui, frame, &segments, &screen, clips_folder, &self.view);
             self.marks.keep(&segments, &self.review);
+            shortcuts::show_for_buffer(ui);
             let selection = Some(&mut self.marks.selection);
             self.timeline.show(ui, &segments, &status.runs, &screen, &self.review, selection);
-            let showing = Showing::Buffer(status.recording);
-            self.viewer.show(ui, &screen, &self.review, span, showing);
+            let showing = Showing::Buffer(status.recording, self.timeline.follows_newest());
+            if self.viewer.show(ui, &screen, &self.review, span, showing) {
+                self.timeline.follow_newest();
+            }
         });
     }
 
@@ -112,7 +122,7 @@ impl Recorder {
     fn start(start: Start, view: &Arc<BufferView>) -> std::io::Result<Self> {
         let (changes, changed) = unbounded();
         let view = Arc::clone(view);
-        let Start { settings, wanted, earlier, duration, stop, outcome } = start;
+        let Start { settings, wanted, earlier, duration, stop, outcome, .. } = start;
         let controls = Controls { stop, changes: changed };
         let record = move || {
             let mut result = buffer::run(&settings, &wanted, earlier, duration, &controls, &view);

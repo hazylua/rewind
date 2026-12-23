@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::ffi::c_void;
 use std::mem::transmute;
 use std::ptr::null_mut;
-use std::sync::atomic::{AtomicPtr, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use code_patch::{Image, Patch, Start};
@@ -45,6 +45,7 @@ const CREATE_SWAP_CHAIN_FOR_WINDOW_INDEX: usize = 15;
 const LEAST_STACK: usize = 128 * 1024;
 const MOST_RESTORED: u32 = 3;
 const MOST_SILENT_CHECKS: u32 = 50;
+const NO_DEVICE: usize = 0;
 
 type Present = unsafe extern "system" fn(*mut c_void, u32, DXGI_PRESENT) -> HRESULT;
 type Present1 = unsafe extern "system" fn(
@@ -89,9 +90,12 @@ static RESIZE_BUFFERS1: Detour = Detour::new(8);
 static EXECUTE_COMMAND_LISTS: Detour = Detour::new(16);
 static CREATE_SWAP_CHAIN: Detour = Detour::new(32);
 static CREATE_SWAP_CHAIN_FOR_WINDOW: Detour = Detour::new(64);
+static EXECUTE_COMMAND_LISTS_OF_GAME: Detour = Detour::new(128);
 
 static INSTALLING: Mutex<()> = Mutex::new(());
 static PRESENTS: AtomicU64 = AtomicU64::new(0);
+static NOTED_DEVICE: AtomicUsize = AtomicUsize::new(NO_DEVICE);
+static DEVICE_TO_HOOK: Mutex<Option<ID3D12Device>> = Mutex::new(None);
 
 thread_local! {
     static RUNNING: Cell<u32> = const { Cell::new(0) };
@@ -292,13 +296,27 @@ unsafe extern "system" fn execute_command_lists(
     count: u32,
     lists: *const *mut c_void,
 ) {
-    let call = EXECUTE_COMMAND_LISTS.enter();
+    // SAFETY: these are the game's own arguments.
+    unsafe { execute(&EXECUTE_COMMAND_LISTS, queue, count, lists) }
+}
+
+unsafe extern "system" fn execute_command_lists_of_game(
+    queue: *mut c_void,
+    count: u32,
+    lists: *const *mut c_void,
+) {
+    // SAFETY: these are the game's own arguments.
+    unsafe { execute(&EXECUTE_COMMAND_LISTS_OF_GAME, queue, count, lists) }
+}
+
+unsafe fn execute(detour: &Detour, queue: *mut c_void, count: u32, lists: *const *mut c_void) {
+    let call = detour.enter();
     // SAFETY: the pointer leads to this method.
     let next = unsafe { transmute::<*mut c_void, ExecuteCommandLists>(call.next) };
     if call.is_outermost {
         guarded(|| direct3d12::note_queue(queue));
     }
-    // SAFETY: these are the game's own arguments.
+    // SAFETY: the caller passes on the game's own arguments.
     unsafe { next(queue, count, lists) }
 }
 
@@ -339,6 +357,27 @@ unsafe extern "system" fn create_swap_chain_for_window(
 pub fn is_inside_another(chain: &IDXGISwapChain) -> bool {
     PRESENT.has_another_outside(chain, PRESENT_INDEX)
         || PRESENT1.has_another_outside(chain, PRESENT1_INDEX)
+}
+
+pub fn presents() -> u64 {
+    PRESENTS.load(Ordering::Relaxed)
+}
+
+pub fn note_device(device: &ID3D12Device) {
+    let address = device.as_raw() as usize;
+    if NOTED_DEVICE.swap(address, Ordering::AcqRel) != address {
+        *lock_device() = Some(device.clone());
+    }
+}
+
+pub fn forget_device() {
+    let device = lock_device().take();
+    NOTED_DEVICE.store(NO_DEVICE, Ordering::Release);
+    drop(device);
+}
+
+fn lock_device() -> MutexGuard<'static, Option<ID3D12Device>> {
+    DEVICE_TO_HOOK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 fn has_room() -> bool {
@@ -395,13 +434,16 @@ impl Installed {
         }
         if !self.direct3d12 && is_loaded(w!("d3d12.dll")) && is_loaded(w!("dxgi.dll")) {
             let queue = create_direct3d12_queue()?;
-            // SAFETY: every command queue has this method at this index.
-            unsafe {
-                let ours = execute_command_lists as ExecuteCommandLists as *mut c_void;
-                EXECUTE_COMMAND_LISTS.install(&queue, EXECUTE_COMMAND_LISTS_INDEX, ours)?;
-            }
+            install_on_queue(&queue)?;
             install_on_swap_chain(&queue.cast()?)?;
             self.direct3d12 = true;
+        }
+        let device = lock_device().take();
+        if let Some(device) = device {
+            match create_queue(&device) {
+                Ok(queue) => install_on_queue(&queue)?,
+                Err(_) => NOTED_DEVICE.store(NO_DEVICE, Ordering::Release),
+            }
         }
         self.keep_in_place()
     }
@@ -414,8 +456,10 @@ impl Installed {
         for (detour, _, ours) in on_factory() {
             detour.keep(ours)?;
         }
-        EXECUTE_COMMAND_LISTS.keep(execute_command_lists as ExecuteCommandLists as *mut c_void)?;
-        let presents = PRESENTS.load(Ordering::Relaxed);
+        for (detour, ours) in on_queues() {
+            detour.keep(ours)?;
+        }
+        let presents = presents();
         if are_first || presents != self.presents {
             self.silent_checks = 0;
         } else {
@@ -427,6 +471,28 @@ impl Installed {
         }
         Ok(())
     }
+}
+
+fn on_queues() -> [(&'static Detour, *mut c_void); 2] {
+    [
+        (&EXECUTE_COMMAND_LISTS, execute_command_lists as ExecuteCommandLists as *mut c_void),
+        (
+            &EXECUTE_COMMAND_LISTS_OF_GAME,
+            execute_command_lists_of_game as ExecuteCommandLists as *mut c_void,
+        ),
+    ]
+}
+
+fn install_on_queue(queue: &ID3D12CommandQueue) -> code_patch::Result<()> {
+    let mut installed = Err(code_patch::Error::Changed);
+    for (detour, ours) in on_queues() {
+        // SAFETY: every command queue has this method at this index.
+        installed = unsafe { detour.install(queue, EXECUTE_COMMAND_LISTS_INDEX, ours) };
+        if !matches!(installed, Err(code_patch::Error::Changed)) {
+            break;
+        }
+    }
+    installed
 }
 
 fn on_swap_chain() -> [(&'static Detour, usize, *mut c_void); 4] {
@@ -576,14 +642,19 @@ fn create_direct3d12_queue() -> Result<ID3D12CommandQueue> {
     ) -> HRESULT;
     let create = loaded_function(w!("d3d12.dll"), s!("D3D12CreateDevice"))?;
     let mut device: Option<ID3D12Device> = None;
-    let description =
-        D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
     // SAFETY: this is the function's documented signature, a null adapter asks for the
     // default one, and it fills in a live local.
     unsafe {
         let create = transmute::<unsafe extern "system" fn() -> isize, Create>(create);
         create(null_mut(), D3D_FEATURE_LEVEL_11_0, &ID3D12Device::IID, (&raw mut device).cast())
             .ok()?;
-        device.ok_or_else(windows::core::Error::empty)?.CreateCommandQueue(&description)
     }
+    create_queue(&device.ok_or_else(windows::core::Error::empty)?)
+}
+
+fn create_queue(device: &ID3D12Device) -> Result<ID3D12CommandQueue> {
+    let description =
+        D3D12_COMMAND_QUEUE_DESC { Type: D3D12_COMMAND_LIST_TYPE_DIRECT, ..Default::default() };
+    // SAFETY: the device is live, and the description is a live local.
+    unsafe { device.CreateCommandQueue(&description) }
 }

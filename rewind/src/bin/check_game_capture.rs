@@ -55,7 +55,15 @@ const BESIDE_OVERLAYS: [&str; 12] = [
     "--fps 144 --decoy",
 ];
 
+const WITH_OWN_DIRECT3D12: [&str; 4] = [
+    "--api 12 --fps 60",
+    "--api 12 --fps 144 --second-queue",
+    "--api 12 --fps 144 --resize",
+    "--api 12 --fps 144 --composition --border 2",
+];
+
 fn main() -> anyhow::Result<()> {
+    let mut own_direct3d12 = None;
     let mut extra = String::new();
     let mut only = None;
     let mut encode = false;
@@ -65,6 +73,10 @@ fn main() -> anyhow::Result<()> {
     while let Some(argument) = arguments.next() {
         if argument == "--only" {
             only = arguments.next();
+            continue;
+        }
+        if argument == "--own-d3d12" {
+            own_direct3d12 = arguments.next();
             continue;
         }
         if argument == "--encode" {
@@ -94,6 +106,15 @@ fn main() -> anyhow::Result<()> {
             record(&format!("{only}{extra}"), adapter).and_then(|o| all_accounted_for(&o)),
         );
         return if failures == 0 { Ok(()) } else { bail!("failed") };
+    }
+    if let Some(folder) = own_direct3d12 {
+        for case in WITH_OWN_DIRECT3D12 {
+            let options = format!("{case} --own-d3d12 {folder} --seconds 4{extra}");
+            let result = record(&options, adapter).and_then(|outcome| every_frame(&outcome));
+            check(&format!("own Direct3D 12: {case}"), result);
+        }
+        ensure!(failures == 0, "{failures} checks failed");
+        return Ok(());
     }
     if encode {
         ffmpeg_next::init()?;

@@ -1,6 +1,6 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-pub const LAYOUT: u32 = 1;
+pub const LAYOUT: u32 = 2;
 pub const SLOTS: usize = 8;
 pub const START_MESSAGE: &str = "rewind-game-capture-start";
 pub const HOOK_PROCEDURE: &str = "rewind_receive_message";
@@ -39,6 +39,17 @@ impl Refusal {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u32)]
+pub enum Obstacle {
+    OtherWindow = 1,
+    NoQueue,
+}
+
+impl Obstacle {
+    const ALL: [Self; 2] = [Self::OtherWindow, Self::NoQueue];
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Frame {
     pub presented_at: u64,
     pub fence: u64,
@@ -72,6 +83,8 @@ pub struct Shared {
     lost: AtomicU64,
     written: AtomicU64,
     read: AtomicU64,
+    presents: AtomicU64,
+    obstacle: AtomicU32,
     slots: [Slot; SLOTS],
 }
 
@@ -114,6 +127,23 @@ impl Shared {
     pub fn refusal(&self) -> Option<Refusal> {
         let number = self.refusal.load(Ordering::Acquire);
         Refusal::ALL.into_iter().find(|refusal| *refusal as u32 == number)
+    }
+
+    pub fn meet(&self, obstacle: Obstacle) {
+        self.obstacle.store(obstacle as u32, Ordering::Relaxed);
+    }
+
+    pub fn obstacle(&self) -> Option<Obstacle> {
+        let number = self.obstacle.load(Ordering::Relaxed);
+        Obstacle::ALL.into_iter().find(|obstacle| *obstacle as u32 == number)
+    }
+
+    pub fn set_presents(&self, presents: u64) {
+        self.presents.store(presents, Ordering::Relaxed);
+    }
+
+    pub fn presents(&self) -> u64 {
+        self.presents.load(Ordering::Relaxed)
     }
 
     pub fn end(&self) {
@@ -260,6 +290,15 @@ mod tests {
         shared.refuse(Refusal::PixelFormat);
         shared.refuse(Refusal::Crashed);
         assert_eq!(shared.refusal(), Some(Refusal::PixelFormat));
+    }
+
+    #[test]
+    fn the_last_obstacle_is_the_one_that_counts() {
+        let shared = Shared::default();
+        assert_eq!(shared.obstacle(), None);
+        shared.meet(Obstacle::OtherWindow);
+        shared.meet(Obstacle::NoQueue);
+        assert_eq!(shared.obstacle(), Some(Obstacle::NoQueue));
     }
 
     #[test]

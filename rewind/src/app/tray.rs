@@ -134,6 +134,15 @@ impl Tray {
         self.icon.set_tooltip(Some(text))
     }
 
+    pub fn notifier(&self) -> impl Fn(&str) + Send + Sync + use<> {
+        let window = self.icon.window_handle() as usize;
+        move |text| {
+            if !shell::notify(window, message!("capture.window"), text) {
+                tracing::warn!("Windows didn't take the notification");
+            }
+        }
+    }
+
     pub fn follow_taskbar(&mut self) {
         let look = TrayLook::now();
         if look == self.look {

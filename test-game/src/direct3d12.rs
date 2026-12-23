@@ -9,11 +9,12 @@ use windows::Win32::Graphics::Direct3D::D3D_FEATURE_LEVEL_11_0;
 use windows::Win32::Graphics::Direct3D12::*;
 use windows::Win32::Graphics::Dxgi::Common::{DXGI_FORMAT_UNKNOWN, DXGI_SAMPLE_DESC};
 use windows::Win32::Graphics::Dxgi::*;
-use windows::core::{Error, Interface, Result};
+use windows::core::{Error, IUnknown, Interface, Result};
 
 use crate::chain::{Composition, open_for_composition, open_for_window};
 use crate::options::Options;
 use crate::overlay::Objects;
+use crate::own_direct3d12 as own;
 use crate::picture::{WHITE, picture};
 use crate::window::Window;
 
@@ -92,14 +93,16 @@ impl Renderer {
         // SAFETY: every pointer refers to a live local, and the window is open.
         unsafe {
             let factory: IDXGIFactory4 = CreateDXGIFactory1()?;
-            let mut device = None;
-            if options.warp {
-                let adapter: IDXGIAdapter = factory.EnumWarpAdapter()?;
-                D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut device)?;
-            } else {
-                D3D12CreateDevice(None, D3D_FEATURE_LEVEL_11_0, &mut device)?;
-            }
-            let device: ID3D12Device = device.ok_or_else(Error::empty)?;
+            let adapter: Option<IUnknown> =
+                if options.warp { Some(factory.EnumWarpAdapter()?) } else { None };
+            let device = match &options.own_direct3d12 {
+                Some(folder) => own::create_device(folder, adapter.as_ref())?,
+                None => {
+                    let mut device: Option<ID3D12Device> = None;
+                    D3D12CreateDevice(adapter.as_ref(), D3D_FEATURE_LEVEL_11_0, &mut device)?;
+                    device.ok_or_else(Error::empty)?
+                }
+            };
             let queue: ID3D12CommandQueue =
                 device.CreateCommandQueue(&D3D12_COMMAND_QUEUE_DESC {
                     Type: kind,
