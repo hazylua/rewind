@@ -57,6 +57,8 @@ fn named(name: &'static str, size: f32) -> FontId {
     FontId::new(size, FontFamily::Name(name.into()))
 }
 
+const SCROLLBAR: f32 = 4.0;
+
 pub fn mono(size: f32) -> FontId {
     FontId::new(size, FontFamily::Monospace)
 }
@@ -112,10 +114,21 @@ fn apply(style: &mut Style, colors: &Colors) {
     spacing.button_padding = vec2(3.0, 1.0) * tokens::SIZE_SPACE;
     spacing.interact_size.y = tokens::SIZE_CONTROL_H;
     spacing.window_margin = Margin::same(12);
-    spacing.scroll = ScrollStyle::solid();
-    spacing.scroll.bar_width = 4.0;
-    spacing.scroll.bar_inner_margin = 2.0;
-    spacing.scroll.bar_outer_margin = 2.0;
+    spacing.scroll = ScrollStyle {
+        floating: true,
+        bar_width: SCROLLBAR,
+        floating_width: SCROLLBAR,
+        bar_inner_margin: 2.0,
+        bar_outer_margin: 2.0,
+        floating_allocated_width: 8.0,
+        dormant_background_opacity: 0.0,
+        active_background_opacity: 0.0,
+        interact_background_opacity: 0.0,
+        dormant_handle_opacity: 1.0,
+        active_handle_opacity: 1.0,
+        interact_handle_opacity: 1.0,
+        ..ScrollStyle::solid()
+    };
 
     let hairline = Stroke::new(1.0, colors.border);
     let control = |fill, border, text| WidgetVisuals {
@@ -132,6 +145,9 @@ fn apply(style: &mut Style, colors: &Colors) {
     visuals.widgets.hovered = control(colors.surface, colors.border_strong, colors.text);
     visuals.widgets.active = visuals.widgets.hovered;
     visuals.widgets.open = visuals.widgets.hovered;
+    visuals.widgets.inactive.bg_fill = mix(colors.bg, colors.border_strong, 0.5);
+    visuals.widgets.hovered.bg_fill = colors.border_strong;
+    visuals.widgets.active.bg_fill = colors.text_muted;
     visuals.selection.bg_fill = mix(colors.surface, colors.accent, 0.2);
     visuals.selection.stroke = Stroke::new(1.0, colors.text);
     visuals.weak_text_color = Some(colors.text_muted);

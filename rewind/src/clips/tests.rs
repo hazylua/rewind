@@ -31,6 +31,8 @@ impl Drop for Folder {
     }
 }
 
+const TITLE: &str = "Test: The Game";
+
 fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
     let buffer = folder.0.join("buffer");
     fs::create_dir_all(&buffer).unwrap();
@@ -51,13 +53,14 @@ fn save_test_clip(folder: &Folder) -> (PathBuf, Vec<Segment>) {
         frames: 0..segment.index.frames.len(),
     };
     let clip = Copied {
+        title: TITLE.to_owned(),
         start: segments[0].index.start,
         end: segments[segments.len() - 1].index.end,
         parts: segments.iter().map(part).collect(),
         formats,
         lead: None,
     };
-    (save_clip(&clip, &folder.0.join("clips"), "test").unwrap(), segments)
+    (save_clip(&clip, &folder.0.join("clips")).unwrap(), segments)
 }
 
 fn frames(segments: &[Segment]) -> Vec<rewind_core::index::FrameEntry> {
@@ -144,19 +147,24 @@ fn the_list_follows_the_folder() {
     let copy = clips.join("Renamed copy.MP4");
     fs::copy(&path, &copy).unwrap();
     fs::write(clips.join("broken.mp4"), "not a video").unwrap();
+    fs::write(clips.join("Old game 2026-12-21 10.26.50.mp4"), "not a video").unwrap();
     fs::write(clips.join("unfinished.mp4.part"), "").unwrap();
     fs::write(clips.join("notes.txt"), "").unwrap();
 
     let found = scan(clips, &[]).unwrap();
-    assert_eq!(found.len(), 3);
+    assert_eq!(found.len(), 4);
     let named = |name: &str| found.iter().find(|clip| clip.name == name);
     assert_eq!(named("broken").unwrap().length, None);
+    assert_eq!(named("broken").unwrap().title, None);
+    let old = named("Old game 2026-12-21 10.26.50").unwrap();
+    assert_eq!(old.title.as_deref(), Some("Old game"));
+    assert_eq!(named("Renamed copy").unwrap().title.as_deref(), Some(TITLE));
     let length = named("Renamed copy").unwrap().length.unwrap();
     let expected = recorded[recorded.len() - 1].index.end - recorded[0].index.start;
     assert!((length - expected).as_millis_f64().abs() < 50.0, "{length:?}, not {expected:?}");
 
     fs::remove_file(&copy).unwrap();
     let left = scan(clips, &found).unwrap();
-    assert_eq!(left.len(), 2);
+    assert_eq!(left.len(), 3);
     assert!(scan(&clips.join("missing"), &[]).unwrap().is_empty());
 }

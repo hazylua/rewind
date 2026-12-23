@@ -190,7 +190,13 @@ fn every_frame(outcome: &Outcome) -> anyhow::Result<String> {
     let numbers: Vec<_> = outcome.seen.iter().map(|frame| frame.number).collect();
     let faults = faults(&numbers);
     let some = &faults[..faults.len().min(4)];
-    ensure!(some.is_empty(), "{} lost, {} faults: {some:?}", outcome.lost, faults.len());
+    let first = numbers.first().copied().flatten();
+    ensure!(
+        some.is_empty(),
+        "{} lost, {} faults: {some:?}, first={first:?}",
+        outcome.lost,
+        faults.len()
+    );
     let last = numbers.last().copied().flatten();
     ensure!(
         last == outcome.presented.checked_sub(1),

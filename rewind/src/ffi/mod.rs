@@ -3,5 +3,6 @@
 pub mod d3d;
 pub mod ffmpeg;
 pub mod game;
+pub mod recycle_bin;
 pub mod shell;
 pub mod wgc;
