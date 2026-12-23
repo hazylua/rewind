@@ -122,6 +122,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Installer
 
       - name: Install, update and uninstall
+        timeout-minutes: 10
         run: powershell -ExecutionPolicy Bypass -File tools\installer\test.ps1
 
       # To try the wizard before it's merged.

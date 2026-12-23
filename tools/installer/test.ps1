@@ -18,8 +18,10 @@ function Assert-That($name, $condition) {
 }
 
 function Invoke-Setup([string[]]$options = @()) {
-    $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$PWD\target\package\setup.log"
-    (Start-Process $setup ($silent + $options) -Wait -PassThru).ExitCode
+    $silent = '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "`"/LOG=$PWD\target\package\setup.log`""
+    $process = [Diagnostics.Process]::Start($setup, ($silent + $options) -join ' ')
+    if (-not $process.WaitForExit(120000)) { throw 'The installer is still running after two minutes' }
+    $process.ExitCode
 }
 
 function Invoke-Uninstall([string[]]$options = @()) {
