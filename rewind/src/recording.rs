@@ -9,12 +9,13 @@ use crossbeam_channel::{RecvTimeoutError, bounded};
 use rewind_core::settings::Settings;
 use rewind_core::timing::FrameTimer;
 
-use crate::capture::{self, CaptureCounters, FrameReceiver};
+use crate::capture::{self, CaptureCounters, FrameReceiver, Method, Refusal};
 use crate::encode::{EncodeError, HandOff, Mp4Writer, VideoEncoder, VideoFormat};
 use crate::ffi::d3d::Gpu;
 use crate::messages::message;
 
 const WINDOW_CHECK: Duration = Duration::from_millis(250);
+const FRAME_PATIENCE: Duration = Duration::from_secs(5);
 
 pub struct Request {
     pub window: String,
@@ -31,6 +32,7 @@ pub struct Report {
     pub capped: u64,
     pub lost: u64,
     pub written: u64,
+    pub not_game: Option<String>,
 }
 
 pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> {
@@ -40,8 +42,18 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
     let (title, window) = capture::find_window(&request.window)?;
     let monitor = window.monitor().context(message!("capture.offMonitor"))?;
     let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
-    let format =
-        VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
+    let method = capture::choose_method(&gpu, window, settings, FRAME_PATIENCE);
+    let format = VideoFormat {
+        size: capture::captured_size(window, &method)?,
+        refresh_rate: monitor.refresh_rate()?,
+    };
+    let (link, why_not) = match method {
+        Method::Window => (None, None),
+        Method::Game(link) => (Some(link), None),
+        Method::WindowUntilFrames(_) => (None, Some(Refusal::NoFrames)),
+        Method::WindowInstead(refusal) => (None, Some(refusal)),
+    };
+    let not_game = why_not.map(|refusal| capture::why_not_game(&refusal));
     tracing::info!(title, ?format, "recording a window");
 
     let encoder = VideoEncoder::open(&gpu, format, settings, request.require_zero_copy)?;
@@ -51,8 +63,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
         .with_context(|| message!("terminal.cantCreate", path = request.output.display()))?;
 
     let counters = Arc::new(CaptureCounters::default());
-    let (capture, frames) =
-        capture::start(&gpu, window, format.size, settings, Arc::clone(&counters))?;
+    let (capture, frames) = capture::start(&gpu, window, link, settings, Arc::clone(&counters))?;
     let timer = FrameTimer::new(settings.keyframe_interval());
     let (finished, wait_for_finish) = bounded::<()>(1);
     let encoding = thread::Builder::new().name("encode".to_owned()).spawn(move || {
@@ -78,6 +89,7 @@ pub fn record(settings: &Settings, request: &Request) -> anyhow::Result<Report> 
         capped: counters.capped.load(Ordering::Relaxed),
         lost: counters.lost.load(Ordering::Relaxed),
         written,
+        not_game,
     };
     tracing::info!(?report, "finished recording");
     Ok(report)

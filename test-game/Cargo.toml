@@ -1,0 +1,16 @@
+[package]
+name = "test-game"
+description = "Test window that presents numbered frames through Direct3D 11 or 12 at a chosen rate"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+rewind-core = { path = "../rewind-core" }
+windows = { workspace = true }
+
+[lints]
+workspace = true

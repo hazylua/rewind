@@ -1,4 +1,5 @@
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
 
 use ffmpeg_next::{Packet, Rational, Rescale, codec, decoder, format, frame, media};
 use rewind_core::audio_map::{SAMPLE_RATE, sample_time};
@@ -8,6 +9,21 @@ use rewind_core::time::Ticks;
 pub struct RecordedFrame {
     pub number: Option<u32>,
     pub shown_at: Ticks,
+}
+
+pub fn files(path: &Path) -> io::Result<Vec<PathBuf>> {
+    if !path.is_dir() {
+        return Ok(vec![path.to_owned()]);
+    }
+    let mut segments = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let file = entry?.path();
+        if file.extension().is_some_and(|extension| extension == "ts") {
+            segments.push(file);
+        }
+    }
+    segments.sort();
+    Ok(segments)
 }
 
 pub fn read_frames(path: &Path) -> Result<Vec<RecordedFrame>, ffmpeg_next::Error> {

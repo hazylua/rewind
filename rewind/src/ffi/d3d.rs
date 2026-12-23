@@ -1,11 +1,14 @@
 mod compare;
 mod compute;
+mod shared;
 
 use windows::Win32::Foundation::HMODULE;
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_UNKNOWN, D3D_FEATURE_LEVEL_11_0};
 use windows::Win32::Graphics::Direct3D11::*;
 use windows::Win32::Graphics::Direct3D12::{D3D12CreateDevice, ID3D12Device};
-use windows::Win32::Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter1, IDXGIFactory1};
+use windows::Win32::Graphics::Dxgi::{
+    CreateDXGIFactory1, DXGI_ADAPTER_FLAG_SOFTWARE, IDXGIAdapter1, IDXGIFactory1,
+};
 use windows::Win32::Graphics::Gdi::HMONITOR;
 use windows::core::Interface;
 use windows_capture::monitor::Monitor;
@@ -15,8 +18,9 @@ use crate::messages::message;
 pub use compare::Comparer;
 pub use compute::{
     ComputeQueue, Nv12Converter, Nv12Planes, Nv12Readback, SharedTextures, Texture,
-    create_bgra_texture,
+    create_bgra_texture, create_texture_like,
 };
+pub use shared::{SharedFence, open_texture};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -50,8 +54,9 @@ pub struct Gpu {
 impl Gpu {
     pub fn open(monitor: &Monitor, adapter_name: Option<&str>) -> Result<Self, Error> {
         let adapter = match adapter_name {
-            Some(name) => find_adapter(|adapter| adapter_name_contains(adapter, name))?
-                .ok_or_else(|| Error::NoAdapterNamed(name.to_owned()))?,
+            Some(name) => {
+                find_adapter_named(name)?.ok_or_else(|| Error::NoAdapterNamed(name.to_owned()))?
+            }
             None => find_adapter(|adapter| drives_monitor(adapter, monitor))?
                 .ok_or(Error::NoAdapterForMonitor)?,
         };
@@ -61,11 +66,17 @@ impl Gpu {
         let mut compute_device = None;
         // SAFETY: the out pointers refer to live locals for the whole call.
         let description = unsafe {
+            let description = adapter.GetDesc1()?;
+            let video = if is_software(&adapter)? {
+                Default::default()
+            } else {
+                D3D11_CREATE_DEVICE_VIDEO_SUPPORT
+            };
             D3D11CreateDevice(
                 &adapter,
                 D3D_DRIVER_TYPE_UNKNOWN,
                 HMODULE::default(),
-                D3D11_CREATE_DEVICE_BGRA_SUPPORT | D3D11_CREATE_DEVICE_VIDEO_SUPPORT,
+                D3D11_CREATE_DEVICE_BGRA_SUPPORT | video,
                 None,
                 D3D11_SDK_VERSION,
                 Some(&mut device),
@@ -73,7 +84,7 @@ impl Gpu {
                 Some(&mut context),
             )?;
             D3D12CreateDevice(&adapter, D3D_FEATURE_LEVEL_11_0, &mut compute_device)?;
-            adapter.GetDesc1()?
+            description
         };
         let device: ID3D11Device = device.ok_or_else(windows::core::Error::empty)?;
         let compute_device = compute_device.ok_or_else(windows::core::Error::empty)?;
@@ -117,6 +128,21 @@ fn find_adapter(
         }
     }
     Ok(None)
+}
+
+fn find_adapter_named(name: &str) -> Result<Option<IDXGIAdapter1>, Error> {
+    let software =
+        find_adapter(|adapter| Ok(is_software(adapter)? && adapter_name_contains(adapter, name)?))?;
+    match software {
+        Some(adapter) => Ok(Some(adapter)),
+        None => find_adapter(|adapter| adapter_name_contains(adapter, name)),
+    }
+}
+
+fn is_software(adapter: &IDXGIAdapter1) -> Result<bool, Error> {
+    // SAFETY: the adapter is live.
+    let description = unsafe { adapter.GetDesc1()? };
+    Ok(description.Flags & DXGI_ADAPTER_FLAG_SOFTWARE.0 as u32 != 0)
 }
 
 fn adapter_name_contains(adapter: &IDXGIAdapter1, name: &str) -> Result<bool, Error> {

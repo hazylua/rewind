@@ -136,6 +136,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
                 screen: SettingsScreen::new(&settings),
                 session: None,
                 renewal: None,
+                unaccepted: None,
                 settings,
                 config,
                 clips_folder,
@@ -239,6 +240,7 @@ struct App {
     screen: SettingsScreen,
     session: Option<Session>,
     renewal: Option<Renewal>,
+    unaccepted: Option<Settings>,
 
     settings: Settings,
     config: Option<PathBuf>,
@@ -413,7 +415,7 @@ impl eframe::App for App {
                         heard: status.heard,
                         failed: status.recording == Recording::Failed,
                     };
-                    let enabled = self.renewal.is_none();
+                    let enabled = self.renewal.is_none() && self.unaccepted.is_none();
                     let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation);
                     if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
                         self.apply(ui.ctx(), settings, &status, &segments);
@@ -424,6 +426,7 @@ impl eframe::App for App {
         if matches!(&self.renewal, Some(Renewal { step: Step::Asking, .. })) {
             self.ask_about_buffer(ui, &status, &segments);
         }
+        self.ask_about_game_capture(ui, &status, &segments);
     }
 
     fn on_exit(&mut self) {
@@ -461,6 +464,10 @@ impl App {
         status: &Status,
         segments: &Segments,
     ) {
+        if settings.needs_game_capture_accepted() {
+            self.unaccepted = Some(settings);
+            return;
+        }
         if self.session.is_none() {
             self.use_settings(ctx, settings);
             return;
@@ -550,6 +557,32 @@ impl App {
             }
             (Step::Emptying(_), _) => ctx.request_repaint_after(Duration::from_millis(10)),
             _ => {}
+        }
+    }
+
+    fn ask_about_game_capture(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
+        let Some(settings) = self.unaccepted.take() else { return };
+        let decision = dialog(
+            ui,
+            message!("gameCapture.use"),
+            |ui| {
+                ui.label(message!("gameCapture.warning"));
+            },
+            |ui| {
+                let accept = Button::new(Variant::Primary, message!("gameCapture.use"));
+                let accepted = ui.add(accept).clicked();
+                let cancel = Button::new(Variant::Secondary, message!("gameCapture.cancel"));
+                let cancelled = ui.add(cancel).clicked();
+                (accepted, cancelled)
+            },
+        );
+        match decision {
+            Some((true, _)) => {
+                let accepted = Settings { game_capture_accepted: true, ..settings };
+                self.apply(ui.ctx(), accepted, status, segments);
+            }
+            Some((false, false)) => self.unaccepted = Some(settings),
+            Some((false, true)) | None => ui.ctx().request_repaint(),
         }
     }
 

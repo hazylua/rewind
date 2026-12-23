@@ -9,6 +9,7 @@ pub mod config;
 pub mod encode;
 mod ffi;
 pub mod frame_check;
+pub mod game_check;
 pub mod hotkeys;
 pub mod logging;
 mod messages;

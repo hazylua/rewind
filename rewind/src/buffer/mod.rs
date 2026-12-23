@@ -41,6 +41,7 @@ pub use view::{BufferView, ClipFile, EncoderInUse, Files, Recording, Segments, S
 
 const CHECK: Duration = Duration::from_millis(250);
 const MESSAGES: usize = 16;
+const FRAME_PATIENCE: Duration = Duration::from_secs(3);
 
 #[derive(Debug)]
 pub struct Report {
@@ -82,8 +83,11 @@ pub fn run(
     }
     let monitor = window.monitor().context(message!("capture.offMonitor"))?;
     let gpu = Gpu::open(&monitor, settings.capture_adapter.as_deref())?;
-    let format =
-        VideoFormat { size: capture::visible_size(window)?, refresh_rate: monitor.refresh_rate()? };
+    let method = capture::choose_method(&gpu, window, settings, FRAME_PATIENCE);
+    let format = VideoFormat {
+        size: capture::captured_size(window, &method)?,
+        refresh_rate: monitor.refresh_rate()?,
+    };
     let folder = Arc::new(BufferFolder::open(&buffer_folder(settings)?)?);
     tracing::info!(title, ?format, "filling the buffer from a window");
 
@@ -145,7 +149,7 @@ pub fn run(
         gpu,
         settings,
         title,
-        window,
+        (window, method),
         Arc::clone(&captured),
         Arc::clone(view),
     )?;

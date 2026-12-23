@@ -8,7 +8,9 @@ use rewind_core::settings::FrameRateCap;
 use rewind_core::time::Ticks;
 use rewind_core::timing::FrameRateLimiter;
 
-use crate::ffi::d3d::{ComputeQueue, Error, Gpu, Texture, create_bgra_texture};
+use crate::ffi::d3d::{
+    ComputeQueue, Error, Gpu, Texture, create_bgra_texture, create_texture_like,
+};
 
 const TEXTURES: usize = 9;
 const MOST_TEXTURES: usize = 27;
@@ -82,15 +84,15 @@ impl FrameWriter {
             Ok(texture) => texture,
             Err(_) if self.textures < MOST_TEXTURES => {
                 self.textures += 1;
-                create_bgra_texture(&self.gpu, source.size)?
+                create_texture_like(&self.gpu, source)?
             }
             Err(_) => {
                 self.count_lost(captured_at);
                 return Ok(());
             }
         };
-        if texture.size != source.size {
-            texture = create_bgra_texture(&self.gpu, source.size)?;
+        if !texture.is_like(source) {
+            texture = create_texture_like(&self.gpu, source)?;
         }
         self.queue.copy(source, &texture)?;
         match self.filled.try_send(CapturedFrame { texture, captured_at }) {

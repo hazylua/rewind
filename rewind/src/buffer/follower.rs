@@ -8,10 +8,11 @@ use windows_capture::window::Window;
 use super::encoding::Source;
 use super::view::{BufferView, Recording};
 use crate::audio::{Block, Loopback};
-use crate::capture::{self, Capture, CaptureCounters, Target};
+use crate::capture::{self, Capture, CaptureCounters, Link, Method, Refusal, Target};
 use crate::ffi::d3d::Gpu;
 
 const SEARCH: Duration = Duration::from_secs(1);
+const FIRST_FRAME: Duration = Duration::from_secs(60);
 
 pub struct WindowFollower {
     gpu: Gpu,
@@ -21,6 +22,8 @@ pub struct WindowFollower {
     sources: Sender<Source>,
     current: Option<Current>,
     last_search: Instant,
+    awaited: Option<Awaited>,
+    refused: Option<Window>,
     view: Arc<BufferView>,
 }
 
@@ -30,12 +33,17 @@ struct Current {
     _sound: Option<Loopback>,
 }
 
+struct Awaited {
+    link: Link,
+    since: Instant,
+}
+
 impl WindowFollower {
     pub fn start(
         gpu: Gpu,
         settings: &Settings,
         title: String,
-        window: Window,
+        (window, method): (Window, Method),
         counters: Arc<CaptureCounters>,
         view: Arc<BufferView>,
     ) -> Result<(Self, Receiver<Source>), capture::Error> {
@@ -48,16 +56,23 @@ impl WindowFollower {
             sources: sender,
             current: None,
             last_search: Instant::now(),
+            awaited: None,
+            refused: None,
             view,
         };
-        follower.capture(window)?;
+        follower.capture(window, method)?;
         Ok((follower, sources))
     }
 
     pub fn check(&mut self) {
         if let Some(Current { window, capture, .. }) = &self.current {
-            if capture::is_open(*window) && !capture.has_failed() {
+            let window = *window;
+            if capture::is_open(window) && !capture.has_failed() {
+                self.look_for_first_frame(window);
                 return;
+            }
+            if matches!(capture, Capture::Game(_)) && capture.has_failed() {
+                self.refused = Some(window);
             }
             tracing::warn!("target lost: recording goes on when the program has a window again");
             self.stop_capture();
@@ -67,11 +82,37 @@ impl WindowFollower {
         }
         self.last_search = Instant::now();
         if let Some((_, window)) = self.target.find() {
-            match self.capture(window) {
+            let method = if self.refused == Some(window) {
+                Method::Window
+            } else {
+                capture::choose_method(&self.gpu, window, &self.settings, Duration::ZERO)
+            };
+            match self.capture(window, method) {
                 Ok(()) => tracing::info!("found the program's window again"),
                 Err(error) => tracing::warn!(%error, "can't capture the program's new window"),
             }
         }
+    }
+
+    fn look_for_first_frame(&mut self, window: Window) {
+        let Some(Awaited { link, since }) = self.awaited.take() else { return };
+        match link.wait_for_frames(Duration::ZERO) {
+            Ok(Some(_)) => {
+                tracing::info!("the game presents frames now: changing to game capture");
+                self.stop_capture();
+                if let Err(error) = self.capture(window, Method::Game(link)) {
+                    tracing::warn!(%error, "can't change to game capture");
+                    self.refused = Some(window);
+                }
+            }
+            Ok(None) if since.elapsed() > FIRST_FRAME => self.explain(&Refusal::NoFrames),
+            Ok(None) => self.awaited = Some(Awaited { link, since }),
+            Err(refusal) => self.explain(&refusal),
+        }
+    }
+
+    fn explain(&self, refusal: &Refusal) {
+        self.view.add_problem(capture::why_not_game(refusal));
     }
 
     pub fn recording(&self) -> Recording {
@@ -86,10 +127,22 @@ impl WindowFollower {
         self.stop_capture();
     }
 
-    fn capture(&mut self, window: Window) -> Result<(), capture::Error> {
-        let size = capture::visible_size(window)?;
+    fn capture(&mut self, window: Window, method: Method) -> Result<(), capture::Error> {
+        self.awaited = None;
+        let link = match method {
+            Method::Window => None,
+            Method::Game(link) => Some(link),
+            Method::WindowUntilFrames(link) => {
+                self.awaited = Some(Awaited { link, since: Instant::now() });
+                None
+            }
+            Method::WindowInstead(refusal) => {
+                self.explain(&refusal);
+                None
+            }
+        };
         let counters = Arc::clone(&self.counters);
-        let (capture, frames) = capture::start(&self.gpu, window, size, &self.settings, counters)?;
+        let (capture, frames) = capture::start(&self.gpu, window, link, &self.settings, counters)?;
         let (sound, blocks) = self.record_sound(window).unzip();
         let _delivered = self.sources.send(Source { window, frames, sound: blocks });
         self.current = Some(Current { window, capture, _sound: sound });
@@ -109,10 +162,11 @@ impl WindowFollower {
     }
 
     fn stop_capture(&mut self) {
-        if let Some(current) = self.current.take()
-            && let Err(error) = current.capture.stop()
-        {
-            tracing::error!(%error, "the capture failed");
+        let Some(current) = self.current.take() else { return };
+        match current.capture.stop() {
+            Ok(()) => {}
+            Err(capture::Error::Game(refusal)) => self.explain(&refusal),
+            Err(error) => tracing::error!(%error, "the capture failed"),
         }
     }
 }

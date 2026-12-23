@@ -31,6 +31,7 @@ use windows_capture::settings::GraphicsCaptureItemType;
 use windows_capture::window::Window;
 
 use super::d3d::{self, Gpu, SharedTextures, Texture};
+use super::game;
 
 use crate::messages::message;
 
@@ -48,6 +49,8 @@ pub enum Error {
     Direct3D(#[from] d3d::Error),
     #[error("{}", message!("capture.failed", error = .0))]
     Windows(#[from] windows::core::Error),
+    #[error(transparent)]
+    Game(game::Refusal),
 }
 
 pub type OnFrame = Box<dyn FnMut(&Texture, Ticks) -> Result<(), d3d::Error> + Send>;
@@ -91,8 +94,12 @@ pub fn is_open(window: Window) -> bool {
 }
 
 pub fn is_showing(window: Window) -> bool {
+    is_open(window) && !is_minimised(window)
+}
+
+pub fn is_minimised(window: Window) -> bool {
     // SAFETY: any handle value may be passed, valid or not.
-    is_open(window) && !unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
+    unsafe { IsIconic(HWND(window.as_raw_hwnd())).as_bool() }
 }
 
 pub fn is_cloaked(window: Window) -> bool {
@@ -111,12 +118,16 @@ pub fn is_cloaked(window: Window) -> bool {
 }
 
 pub fn now() -> Result<Ticks, Error> {
-    let (mut count, mut frequency) = (0, 0);
-    // SAFETY: both pointers refer to live locals.
-    unsafe {
-        QueryPerformanceCounter(&mut count)?;
-        QueryPerformanceFrequency(&mut frequency)?;
-    }
+    let mut count = 0;
+    // SAFETY: the pointer refers to a live local.
+    unsafe { QueryPerformanceCounter(&mut count)? };
+    Ok(ticks(count)?)
+}
+
+pub fn ticks(count: i64) -> windows::core::Result<Ticks> {
+    let mut frequency = 0;
+    // SAFETY: the pointer refers to a live local.
+    unsafe { QueryPerformanceFrequency(&mut frequency)? };
     let ticks = i128::from(count) * i128::from(Ticks::PER_SECOND) / i128::from(frequency);
     Ok(Ticks(ticks as i64))
 }

@@ -3,7 +3,9 @@ use std::path::{Path, PathBuf};
 use crossbeam_channel::Receiver;
 use eframe::egui::{Label, RichText, ScrollArea, Ui};
 use rewind_core::placement::{Size, encoded_size};
-use rewind_core::settings::{Codec, FrameRateCap, InvalidSetting, OutputScale, Quality, Settings};
+use rewind_core::settings::{
+    CaptureMethod, Codec, FrameRateCap, InvalidSetting, OutputScale, Quality, Settings,
+};
 use self_egui::widgets::{
     Button, Tone, Variant, checkbox, field, fieldset, notice, segmented, text_input,
 };
@@ -173,6 +175,14 @@ impl SettingsScreen {
         let draft = &mut self.draft;
         let description = situation.encoder.map(describe_encoder).unwrap_or_default();
         fieldset(ui, message!("settings.video"), &description, |ui| {
+            let hint = message!("settings.captureMethodHint");
+            field(ui, message!("settings.captureMethod"), hint, None, |ui| {
+                let options = [
+                    (CaptureMethod::Window, message!("settings.captureWindow")),
+                    (CaptureMethod::Game, message!("settings.captureGame")),
+                ];
+                segmented(ui, &mut draft.rest.capture_method, &options);
+            });
             field(ui, message!("settings.quality"), "", None, |ui| {
                 let options = [
                     (Quality::Low, message!("settings.qualityLow")),
@@ -213,6 +223,10 @@ impl SettingsScreen {
             let problem = find(problems, "keyframe_interval_ms");
             number(ui, name, hint, problem, &mut draft.keyframe_interval_ms);
             checkbox(ui, &mut draft.rest.capture_cursor, message!("settings.recordPointer"));
+            if draft.rest.capture_cursor && draft.rest.capture_method == CaptureMethod::Game {
+                let text = message!("settings.noPointerInGameCapture");
+                ui.label(RichText::new(text).color(theme::colors(ui).text_muted));
+            }
             let hint = message!("settings.graphicsAdapterHint");
             field(ui, message!("settings.graphicsAdapter"), hint, None, |ui| {
                 let adapter = draft.rest.capture_adapter.get_or_insert_default();

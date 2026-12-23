@@ -260,6 +260,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "code-patch"
+version = "0.1.0"
+dependencies = [
+ "windows",
+]
+
+[[package]]
 name = "codespan-reporting"
 version = "0.13.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -754,6 +761,19 @@ dependencies = [
  "pin-project-lite",
  "slab",
 ]
+
+[[package]]
+name = "game-hook"
+version = "0.1.0"
+dependencies = [
+ "code-patch",
+ "game-link",
+ "windows",
+]
+
+[[package]]
+name = "game-link"
+version = "0.1.0"
 
 [[package]]
 name = "gethostname"
@@ -2059,6 +2079,7 @@ dependencies = [
  "eframe",
  "ffmpeg-next",
  "ffmpeg-sys-next",
+ "game-link",
  "global-hotkey",
  "rewind-core",
  "rfd",
@@ -2404,6 +2425,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06794f8f6c5c898b3275aebefa6b8a1cb24cd2c6c79397ab15774837a0bc5755"
 dependencies = [
  "winapi-util",
+]
+
+[[package]]
+name = "test-game"
+version = "0.1.0"
+dependencies = [
+ "rewind-core",
+ "windows",
+]
+
+[[package]]
+name = "test-overlay"
+version = "0.1.0"
+dependencies = [
+ "code-patch",
+ "windows",
 ]
 
 [[package]]

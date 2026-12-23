@@ -23,6 +23,17 @@ pub struct Texture {
     pub size: Size,
 }
 
+impl Texture {
+    pub fn is_like(&self, other: &Self) -> bool {
+        self.size == other.size && self.format() == other.format()
+    }
+
+    fn format(&self) -> DXGI_FORMAT {
+        // SAFETY: the resource is live.
+        unsafe { self.raw.GetDesc() }.Format
+    }
+}
+
 #[derive(Default)]
 pub struct SharedTextures(Vec<(ID3D11Texture2D, Texture)>);
 
@@ -492,6 +503,12 @@ pub fn create_bgra_texture(gpu: &Gpu, size: Size) -> Result<Texture, Error> {
     let format = DXGI_FORMAT_B8G8R8A8_UNORM;
     let raw = create_texture(&gpu.compute_device, size, format, D3D12_RESOURCE_FLAG_NONE)?;
     Ok(Texture { raw, size })
+}
+
+pub fn create_texture_like(gpu: &Gpu, other: &Texture) -> Result<Texture, Error> {
+    let flags = D3D12_RESOURCE_FLAG_NONE;
+    let raw = create_texture(&gpu.compute_device, other.size, other.format(), flags)?;
+    Ok(Texture { raw, size: other.size })
 }
 
 fn create_texture(

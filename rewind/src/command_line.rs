@@ -129,6 +129,9 @@ fn print_report(report: &Report, request: &Request) {
     println!("{}", message!("terminal.capped", frames = report.capped));
     println!("{}", message!("terminal.lost", frames = report.lost));
     println!("{}", message!("terminal.written", frames = report.written));
+    if let Some(reason) = &report.not_game {
+        println!("{reason}");
+    }
 }
 
 fn parse(mut options: impl Iterator<Item = String>) -> anyhow::Result<Options> {

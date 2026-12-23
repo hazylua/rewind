@@ -107,7 +107,12 @@ rewind/
     audio/                   loopback capture, silence fill, AAC encoder feed
     hotkeys.rs, tray.rs
     app/                     eframe App: frame (sidebar), timeline, viewer, clips, settings
-    ffi/                     the only unsafe code: ffmpeg.rs, d3d.rs, wgc.rs
+    ffi/                     the only unsafe code here: ffmpeg.rs, d3d.rs, wgc.rs, game.rs
+  game-link/src/lib.rs       the memory that rewind and game-hook share
+  game-hook/src/             DLL loaded into the game: detour, Direct3D 11 and 12, textures
+  code-patch/src/            patches the start of a loaded function beside other programs
+  test-game/src/             draws numbered frames for check_game_capture
+  test-overlay/src/          stand-in for another program's overlay in test-game
   framecounter/src/main.rs   eframe window drawing its frame number at vsync
   self-egui/                 LICENSE, README, DESIGN_SYSTEM_VERSION, fonts/
     src/                     tokens.rs (generated), theme.rs, widgets/
@@ -536,3 +541,98 @@ compared with the original frame scaled to the same size:
 **A program that draws fewer frames than the monitor shows still gets less than the
 limit.** The encoder gives each frame a share for the monitor's rate, so at 62 to 84 fps
 the recordings used about 32 of the 72 Mbit/s and didn't reach the quantizer of 20.
+
+## Game capture
+
+- **It's a second source of frames beside window capture**, for frames that never reach
+  the screen. A DLL in the game copies each one into a texture that rewind can open.
+  Encoding, the buffer and the window are the same for both.
+- **`SetWindowsHookEx` loads the DLL**, on the thread of the game's window. It's the
+  documented way, and anti-cheat software can see and refuse it. rewind doesn't try
+  another one: it records the window instead and says why.
+- **The DLL does nothing until rewind asks**, and passes every call on once rewind is
+  gone. It stays loaded until the game ends, since unloading code that another thread
+  may be running would crash the game.
+- **It patches the start of dxgi's own functions**: Present, Present1, ResizeBuffers,
+  ResizeBuffers1 and the two that make a swap chain for a window. For Direct3D 12 it also
+  needs ExecuteCommandLists. The addresses come from the tables in the files on disk, so
+  an entry that an overlay has replaced doesn't mislead it.
+- **It leaves the table alone, because overlays watch it.** An earlier version replaced
+  its entries. Steam's overlay looks at each new swap chain, took our function for the
+  game's, patched it and overwrote its way back to dxgi. Ours led to dxgi, which Steam had
+  patched before, so both called each other until Slay the Spire 2 ran out of stack.
+- **Each function has two ways on.** The usual one runs whatever was patched there before,
+  so overlays stay. If a call comes back while the same function runs on the same thread,
+  it takes the other one: a copy of the original start, made from the file, which jumps
+  past every patch. That ends any loop, and such a call never counts as a frame. An
+  overlay that patches again whenever it sees a change then draws twice per frame.
+- **If it can't be done safely, rewind records the window and says so**: for unknown code,
+  a file that differs from the loaded one, or an overlay that cuts the hook off.
+- **A swap chain doesn't tell which queue it was made with.** The hook watches one whole
+  frame and takes the direct queue that the presenting thread used last, or else the last
+  one of any thread. If that queue did nothing for a frame, the frame is counted as lost
+  and the hook looks again. Direct3D 12 gives a game the same device twice, so a new swap
+  chain can look like the old one and still have another queue. If an overlay runs around
+  the hook, its queues don't count: their callers include the game's call of Present.
+- **It lets go of the game's device early**: before the window gets a new swap chain, and
+  once the device is lost. Otherwise the game can't make a new one and ends.
+- **With less than 128 KB of stack left it only passes the call on**, and the frame counts
+  as lost.
+- **Eight textures go around.** If none is free, the frame is counted as lost and the
+  game doesn't wait. Each texture is replaced once it's free and the size has changed,
+  so no frame is lost while the game is resized.
+- **rewind waits for the copy on the processor, not on the graphics card.** It waits for
+  the game's process at the same time. A wait on the graphics card for a game that
+  crashed would never end.
+- **A frame's time is when the game called Present**, but it's handed over only after
+  Present succeeded. A game may get "still drawing" back and present the same one again,
+  sometimes a hundred thousand times per second, so the copy is kept for the next try.
+- **Another swap chain in the same window is only followed after 500 ms without the
+  first**, so that an overlay with its own can't take over. A game that makes a new one
+  loses the frames until then. They're counted once the new one is followed.
+- **A swap chain made for DirectComposition doesn't name its window.** Godot games with
+  Direct3D 12 make one, such as Slay the Spire 2. The hook follows it if its size is
+  within 8 pixels of the window's inside when it's chosen: Godot makes a fullscreen window
+  2 pixels wider than its frames. One that names the window goes first, so the hook waits
+  500 ms before it follows one that doesn't, and never changes from the first kind to the
+  second. An overlay's own swap chain can't be mistaken for the game's that way.
+- **A frame that finishes after the game's window is gone counts as lost.** When a process
+  ends, Windows can mark its copies as finished that never ran.
+- **The DLL is copied to `%LOCALAPPDATA%\rewind\hook` first**, under a name with its
+  version and contents. Games keep that copy open, so an update can replace the
+  installed file. Copies that no game uses are deleted at the next start.
+- **A game without frames yet is recorded as a window.** If it presents one within a
+  minute, rewind changes to game capture.
+- **`game-link` is the memory both sides share**, in a crate without dependencies, so
+  that they can't disagree about its layout.
+- **The code is written from Microsoft's documentation.** OBS and HesteClips do the same
+  under the GPL, so nothing is taken from them.
+
+Measured on the Radeon RX 7700 XT with a 144 Hz monitor and `test-game` at 1080p. Each
+recording went through the encoder and was read back with `check_frames`. The load is
+`test-game --load`:
+
+| Frames missing from about 7 s | Window | Game |
+|---|---|---|
+| 144 fps, Direct3D 11 and 12 | 168 and 167 of about 1,008 | 0 and 0 |
+| 300 fps | 1,194 and 1,259 of about 2,100 | 0 and 0 |
+| 60 fps beside the load | 152 and 178 of about 420 | 0 and 0 |
+| 144 fps beside the load | 639 and 636 of about 1,008 | 0 and 0 |
+| 300 fps beside the load | 1,631 and 1,704 of about 2,100 | 0 and 0 |
+
+| Time in Present at 144 fps | Without | With game capture |
+|---|---|---|
+| Direct3D 11, median and 99th percentile | 106 and 190 µs | 143 and 303 µs |
+| Direct3D 12, median and 99th percentile | 42 and 162 µs | 74 and 294 µs |
+
+- **Three minutes at 300 fps lost none of 54,004 frames**, and three at 144 none of
+  25,921. rewind used 3 to 8% of one core and stayed below 200 MB.
+- **Without a frame limit the encoder can't keep up.** At 1,400 to 2,500 fps, 41 to 72% of
+  the frames were lost and counted. The game itself ran at 1,420 instead of 1,880 fps
+  with Direct3D 11, and at 1,530 instead of 2,050 with Direct3D 12.
+
+`check_game_capture --overlays` runs the test game with a stand-in overlay that hooks in
+seven ways, before and after rewind, and checks that no frame is missing, wrong or doubled.
+`--load-file` loads another program's file into the test game. With the one of Steam's
+overlay the old hook crashed it with Direct3D 11 and 12, and all checks pass now. That file
+runs without a game from Steam there, so its window and shortcuts weren't tested.

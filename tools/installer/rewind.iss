@@ -48,6 +48,10 @@ Name: desktop; Description: "{cm:AddDesktopShortcut}"; Flags: unchecked; Check: 
 ; Crates come and go between versions.
 Type: filesandordirs; Name: "{app}\licenses"
 
+[UninstallDelete]
+Type: files; Name: "{localappdata}\rewind\hook\rewind-game-hook-*.dll"
+Type: dirifempty; Name: "{localappdata}\rewind\hook"
+
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "rewind.ico"; DestDir: "{app}"; Flags: ignoreversion
