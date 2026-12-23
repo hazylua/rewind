@@ -5,6 +5,7 @@ pub mod frame_pattern;
 pub mod frame_sequence;
 pub mod index;
 pub mod placement;
+pub mod release;
 pub mod repeats;
 pub mod ring;
 pub mod saved_index;

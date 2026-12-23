@@ -62,6 +62,9 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
+      - name: Download from GitHub
+        run: cargo test --locked -p rewind --lib -- --ignored downloads_from_github
+
       - name: Build the test tools
         run: cargo build --locked --workspace
 
@@ -119,6 +122,7 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Installer
 
       - name: Install, update and uninstall
+        timeout-minutes: 10
         run: powershell -ExecutionPolicy Bypass -File tools\installer\test.ps1
 
       # To try the wizard before it's merged.

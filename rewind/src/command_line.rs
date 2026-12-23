@@ -63,7 +63,7 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
         buffer::run(&settings, &wanted, Earlier::Continue, duration, &controls, &view)?
     } else {
         let first = First::Record(options.window, duration);
-        match app::run(Launch { settings, config, stop: stopped, first })? {
+        match app::run(Launch { settings, config, stop: stopped, first, updated_from: None })? {
             Some(report) => report,
             None => bail!(message!("terminal.recorderCrashed")),
         }
@@ -73,16 +73,32 @@ pub fn buffer_from_options(options: impl Iterator<Item = String>) -> anyhow::Res
 }
 
 pub fn open(options: impl Iterator<Item = String>) -> anyhow::Result<()> {
-    let mut first = First::Choose;
-    for option in options {
-        ensure!(option == "--background", message!("terminal.unknownOption", name = option));
-        first = First::Wait;
-    }
+    let (first, updated_from) = parse_open(options)?;
     let (settings, config) = load_settings(None)?;
-    if let Some(report) = app::run(Launch { settings, config, stop: enter_pressed()?, first })? {
+    let stop = enter_pressed()?;
+    if let Some(report) = app::run(Launch { settings, config, stop, first, updated_from })? {
         print_buffer_report(&report);
     }
     Ok(())
+}
+
+fn parse_open(
+    mut options: impl Iterator<Item = String>,
+) -> anyhow::Result<(First, Option<String>)> {
+    let (mut first, mut updated_from) = (First::Choose, None);
+    while let Some(name) = options.next() {
+        match name.as_str() {
+            "--background" => first = First::Wait,
+            "--continue" => first = First::Continue,
+            "--updated-from" => {
+                let version = options.next();
+                let missing = || message!("terminal.valueMissing", name = name);
+                updated_from = Some(version.with_context(missing)?);
+            }
+            _ => bail!(message!("terminal.unknownOption", name = name)),
+        }
+    }
+    Ok((first, updated_from))
 }
 
 fn enter_pressed() -> io::Result<Receiver<()>> {
@@ -184,6 +200,17 @@ mod tests {
                 no_window: true,
             }
         );
+    }
+
+    #[test]
+    fn opens_again_after_an_update() {
+        let open = |text: &str| parse_open(text.split_whitespace().map(str::to_owned));
+        assert!(matches!(open("").unwrap(), (First::Choose, None)));
+        assert!(matches!(open("--background").unwrap(), (First::Wait, None)));
+        let (first, from) = open("--updated-from 0.3.0 --continue").unwrap();
+        assert!(matches!(first, First::Continue) && from.as_deref() == Some("0.3.0"));
+        assert!(open("--updated-from").is_err());
+        assert!(open("--fast").is_err());
     }
 
     #[test]

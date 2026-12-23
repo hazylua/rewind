@@ -27,6 +27,7 @@ pub struct Settings {
     pub capture_adapter: Option<String>,
     pub capture_method: CaptureMethod,
     pub game_capture_accepted: bool,
+    pub check_for_updates: bool,
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -102,6 +103,7 @@ impl Default for Settings {
             capture_adapter: None,
             capture_method: CaptureMethod::default(),
             game_capture_accepted: false,
+            check_for_updates: true,
         }
     }
 }
@@ -149,6 +151,7 @@ impl Settings {
             hotkey_save_seconds: new.hotkey_save_seconds,
             save_hotkey: new.save_hotkey.clone(),
             game_capture_accepted: new.game_capture_accepted,
+            check_for_updates: new.check_for_updates,
             ..self.clone()
         };
         applied != *new

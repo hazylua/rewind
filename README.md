@@ -8,9 +8,11 @@ It's in development. The specification is in [docs/PROMPT.md](docs/PROMPT.md) an
 
 Each [release](https://github.com/hazylua/rewind/releases) has two downloads.
 
-**`rewind-…-installer.exe`** installs rewind for your user without asking for an administrator, adds it to the Start menu, and can let it start with Windows. Running a newer one updates rewind and stops it first if it's running. Uninstalling asks whether to delete the buffer and the settings too, and keeps your clips.
+**`rewind-…-installer.exe`** installs rewind for your user without asking for an administrator, adds it to the Start menu, and can let it start with Windows. Uninstalling asks whether to delete the buffer and the settings too, and keeps your clips.
 
-**`rewind-…-portable.zip`** runs without installing: unpack it and start `rewindw.exe`. Settings, buffer and logs are in its own `data` folder, because of the file `portable.txt` beside the program. Clips go to `Videos\rewind`, as with the installed one. To update, unpack the newer one and move `data` into it.
+**`rewind-…-portable.zip`** runs without installing: unpack it and start `rewindw.exe`. Settings, buffer and logs are in its own `data` folder, because of the file `portable.txt` beside the program. Clips go to `Videos\rewind`, as with the installed one.
+
+rewind looks for a newer release on GitHub when it starts and once a day, and shows it in the sidebar. Updating downloads its installer, checks it against the SHA-256 that GitHub has for it, replaces the program where it is, portable or installed, and opens it again. The buffer stays, and recording goes on if the game is still open. The check sends nothing but a request to GitHub, and **Settings > Updates** turns it off. You can also run a newer installer yourself, or unpack a newer zip and move `data` into it.
 
 rewind isn't signed, so Windows may say that it protected your PC. **More info** and then **Run anyway** starts it.
 

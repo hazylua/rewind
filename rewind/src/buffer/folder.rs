@@ -192,7 +192,7 @@ mod tests {
         let both = [(11, "11:00:00".to_owned()), (12, "12:00:00".to_owned())];
         assert_eq!(start(&segments, "12:00:00"), both);
 
-        assert_eq!(ids(later.recover("another game", true).unwrap()), []);
+        assert!(later.recover("another game", true).unwrap().is_empty());
         assert_eq!(start(&[], "13:00:00"), [(0, "13:00:00".to_owned())]);
         assert!(!later.segment(3).exists() && !later.index(3).exists());
         fs::remove_dir_all(&path).unwrap();

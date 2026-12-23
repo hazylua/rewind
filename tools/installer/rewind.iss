@@ -28,6 +28,7 @@ LicenseFile=..\..\LICENSE
 SetupIconFile=rewind.ico
 UninstallDisplayIcon={app}\rewind.ico
 UninstallDisplayName=rewind
+Uninstallable=not IsPortable
 WizardStyle=modern dynamic
 Compression=lzma2/max
 SolidCompression=yes
@@ -51,13 +52,15 @@ Type: filesandordirs; Name: "{app}\licenses"
 [UninstallDelete]
 Type: files; Name: "{localappdata}\rewind\hook\rewind-game-hook-*.dll"
 Type: dirifempty; Name: "{localappdata}\rewind\hook"
+Type: files; Name: "{localappdata}\rewind\update\rewind-*-installer.exe"
+Type: dirifempty; Name: "{localappdata}\rewind\update"
 
 [Files]
 Source: "{#Source}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
-Source: "rewind.ico"; DestDir: "{app}"; Flags: ignoreversion
+Source: "rewind.ico"; DestDir: "{app}"; Flags: ignoreversion; Check: not IsPortable
 
 [Icons]
-Name: "{autoprograms}\rewind"; Filename: "{app}\{#Program}"; IconFilename: "{app}\rewind.ico"
+Name: "{autoprograms}\rewind"; Filename: "{app}\{#Program}"; IconFilename: "{app}\rewind.ico"; Check: not IsPortable
 Name: "{autodesktop}\rewind"; Filename: "{app}\{#Program}"; IconFilename: "{app}\rewind.ico"; Tasks: desktop
 
 [Registry]
@@ -68,6 +71,22 @@ Root: HKCU; Subkey: "{#RunKey}"; ValueType: string; ValueName: "rewind"; ValueDa
 Filename: "{app}\{#Program}"; Description: "{cm:StartRewind}"; Flags: nowait postinstall skipifsilent
 
 [Code]
+function IsPortable: Boolean;
+begin
+  Result := ExpandConstant('{param:PORTABLE|no}') = 'yes';
+end;
+
+procedure DeinitializeSetup;
+var
+  Folder, Options: String;
+  Code: Integer;
+begin
+  Folder := ExpandConstant('{param:DIR}');
+  Options := ExpandConstant('{param:START}');
+  if (Folder <> '') and (Options <> '') then
+    Exec(AddBackslash(Folder) + '{#Program}', Options, Folder, SW_SHOWNORMAL, ewNoWait, Code);
+end;
+
 function StartCommand(Unused: String): String;
 begin
   Result := '"' + ExpandConstant('{app}\{#Program}') + '" --background';
