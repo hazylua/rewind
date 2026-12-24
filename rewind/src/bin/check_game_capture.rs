@@ -2,6 +2,7 @@ use anyhow::{Context, bail, ensure};
 use rewind::game_check::{
     Outcome, cut_off, fill_buffer, record, record_often, record_twice, refusal,
 };
+use rewind::logging;
 use rewind_core::frame_sequence::faults;
 
 const WARP: &str = "basic render";
@@ -63,6 +64,7 @@ const WITH_OWN_DIRECT3D12: [&str; 4] = [
 ];
 
 fn main() -> anyhow::Result<()> {
+    let _log_guard = logging::start()?;
     let mut own_direct3d12 = None;
     let mut extra = String::new();
     let mut only = None;
@@ -117,7 +119,6 @@ fn main() -> anyhow::Result<()> {
         return Ok(());
     }
     if encode {
-        ffmpeg_next::init()?;
         for case in ["--api 11 --fps 60", "--api 12 --fps 60"] {
             let result = fill_buffer(&format!("{case} --seconds 12{extra}"), adapter);
             check(&format!("encoded: {case}"), result.map(|report| format!("{report:?}")));

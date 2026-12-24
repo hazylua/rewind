@@ -211,7 +211,8 @@ impl Link {
 
     fn check(&self) -> Result<(), Refusal> {
         self.shared().refusal().map_or(Ok(()), |refusal| {
-            tracing::warn!(?refusal, "the hook can't record this game");
+            let detail = self.shared().detail();
+            tracing::warn!(?refusal, detail, "the hook can't record this game");
             Err(refusal.into())
         })
     }
