@@ -21,7 +21,7 @@ pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mu
         return;
     }
     let margin = Margin { left: 16, right: 8, top: 0, bottom: 0 };
-    let frame = Frame::new().fill(theme::colors(ui).surface).inner_margin(margin);
+    let frame = Frame::new().fill(theme::colors(ui).bg).inner_margin(margin);
     let panel = Panel::top("self-top-bar").resizable(false).exact_size(TOP_BAR);
     panel.frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {

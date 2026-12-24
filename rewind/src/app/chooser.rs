@@ -2,17 +2,17 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use std::{fs, io};
 
-use eframe::egui::{Label, RichText, ScrollArea, Ui};
+use eframe::egui::{Frame, Label, Margin, RichText, ScrollArea, Ui};
 use rewind_core::placement::Size;
 use self_egui::theme;
-use self_egui::widgets::{Row, Tone, notice, rows, work_area};
+use self_egui::widgets::{Row, Tone, inset, notice, rows, sheet, work_area};
 
 use crate::capture::{self, Choice, Target};
 use crate::messages::message;
 
 const LOOK: Duration = Duration::from_secs(1);
 const SETTLED: Duration = Duration::from_secs(5);
-const WIDTH: f32 = 560.0;
+const TEXT_INSET: Margin = Margin { left: 16, right: 16, top: 16, bottom: 0 };
 
 pub struct Chooser {
     file: PathBuf,
@@ -46,28 +46,30 @@ impl Chooser {
             self.problem = None;
         }
         if self.choices.is_empty() {
-            let area = ui.available_rect_before_wrap();
-            work_area(ui, area, message!("chooser.noOpenWindows"));
+            let message = message!("chooser.noOpenWindows");
+            sheet(ui, |ui| inset(ui, |ui| work_area(ui, ui.max_rect(), message)));
             return None;
         }
         let last = self.last.as_ref();
         let (before, others): (Vec<&Choice>, Vec<&Choice>) =
             self.choices.iter().partition(|choice| last.is_some_and(|last| is_same(last, choice)));
         let mut chosen = None;
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-            ui.set_max_width(WIDTH);
-            ui.label(message!("chooser.heading"));
+        let list = |ui: &mut Ui| {
             let muted = theme::colors(ui).text_muted;
-            let hint = message!("chooser.hint");
-            ui.add(Label::new(RichText::new(hint).color(muted)));
+            Frame::new().inner_margin(TEXT_INSET).show(ui, |ui| {
+                ui.label(message!("chooser.heading"));
+                let hint = message!("chooser.hint");
+                ui.add(Label::new(RichText::new(hint).color(muted)));
+            });
             for (heading, choices) in
                 [(message!("chooser.lastTime"), before), (message!("chooser.openWindows"), others)]
             {
                 if choices.is_empty() {
                     continue;
                 }
-                ui.add_space(12.0);
-                ui.label(RichText::new(heading).color(muted));
+                Frame::new()
+                    .inner_margin(TEXT_INSET)
+                    .show(ui, |ui| ui.label(RichText::new(heading).color(muted)));
                 rows(ui, |ui| {
                     for (index, choice) in choices.into_iter().enumerate() {
                         let id = (&choice.target.title, &choice.target.program);
@@ -79,7 +81,8 @@ impl Chooser {
                     }
                 });
             }
-        });
+        };
+        sheet(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, list));
         if let Some(target) = &chosen {
             self.remember(target);
         }

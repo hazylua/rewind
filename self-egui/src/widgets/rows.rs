@@ -1,8 +1,6 @@
-use std::f32::consts::TAU;
-
 use egui::{
-    Align2, Color32, CursorIcon, Frame, Mesh, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
-    UiBuilder, Vec2, Widget, WidgetInfo, vec2,
+    Align2, CursorIcon, Response, Role, Sense, Stroke, StrokeKind, Ui, UiBuilder, Widget,
+    WidgetInfo, vec2,
 };
 
 use super::nav_item::one_line;
@@ -11,44 +9,18 @@ use crate::{theme, tokens};
 
 const PADDING: f32 = 16.0;
 const GAP: f32 = 4.0;
-const CORNER_STEPS: u32 = 8;
 
 pub fn rows<R>(ui: &mut Ui, content: impl FnOnce(&mut Ui) -> R) -> R {
-    let colors = theme::colors(ui);
-    let radius = tokens::COMPACT.size_radius_card;
-    let border = Stroke::new(1.0, colors.border);
-    let shown =
-        Frame::new().fill(colors.surface).stroke(border).corner_radius(radius).show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 0.0;
-            ui.spacing_mut().scroll.floating_allocated_width = 0.0;
-            content(ui)
-        });
+    let line = Stroke::new(1.0, theme::colors(ui).border);
+    let shown = ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        ui.spacing_mut().scroll.floating_allocated_width = 0.0;
+        content(ui)
+    });
     let area = shown.response.rect;
-    ui.painter().add(outside_corners(area, radius, colors.bg));
-    ui.painter().rect_stroke(area, radius, border, StrokeKind::Inside);
+    ui.painter().hline(area.x_range(), area.top(), line);
+    ui.painter().hline(area.x_range(), area.bottom(), line);
     shown.inner
-}
-
-fn outside_corners(area: Rect, radius: f32, ground: Color32) -> Mesh {
-    let mut mesh = Mesh::default();
-    for (corner, inwards, from) in [
-        (area.right_bottom(), vec2(-1.0, -1.0), 0.0),
-        (area.left_bottom(), vec2(1.0, -1.0), 0.25),
-        (area.left_top(), vec2(1.0, 1.0), 0.5),
-        (area.right_top(), vec2(-1.0, 1.0), 0.75),
-    ] {
-        let center = corner + radius * inwards;
-        let first = mesh.vertices.len() as u32;
-        mesh.colored_vertex(corner, ground);
-        for step in 0..=CORNER_STEPS {
-            let turned = from + 0.25 * step as f32 / CORNER_STEPS as f32;
-            mesh.colored_vertex(center + radius * Vec2::angled(turned * TAU), ground);
-        }
-        for step in 1..=CORNER_STEPS {
-            mesh.add_triangle(first, first + step, first + step + 1);
-        }
-    }
-    mesh
 }
 
 pub struct Row<'a> {
