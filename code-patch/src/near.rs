@@ -21,8 +21,9 @@ impl Page {
     pub const SIZE: usize = 0x1000;
 
     pub fn open(near: usize) -> Result<Self> {
+        let start = near.saturating_sub(REACH).next_multiple_of(BLOCK).max(BLOCK);
         let mut limits = MEM_ADDRESS_REQUIREMENTS {
-            LowestStartingAddress: (near.saturating_sub(REACH).max(BLOCK) & !(BLOCK - 1)) as *mut _,
+            LowestStartingAddress: start as *mut _,
             HighestEndingAddress: ((near + REACH) & !(BLOCK - 1)).wrapping_sub(1) as *mut _,
             Alignment: 0,
         };
