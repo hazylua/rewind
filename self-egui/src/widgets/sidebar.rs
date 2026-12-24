@@ -3,7 +3,7 @@ use egui::{
     UiBuilder, UiKind, vec2,
 };
 
-use super::frame::wordmark;
+use super::wordmark::wordmark;
 use super::{Button, Icon, Variant};
 use crate::{theme, tokens};
 
@@ -26,7 +26,7 @@ pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mu
     panel.frame(frame).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 4.0 * tokens::SIZE_SPACE;
-            ui.label(wordmark(ui, tool));
+            wordmark(ui, tool);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.add(Button::new(Variant::Ghost, theme::labels(ui).menu)).clicked() {
                     *open = true;
@@ -86,7 +86,7 @@ fn parts(
     let head = Panel::top("self-sidebar-head").exact_size(HEAD).frame(head);
     let closed = head.resizable(false).show_separator_line(false).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
-            ui.label(wordmark(ui, tool));
+            wordmark(ui, tool);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 closable && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
             })

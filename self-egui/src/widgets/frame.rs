@@ -1,4 +1,3 @@
-use egui::text::{LayoutJob, TextFormat};
 use egui::{
     Align, CentralPanel, Frame, InnerResponse, Label, Layout, Margin, RichText, Sense, Ui,
     UiBuilder, vec2,
@@ -36,23 +35,4 @@ pub fn page_head<R>(ui: &mut Ui, title: &str, actions: impl FnOnce(&mut Ui) -> R
 
 fn gap(ui: &Ui) -> f32 {
     if has_sidebar(ui) { 6.0 * tokens::SIZE_SPACE } else { 4.0 * tokens::SIZE_SPACE }
-}
-
-pub(super) fn wordmark(ui: &Ui, tool: &str) -> LayoutJob {
-    let colors = theme::colors(ui);
-    let mut job = LayoutJob::default();
-    for (text, color, tracking) in [
-        ("hazy", colors.brand_haze, -0.03),
-        ("lua", colors.text, -0.03),
-        ("://", colors.brand_haze, -0.02),
-        (tool, colors.text, -0.03),
-    ] {
-        let size = tokens::SIZE_TYPE_TITLE;
-        let format = TextFormat {
-            extra_letter_spacing: tracking * size,
-            ..TextFormat::simple(theme::medium(size), color)
-        };
-        job.append(text, 0.0, format);
-    }
-    job
 }

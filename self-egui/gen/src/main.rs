@@ -5,6 +5,8 @@ use std::{env, fs};
 
 use serde_json::{Map, Value};
 
+mod wordmark;
+
 type Tokens = Map<String, Value>;
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
@@ -30,6 +32,7 @@ const COLORS: &[&str] = &[
     "danger",
     "brand",
     "brand-haze",
+    "brand-scheme-end",
     "brand-tint",
     "shadow-pop",
     "scrim",
@@ -72,6 +75,11 @@ fn main() -> Result<()> {
     let version = fs::read_to_string(source.join("VERSION"))?;
     let target = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
     fs::write(target.join("src/tokens.rs"), generate(source)?)?;
+    fs::write(
+        target.join("src/drawing.rs"),
+        wordmark::generate(&read(&source.join("brand/wordmark.json"))?)?,
+    )?;
+    fs::copy(source.join("brand/LICENSE"), target.join("wordmark-LICENSE.txt"))?;
     fs::write(target.join("DESIGN_SYSTEM_VERSION"), format!("{}\n", version.trim()))?;
     Ok(())
 }
