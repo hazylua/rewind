@@ -549,14 +549,20 @@ so it's now at most 120 there. A test for the exact cut found this.
 ## Uploads
 
 - **`upload` knows no service.** It has the `Destination` trait (name, visibilities, title
-  rules, sign-in, upload) and runs one upload at a time on its own thread. The dialog, the
+  rules, sign-in, playlists, upload) and runs one upload at a time on its own thread. The dialog, the
   sidebar and the settings only use that. A file server is a second implementation, and
   `app::run` chooses which one the window gets.
 - **`youtube` is the first destination.** Sign-in is part of an upload: if there is no
   usable token, the browser opens and the upload goes on afterwards. The same path covers
   a sign-in that Google has ended.
 - **The browser hands the sign-in to a port on 127.0.0.1**, with PKCE and a random state,
-  as Google asks of desktop apps. The scope only allows uploading.
+  as Google asks of desktop apps. The scope is `youtube`, which also allows managing the
+  account's videos: `youtube.upload` can neither list playlists nor add to them.
+- **A clip that can't be added to its playlist still counts as uploaded.** The dialog says
+  why beside the link, without Try again, which would upload the clip a second time.
+- **Opening the dialog never opens the browser.** It loads the playlists only while a
+  sign-in is saved. The last visibility and playlist are in `last-upload.txt` in the data
+  folder.
 - **Clips go up in parts of 8 MiB** with YouTube's resumable protocol. After a lost
   connection or a 5xx answer, rewind asks how much arrived and goes on from there. It
   gives up after eight failures in a row without progress.

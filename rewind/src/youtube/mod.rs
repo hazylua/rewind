@@ -1,4 +1,5 @@
 mod account;
+mod playlists;
 mod sign_in;
 mod transfer;
 
@@ -11,7 +12,7 @@ use rewind_core::youtube::{Refusal, TitleProblem, title_problem};
 use crate::ffi::http::{self, Answer};
 use crate::ffi::shell;
 use crate::messages::message;
-use crate::upload::{self, Destination, GoOn, Upload, Visibility};
+use crate::upload::{self, Destination, GoOn, Playlist, Upload, Uploaded, Visibility};
 use account::Account;
 
 const CLIENT_ID: Option<&str> = option_env!("REWIND_YOUTUBE_CLIENT_ID");
@@ -21,6 +22,7 @@ const TOKEN_FILE: &str = "youtube-token";
 pub struct Youtube {
     account: Account,
     videos: String,
+    api: String,
     first_pause: Duration,
 }
 
@@ -51,6 +53,7 @@ impl Youtube {
         Some(Self {
             account: Account::new(id, secret, data_folder.join(TOKEN_FILE), shell::open_page),
             videos: "https://www.googleapis.com/upload/youtube/v3/videos".to_owned(),
+            api: "https://www.googleapis.com/youtube/v3".to_owned(),
             first_pause: Duration::from_secs(1),
         })
     }
@@ -81,8 +84,19 @@ impl Destination for Youtube {
         self.account.sign_out()
     }
 
-    fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<String, upload::Error> {
-        Ok(format!("https://youtu.be/{}", self.send(upload, go_on)?))
+    fn has_playlists(&self) -> bool {
+        true
+    }
+
+    fn playlists(&self, go_on: GoOn) -> Result<Vec<Playlist>, upload::Error> {
+        Ok(self.list_playlists(go_on)?)
+    }
+
+    fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<Uploaded, upload::Error> {
+        let video = self.send(upload, go_on)?;
+        let added = upload.playlist.as_ref().map(|playlist| self.add(&video, playlist, go_on));
+        let playlist_error = added.and_then(Result::err).map(|error| error.to_string());
+        Ok(Uploaded { url: format!("https://youtu.be/{video}"), playlist_error })
     }
 }
 

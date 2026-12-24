@@ -99,9 +99,24 @@ fn youtube(name: &str, google: &Google, answer: &'static str) -> (Youtube, Uploa
     let mut account = Account::new("id", Some("shh"), file, move |url| visit(url, answer));
     account.google = google.address.clone();
     let videos = format!("{}/videos", google.address);
-    let youtube = Youtube { account, videos, first_pause: Duration::ZERO };
-    let upload = Upload { clip, title: "A clip".to_owned(), visibility: Visibility::Unlisted };
+    let api = google.address.clone();
+    let youtube = Youtube { account, videos, api, first_pause: Duration::ZERO };
+    let upload = Upload {
+        clip,
+        title: "A clip".to_owned(),
+        visibility: Visibility::Unlisted,
+        playlist: None,
+    };
     (youtube, upload, Folder(folder))
+}
+
+fn uploaded(playlist_error: Option<&str>) -> Uploaded {
+    let playlist_error = playlist_error.map(str::to_owned);
+    Uploaded { url: "https://youtu.be/abc".to_owned(), playlist_error }
+}
+
+fn combos() -> Playlist {
+    Playlist { id: "PL1".to_owned(), title: "Combos".to_owned() }
 }
 
 const SESSION: (&str, &str) = ("200 OK\r\nLocation: {own}/session", "");
@@ -126,7 +141,7 @@ fn signs_in_once_and_sends_a_clip_in_parts() {
     ]);
     let (youtube, upload, _folder) = youtube("sign-in", &google, GIVEN);
     assert!(!youtube.is_signed_in());
-    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), "https://youtu.be/abc");
+    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), uploaded(None));
     assert!(youtube.is_signed_in());
 
     let tokens = google.asked.recv().unwrap();
@@ -163,7 +178,7 @@ fn goes_on_where_an_interrupted_upload_stopped() {
         ("201 Created", VIDEO),
     ]);
     let (youtube, upload, _folder) = youtube("interrupted", &google, GIVEN);
-    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), "https://youtu.be/abc");
+    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), uploaded(None));
     let asked: Vec<Asked> = google.asked.iter().collect();
     let ranges: Vec<&str> =
         [2, 3, 4, 5, 7, 8, 9].map(|at| header(&asked[at], "Content-Range")).into();
@@ -252,4 +267,61 @@ fn signing_out_revokes_and_forgets_the_sign_in() {
     let revoked = google.asked.recv().unwrap();
     assert!(revoked.head.starts_with("POST /revoke "), "{}", revoked.head);
     assert_eq!(revoked.body, b"token=r1");
+}
+
+#[test]
+fn lists_every_page_of_playlists() {
+    let first =
+        r#"{"items": [{"id": "PL1", "snippet": {"title": "Combos"}}], "nextPageToken": "a b"}"#;
+    let last = r#"{"items": [{"id": "PL2", "snippet": {"title": "Bosses"}}]}"#;
+    let google = google(vec![("200 OK", TOKENS), ("200 OK", first), ("200 OK", last)]);
+    let (youtube, _, _folder) = youtube("playlists", &google, GIVEN);
+    let bosses = Playlist { id: "PL2".to_owned(), title: "Bosses".to_owned() };
+    assert_eq!(youtube.playlists(&|_| true).unwrap(), [combos(), bosses]);
+    let asked: Vec<Asked> = google.asked.iter().collect();
+    let query = "GET /playlists?part=snippet&mine=true&maxResults=50";
+    assert!(asked[1].head.starts_with(&format!("{query} ")), "{}", asked[1].head);
+    assert!(asked[2].head.starts_with(&format!("{query}&pageToken=a%20b ")), "{}", asked[2].head);
+}
+
+#[test]
+fn listing_with_an_ended_sign_in_opens_no_browser_unasked() {
+    let google = google(vec![("400 Bad Request", r#"{"error": "invalid_grant"}"#)]);
+    let (youtube, upload, _folder) = youtube("quiet", &google, GIVEN);
+    fs::write(youtube_token(&upload), crate::ffi::secret::protect(b"r0").unwrap()).unwrap();
+    let error = youtube.playlists(&|stage| stage != Stage::SigningIn).unwrap_err();
+    assert!(matches!(error, upload::Error::Stopped), "{error}");
+    assert!(!youtube.is_signed_in());
+}
+
+#[test]
+fn adds_an_uploaded_clip_to_a_playlist() {
+    let conflict = r#"{"error": {"message": "Later.", "errors": []}}"#;
+    let google = google(vec![
+        ("200 OK", TOKENS),
+        SESSION,
+        ("201 Created", VIDEO),
+        ("409 Conflict", conflict),
+        ("200 OK", "{}"),
+    ]);
+    let (youtube, mut upload, _folder) = youtube("added", &google, GIVEN);
+    upload.playlist = Some(combos());
+    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), uploaded(None));
+    let asked: Vec<Asked> = google.asked.iter().collect();
+    assert!(asked[4].head.starts_with("POST /playlistItems?part=snippet "), "{}", asked[4].head);
+    let body = String::from_utf8(asked[4].body.clone()).unwrap();
+    assert!(
+        body.contains(r#""playlistId":"PL1""#) && body.contains(r#""videoId":"abc""#),
+        "{body}"
+    );
+}
+
+#[test]
+fn a_clip_that_misses_its_playlist_is_still_uploaded() {
+    let gone = r#"{"error": {"message": "Gone.", "errors": [{"reason": "playlistNotFound"}]}}"#;
+    let google =
+        google(vec![("200 OK", TOKENS), SESSION, ("201 Created", VIDEO), ("404 Not Found", gone)]);
+    let (youtube, mut upload, _folder) = youtube("missed", &google, GIVEN);
+    upload.playlist = Some(combos());
+    assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), uploaded(Some("HTTP 404, Gone.")));
 }

@@ -183,7 +183,7 @@ fn privacy(visibility: Visibility) -> &'static str {
     }
 }
 
-fn pause(length: Duration, go_on: impl Fn() -> bool) -> Result<(), Error> {
+pub(super) fn pause(length: Duration, go_on: impl Fn() -> bool) -> Result<(), Error> {
     let end = Instant::now() + length;
     while go_on() {
         let left = end.saturating_duration_since(Instant::now());

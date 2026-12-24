@@ -4,7 +4,7 @@ use serde::Deserialize;
 use serde_json::json;
 
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
-const SCOPE: &str = "https://www.googleapis.com/auth/youtube.upload";
+const SCOPE: &str = "https://www.googleapis.com/auth/youtube";
 const LONGEST_TITLE: usize = 100;
 const NOT_IN_TITLES: [char; 2] = ['<', '>'];
 
@@ -42,6 +42,37 @@ pub struct ConsentRequest<'a> {
     pub redirect: &'a str,
     pub verifier_sha256: &'a [u8],
     pub state: &'a str,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PlaylistPage {
+    pub playlists: Vec<Playlist>,
+    pub next: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PlaylistAnswer {
+    #[serde(default)]
+    items: Vec<PlaylistItem>,
+    next_page_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct PlaylistItem {
+    id: String,
+    snippet: PlaylistSnippet,
+}
+
+#[derive(Deserialize)]
+struct PlaylistSnippet {
+    title: String,
 }
 
 #[derive(Deserialize)]
@@ -94,6 +125,13 @@ pub fn video_id(answer: &[u8]) -> Option<String> {
     serde_json::from_slice(answer).ok().map(|Video { id }| id)
 }
 
+pub fn playlist_entry(playlist_id: &str, video_id: &str) -> Vec<u8> {
+    let video = json!({ "kind": "youtube#video", "videoId": video_id });
+    json!({ "snippet": { "playlistId": playlist_id, "resourceId": video } })
+        .to_string()
+        .into_bytes()
+}
+
 pub fn received(range: Option<&str>) -> Option<u64> {
     let Some(range) = range else { return Some(0) };
     let last: u64 = range.trim().strip_prefix("bytes=0-")?.parse().ok()?;
@@ -103,6 +141,17 @@ pub fn received(range: Option<&str>) -> Option<u64> {
 impl Tokens {
     pub fn from_answer(answer: &[u8]) -> Option<Self> {
         serde_json::from_slice(answer).ok()
+    }
+}
+
+impl PlaylistPage {
+    pub fn from_answer(answer: &[u8]) -> Option<Self> {
+        let PlaylistAnswer { items, next_page_token } = serde_json::from_slice(answer).ok()?;
+        let playlists = items
+            .into_iter()
+            .map(|PlaylistItem { id, snippet }| Playlist { id, title: snippet.title })
+            .collect();
+        Some(Self { playlists, next: next_page_token })
     }
 }
 
@@ -251,6 +300,18 @@ mod tests {
         let expected =
             Tokens { access_token: "a".to_owned(), expires_in: 3599, refresh_token: None };
         assert_eq!(Tokens::from_answer(tokens), Some(expected));
+    }
+
+    #[test]
+    fn reads_a_page_of_playlists() {
+        let answer = br#"{"nextPageToken": "n", "pageInfo": {"totalResults": 60},
+            "items": [{"id": "PL1", "snippet": {"title": "Combos", "channelId": "c"}}]}"#;
+        let combos = Playlist { id: "PL1".to_owned(), title: "Combos".to_owned() };
+        let page = PlaylistPage { playlists: vec![combos], next: Some("n".to_owned()) };
+        assert_eq!(PlaylistPage::from_answer(answer), Some(page));
+        let none = PlaylistPage { playlists: Vec::new(), next: None };
+        assert_eq!(PlaylistPage::from_answer(br#"{"items": []}"#), Some(none));
+        assert_eq!(PlaylistPage::from_answer(b"<html>"), None);
     }
 
     #[test]

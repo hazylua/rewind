@@ -147,7 +147,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
             });
             let uploads = Youtube::of_this_build(&folder).map(|youtube| {
                 let ctx = ctx.clone();
-                UploadScreen::new(Uploads::to(youtube, move || ctx.request_repaint()))
+                UploadScreen::new(Uploads::to(youtube, move || ctx.request_repaint()), &folder)
             });
             let mut app = App {
                 tray,

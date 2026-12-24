@@ -16,6 +16,9 @@ const PATIENCE: Duration = Duration::from_secs(2);
 const LONGEST_REQUEST: u64 = 16 * 1024;
 
 pub fn ask(account: &Account, go_on: GoOn) -> Result<Tokens, Error> {
+    if !go_on(Stage::SigningIn) {
+        return Err(Error::Stopped);
+    }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).map_err(Error::CantListen)?;
     let address = listener.local_addr().map_err(Error::CantListen)?;
     let redirect = format!("http://{address}");

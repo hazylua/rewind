@@ -74,11 +74,11 @@ impl Account {
             return Ok(access.authorization.clone());
         }
         let tokens = match self.saved().map(|token| self.refresh(&token)) {
-            Some(Err(Error::Refused { refusal: Some(Refusal::SignInExpired), .. })) | None => {
-                let tokens = sign_in::ask(self, go_on)?;
-                self.save(tokens.refresh_token.as_deref())?;
-                tokens
+            Some(Err(Error::Refused { refusal: Some(Refusal::SignInExpired), .. })) => {
+                self.delete_saved();
+                self.sign_in(go_on)?
             }
+            None => self.sign_in(go_on)?,
             Some(refreshed) => refreshed?,
         };
         let lifetime = Duration::from_secs(tokens.expires_in).saturating_sub(MARGIN);
@@ -86,6 +86,18 @@ impl Account {
         let until = Instant::now() + lifetime;
         *self.access() = Some(Access { authorization: authorization.clone(), until });
         Ok(authorization)
+    }
+
+    fn sign_in(&self, go_on: GoOn) -> Result<Tokens, Error> {
+        let tokens = sign_in::ask(self, go_on)?;
+        self.save(tokens.refresh_token.as_deref())?;
+        Ok(tokens)
+    }
+
+    fn delete_saved(&self) {
+        if let Err(error) = fs::remove_file(&self.file) {
+            tracing::warn!(%error, "can't delete the expired sign-in");
+        }
     }
 
     pub fn ask_for_tokens(&self, fields: &[(&str, &str)]) -> Result<Tokens, Error> {

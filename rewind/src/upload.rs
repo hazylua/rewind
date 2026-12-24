@@ -11,10 +11,23 @@ pub enum Visibility {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Playlist {
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Upload {
     pub clip: PathBuf,
     pub title: String,
     pub visibility: Visibility,
+    pub playlist: Option<Playlist>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Uploaded {
+    pub url: String,
+    pub playlist_error: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -39,13 +52,24 @@ pub trait Destination: Send + Sync {
     fn title_problem(&self, title: &str) -> Option<String>;
     fn is_signed_in(&self) -> bool;
     fn sign_out(&self) -> io::Result<()>;
-    fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<String, Error>;
+    fn has_playlists(&self) -> bool;
+    fn playlists(&self, go_on: GoOn) -> Result<Vec<Playlist>, Error>;
+    fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<Uploaded, Error>;
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum State {
     Working(Stage),
-    Done { url: String },
+    Done(Uploaded),
+    Failed(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Playlists {
+    SignedOut,
+    SigningIn,
+    Loading,
+    Found(Vec<Playlist>),
     Failed(String),
 }
 
@@ -53,6 +77,13 @@ pub struct Uploads {
     destination: Arc<dyn Destination>,
     repaint: Arc<dyn Fn() + Send + Sync>,
     job: Option<Arc<Job>>,
+    listing: Option<Arc<Listing>>,
+}
+
+struct Listing {
+    playlists: Mutex<Playlists>,
+    may_ask: bool,
+    is_cancelled: AtomicBool,
 }
 
 struct Job {
@@ -66,7 +97,12 @@ impl Uploads {
         destination: impl Destination + 'static,
         repaint: impl Fn() + Send + Sync + 'static,
     ) -> Self {
-        Self { destination: Arc::new(destination), repaint: Arc::new(repaint), job: None }
+        Self {
+            destination: Arc::new(destination),
+            repaint: Arc::new(repaint),
+            job: None,
+            listing: None,
+        }
     }
 
     pub fn destination(&self) -> &dyn Destination {
@@ -81,8 +117,46 @@ impl Uploads {
         matches!(self.current(), Some((_, State::Working(_))))
     }
 
+    pub fn playlists(&self) -> Playlists {
+        self.listing.as_ref().map_or(Playlists::SignedOut, |listing| listing.playlists().clone())
+    }
+
+    pub fn load_playlists(&mut self) {
+        self.stop_listing();
+        if self.destination.is_signed_in() {
+            self.list(false);
+        }
+    }
+
+    pub fn sign_in_for_playlists(&mut self) {
+        self.stop_listing();
+        self.list(true);
+    }
+
+    pub fn stop_listing(&mut self) {
+        if let Some(listing) = self.listing.take() {
+            listing.is_cancelled.store(true, Ordering::Relaxed);
+        }
+    }
+
+    fn list(&mut self, may_ask: bool) {
+        let listing = Arc::new(Listing {
+            playlists: Mutex::new(Playlists::Loading),
+            may_ask,
+            is_cancelled: AtomicBool::new(false),
+        });
+        self.listing = Some(Arc::clone(&listing));
+        let (destination, repaint) = (Arc::clone(&self.destination), Arc::clone(&self.repaint));
+        let working = Arc::clone(&listing);
+        let work = move || working.run(&*destination, &*repaint);
+        if let Err(error) = thread::Builder::new().name("playlists".to_owned()).spawn(work) {
+            *listing.playlists() = Playlists::Failed(error.to_string());
+        }
+    }
+
     pub fn start(&mut self, upload: Upload) {
         self.clear();
+        self.stop_listing();
         let state = Mutex::new(State::Working(Stage::Sending(0.0)));
         let job = Arc::new(Job { upload, state, is_cancelled: AtomicBool::new(false) });
         self.job = Some(Arc::clone(&job));
@@ -101,6 +175,33 @@ impl Uploads {
     }
 }
 
+impl Listing {
+    fn playlists(&self) -> MutexGuard<'_, Playlists> {
+        self.playlists.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn run(&self, destination: &dyn Destination, repaint: &dyn Fn()) {
+        let result = destination.playlists(&|stage| {
+            let is_asking = stage == Stage::SigningIn;
+            if is_asking && !self.may_ask {
+                return false;
+            }
+            *self.playlists() = if is_asking { Playlists::SigningIn } else { Playlists::Loading };
+            repaint();
+            !self.is_cancelled.load(Ordering::Relaxed)
+        });
+        *self.playlists() = match result {
+            Ok(playlists) => Playlists::Found(playlists),
+            Err(Error::Stopped) => Playlists::SignedOut,
+            Err(Error::Failed(error)) => {
+                tracing::error!(%error, "can't list the playlists");
+                Playlists::Failed(error.to_string())
+            }
+        };
+        repaint();
+    }
+}
+
 impl Job {
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -114,9 +215,9 @@ impl Job {
             !self.is_cancelled.load(Ordering::Relaxed)
         });
         *self.state() = match result {
-            Ok(url) => {
-                tracing::info!(path = %path.display(), url, "uploaded a clip");
-                State::Done { url }
+            Ok(uploaded) => {
+                tracing::info!(path = %path.display(), ?uploaded, "uploaded a clip");
+                State::Done(uploaded)
             }
             Err(Error::Stopped) => {
                 tracing::info!(path = %path.display(), "stopped an upload");
@@ -163,7 +264,15 @@ mod tests {
             Ok(())
         }
 
-        fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<String, Error> {
+        fn has_playlists(&self) -> bool {
+            true
+        }
+
+        fn playlists(&self, go_on: GoOn) -> Result<Vec<Playlist>, Error> {
+            if go_on(Stage::SigningIn) { Ok(vec![combos()]) } else { Err(Error::Stopped) }
+        }
+
+        fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<Uploaded, Error> {
             for step in &self.steps {
                 let done = step.map_err(|error| Error::Failed(error.into()))?;
                 if !go_on(Stage::Sending(done)) {
@@ -171,8 +280,12 @@ mod tests {
                     return Err(Error::Stopped);
                 }
             }
-            Ok(format!("shelf:{}", upload.title))
+            Ok(Uploaded { url: format!("shelf:{}", upload.title), playlist_error: None })
         }
+    }
+
+    fn combos() -> Playlist {
+        Playlist { id: "1".to_owned(), title: "Combos".to_owned() }
     }
 
     type Steps = Sender<Result<f32, &'static str>>;
@@ -186,7 +299,7 @@ mod tests {
             let _heard = repaint.send(());
         });
         let (title, clip) = ("a".to_owned(), PathBuf::from("a.mp4"));
-        uploads.start(Upload { clip, title, visibility: Visibility::Private });
+        uploads.start(Upload { clip, title, visibility: Visibility::Private, playlist: None });
         (uploads, steps, was_stopped, repainted)
     }
 
@@ -199,8 +312,28 @@ mod tests {
         assert_eq!(uploads.current().unwrap().1, State::Working(Stage::Sending(0.5)));
         drop(steps);
         repainted.recv().unwrap();
-        assert_eq!(uploads.current().unwrap().1, State::Done { url: "shelf:a".to_owned() });
+        let done = Uploaded { url: "shelf:a".to_owned(), playlist_error: None };
+        assert_eq!(uploads.current().unwrap().1, State::Done(done));
         assert!(!uploads.is_working());
+    }
+
+    #[test]
+    fn only_asks_for_a_sign_in_when_told_to() {
+        let (_steps, received) = unbounded();
+        let (repaint, repainted) = unbounded();
+        let shelf = Shelf { steps: received, stopped: unbounded().0 };
+        let mut uploads = Uploads::to(shelf, move || {
+            let _heard = repaint.send(());
+        });
+        uploads.load_playlists();
+        repainted.recv().unwrap();
+        assert_eq!(uploads.playlists(), Playlists::SignedOut);
+        uploads.sign_in_for_playlists();
+        repainted.recv().unwrap();
+        repainted.recv().unwrap();
+        assert_eq!(uploads.playlists(), Playlists::Found(vec![combos()]));
+        uploads.stop_listing();
+        assert_eq!(uploads.playlists(), Playlists::SignedOut);
     }
 
     #[test]

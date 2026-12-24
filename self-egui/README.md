@@ -12,7 +12,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
 - `theme` loads the fonts, keeps the few words the widgets show themselves, and sets egui's own styles. egui follows the system's choice of light or dark.
-- `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
+- `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented`, `select` and `checkbox`. More are added when an app needs them.
 
 ## Update to a new SELF version
 
