@@ -7,7 +7,8 @@ use rewind_core::settings::{
     CaptureMethod, Codec, FrameRateCap, InvalidSetting, OutputScale, Quality, Settings,
 };
 use self_egui::widgets::{
-    Button, Tone, Variant, checkbox, field, fieldset, notice, segmented, text_input,
+    Button, Tone, Variant, checkbox, field, fieldset, notice, segmented, sheet, sheet_foot,
+    text_input,
 };
 use self_egui::{theme, tokens};
 
@@ -20,7 +21,6 @@ use crate::encode::{EncoderKind, VideoFormat};
 use crate::messages::message;
 use crate::{autostart, buffer, capture, hotkeys};
 
-const WIDTH: f32 = 560.0;
 const NUMBER: f32 = 120.0;
 const TEXT: f32 = 280.0;
 const PATH: f32 = 420.0;
@@ -88,13 +88,11 @@ impl SettingsScreen {
             self.problem = None;
         }
         let (settings, problems) = self.draft.read();
-        let mut apply = false;
-        ui.vertical(|ui| {
-            ui.set_max_width(WIDTH);
-            let actions = tokens::SIZE_CONTROL_H + 2.0 * ui.spacing().item_spacing.y;
+        sheet(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let actions = tokens::SIZE_CONTROL_H + 32.0;
             let height = (ui.available_height() - actions).max(0.0);
             ScrollArea::vertical().auto_shrink(false).max_height(height).show(ui, |ui| {
-                ui.spacing_mut().item_spacing.y = 24.0;
                 self.show_buffer(ui, frame, situation, &settings, &problems);
                 self.show_video(ui, situation, &problems);
                 self.show_sound(ui, situation);
@@ -107,9 +105,10 @@ impl SettingsScreen {
                     updates.show_settings(ui, &mut self.draft.rest.check_for_updates);
                 }
             });
-            apply = self.show_actions(ui, situation, &settings, problems.is_empty());
-        });
-        apply.then_some(settings)
+            let valid = problems.is_empty();
+            let actions = |ui: &mut Ui| self.show_actions(ui, situation, &settings, valid);
+            sheet_foot(ui, actions).then_some(settings)
+        })
     }
 
     fn show_actions(

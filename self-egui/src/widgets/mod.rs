@@ -19,7 +19,7 @@ pub use button::{Button, Variant};
 pub use dialog::dialog;
 pub use dot::dot;
 pub use form::{checkbox, field, fieldset, text_input};
-pub use frame::{main_area, page_head};
+pub use frame::{inset, main_area, page_head, sheet, sheet_foot};
 pub use icon::Icon;
 pub use meter::meter;
 pub use nav_item::NavItem;

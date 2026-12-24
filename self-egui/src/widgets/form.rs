@@ -6,9 +6,13 @@ use egui::{
 use crate::{theme, tokens};
 
 const BOX: f32 = 16.0;
+const FIELDSET: f32 = 560.0;
 
 pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnce(&mut Ui)) {
-    ui.vertical(|ui| {
+    let is_first = ui.min_rect().height() == 0.0;
+    let across = ui.max_rect().x_range();
+    let shown = Frame::new().inner_margin(Margin::symmetric(16, 24)).show(ui, |ui| {
+        ui.set_max_width(FIELDSET);
         ui.spacing_mut().item_spacing.y = 2.0;
         ui.label(RichText::new(legend).font(theme::semibold(tokens::SIZE_TYPE_BODY)));
         if !description.is_empty() {
@@ -18,6 +22,10 @@ pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnc
         ui.spacing_mut().item_spacing.y = 4.0 * tokens::SIZE_SPACE;
         fields(ui);
     });
+    if !is_first {
+        let line = Stroke::new(1.0, theme::colors(ui).border);
+        ui.painter().hline(across, shown.response.rect.top(), line);
+    }
 }
 
 pub fn field<R>(
