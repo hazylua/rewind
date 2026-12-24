@@ -3,7 +3,7 @@ use egui::{
     UiBuilder, UiKind, vec2,
 };
 
-use super::frame::wordmark;
+use super::wordmark::wordmark;
 use super::{Button, Icon, Variant};
 use crate::{theme, tokens};
 
