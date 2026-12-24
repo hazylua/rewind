@@ -77,3 +77,18 @@ impl Drop for Page {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAST: usize = 0x7FFF_FFFE_FFFF;
+
+    #[test]
+    fn finds_a_page_near_the_end_of_a_programs_memory() {
+        for near in [LAST - REACH - BLOCK, LAST - REACH + BLOCK, LAST - BLOCK] {
+            let page = Page::open(near).unwrap();
+            assert!(page.address().abs_diff(near) <= REACH);
+        }
+    }
+}
