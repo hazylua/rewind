@@ -71,8 +71,8 @@ fn consent_in(stream: TcpStream, state: &str) -> io::Result<Option<Consent>> {
     };
     let page = format!("<!doctype html><meta charset=utf-8><title>rewind</title><p>{text}</p>");
     let length = page.len();
-    let head = format!("HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {length}");
-    if let Err(error) = write!(&stream, "{head}\r\nConnection: close\r\n\r\n{page}") {
+    let head = format!("HTTP/1.0 {status}\r\nContent-Type: text/html\r\nContent-Length: {length}");
+    if let Err(error) = write!(&stream, "{head}\r\n\r\n{page}") {
         tracing::debug!(%error, "the browser didn't wait for the page");
     }
     Ok(consent)

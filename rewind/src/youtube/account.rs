@@ -24,7 +24,7 @@ pub struct Account {
 }
 
 struct Access {
-    token: String,
+    authorization: String,
     until: Instant,
 }
 
@@ -68,10 +68,10 @@ impl Account {
         *self.access() = None;
     }
 
-    pub fn access_token(&self, go_on: GoOn) -> Result<String, Error> {
+    pub fn authorization(&self, go_on: GoOn) -> Result<String, Error> {
         let valid = |access: &&Access| Instant::now() < access.until;
         if let Some(access) = self.access().as_ref().filter(valid) {
-            return Ok(access.token.clone());
+            return Ok(access.authorization.clone());
         }
         let tokens = match self.saved().map(|token| self.refresh(&token)) {
             Some(Err(Error::Refused { refusal: Some(Refusal::SignInExpired), .. })) | None => {
@@ -82,8 +82,10 @@ impl Account {
             Some(refreshed) => refreshed?,
         };
         let lifetime = Duration::from_secs(tokens.expires_in).saturating_sub(MARGIN);
-        let access = Access { token: tokens.access_token, until: Instant::now() + lifetime };
-        Ok(self.access().insert(access).token.clone())
+        let authorization = ["Bearer", &tokens.access_token].join(" ");
+        let until = Instant::now() + lifetime;
+        *self.access() = Some(Access { authorization: authorization.clone(), until });
+        Ok(authorization)
     }
 
     pub fn ask_for_tokens(&self, fields: &[(&str, &str)]) -> Result<Tokens, Error> {

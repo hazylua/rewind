@@ -69,13 +69,13 @@ impl Youtube {
     }
 
     fn start_session(&self, upload: &Upload, bytes: u64, go_on: GoOn) -> Result<String, Error> {
-        let token = self.account.access_token(go_on)?;
+        let authorization = self.account.authorization(go_on)?;
         let url = format!("{}?uploadType=resumable&part=snippet,status", self.videos);
         let request = Request {
             method: "POST",
             url: &url,
             headers: &[
-                ("Authorization", &format!("Bearer {token}")),
+                ("Authorization", &authorization),
                 ("Content-Type", "application/json; charset=UTF-8"),
                 ("X-Upload-Content-Length", &bytes.to_string()),
                 ("X-Upload-Content-Type", VIDEO),
@@ -121,8 +121,7 @@ impl Youtube {
         go_on: GoOn,
         fraction: impl Fn(u64) -> f32,
     ) -> Result<Sent, Error> {
-        let token = self.account.access_token(go_on)?;
-        let authorization = format!("Bearer {token}");
+        let authorization = self.account.authorization(go_on)?;
         let headers =
             [("Authorization", &*authorization), ("Content-Type", VIDEO), ("Content-Range", range)];
         let request = Request { method: "PUT", url: session, headers: &headers, body };

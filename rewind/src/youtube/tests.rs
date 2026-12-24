@@ -85,7 +85,7 @@ fn visit(url: &str, answer: &str) {
             write!(stream, "GET {target} HTTP/1.1\r\nHost: {address}\r\n\r\n").unwrap();
             let mut page = String::new();
             stream.read_to_string(&mut page).unwrap();
-            assert!(page.starts_with(&format!("HTTP/1.1 {status} ")), "{page}");
+            assert!(page.starts_with(&format!("HTTP/1.0 {status} ")), "{page}");
         }
     });
 }
