@@ -30,6 +30,7 @@ const COLORS: &[&str] = &[
     "danger",
     "brand",
     "brand-haze",
+    "brand-name",
     "brand-tint",
     "shadow-pop",
     "scrim",
