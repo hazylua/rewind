@@ -26,6 +26,7 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files.
 
 - The Room (header, sidebar and footer) is opaque. egui can't blur what is behind it.
 - The wordmark is set in IBM Plex Sans 500, not in Ubuntu 500, which isn't bundled.
+- The wordmark isn't a link, so its underscore shows only under the pointer. It blinks there even when the system asks for less motion, which egui doesn't report.
 - A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
 - The main area ends 24 above the window's edge, not 40, because its content fills the window instead of scrolling.
 - A one-line notice is 48 high, with its text centered on the close button.
