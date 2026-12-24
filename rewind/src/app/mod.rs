@@ -23,8 +23,8 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme::{self, Labels};
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, main_area, meter, notice, page_head, sidebar,
-    top_bar, work_area,
+    Button, NavItem, Tone, Variant, dialog, dot, inset, main_area, meter, notice, page_head, sheet,
+    sidebar, top_bar, work_area,
 };
 
 use crate::audio::Heard;
@@ -407,7 +407,9 @@ impl eframe::App for App {
             match (self.page, &mut self.session) {
                 (Page::Buffer, Some(session)) => {
                     handle_keys(ui, &session.review);
-                    session.show(ui, frame, &self.clips_folder);
+                    sheet(ui, |ui| {
+                        inset(ui, |ui| session.show(ui, frame, &self.clips_folder));
+                    });
                 }
                 (Page::Buffer, None) if self.renewal.is_none() => {
                     if let Some(target) = self.chooser.show(ui) {
@@ -418,7 +420,8 @@ impl eframe::App for App {
                     }
                 }
                 (Page::Buffer, None) => {
-                    work_area(ui, ui.available_rect_before_wrap(), message!("buffer.startingNew"));
+                    let message = message!("buffer.startingNew");
+                    sheet(ui, |ui| inset(ui, |ui| work_area(ui, ui.max_rect(), message)));
                 }
                 (Page::Clips, _) => {
                     if let Some(review) = self.clips.review() {

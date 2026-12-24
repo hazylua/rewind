@@ -6,13 +6,16 @@ use std::thread;
 use std::time::{Duration, SystemTime};
 
 use crossbeam_channel::{Receiver, TryRecvError, bounded};
-use eframe::egui::{Align, Context, Label, Layout, Rect, RichText, ScrollArea, Ui, vec2};
+use eframe::egui::{
+    Align, Context, Frame, Label, Layout, Margin, Rect, RichText, ScrollArea, Stroke, Ui,
+    UiBuilder, vec2,
+};
 use rewind_core::clip_name::{self, Group};
 use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
 use self_egui::theme;
-use self_egui::widgets::{Icon, Row, Tone, has_sidebar, notice, rows, work_area};
+use self_egui::widgets::{Icon, Row, Tone, has_sidebar, inset, notice, rows, sheet, work_area};
 
 use super::shortcuts;
 use super::timeline::Timeline;
@@ -24,9 +27,8 @@ use crate::review::{Command, Review};
 
 const LIST_WIDTH: f32 = 340.0;
 const SMALL_LIST_WIDTH: f32 = 240.0;
-const GROUP_GAP: f32 = 12.0;
+const HEADING_INSET: Margin = Margin { left: 16, right: 16, top: 12, bottom: 0 };
 const SCROLLBAR_INSET: f32 = 4.0;
-const PLAYER_GAP: f32 = 16.0;
 const TALLEST_GROUP: f32 = 4.5 * Row::HEIGHT;
 
 pub struct Clips {
@@ -112,27 +114,25 @@ impl Clips {
         {
             self.problem = None;
         }
-        if clips.is_empty() {
-            work_area(ui, ui.available_rect_before_wrap(), message!("clips.none"));
-            return;
-        }
-        ui.with_layout(Layout::left_to_right(Align::Min), |ui| {
+        sheet(ui, |ui| {
+            if clips.is_empty() {
+                inset(ui, |ui| work_area(ui, ui.max_rect(), message!("clips.none")));
+                return;
+            }
+            let area = ui.max_rect();
             let width = if has_sidebar(ui) { LIST_WIDTH } else { SMALL_LIST_WIDTH };
-            let size = vec2(width, ui.available_height());
-            ui.allocate_ui_with_layout(size, Layout::top_down(Align::Min), |ui| {
-                ui.set_width(width);
-                self.show_list(ui, &clips);
-            });
-            ui.add_space(PLAYER_GAP - ui.spacing().item_spacing.x);
-            let size = ui.available_size();
-            ui.allocate_ui_with_layout(size, Layout::bottom_up(Align::Min), |ui| {
-                match &mut self.open {
-                    Some(open) => open.show(ui),
-                    None => {
-                        let area = ui.available_rect_before_wrap();
-                        work_area(ui, area, message!("clips.noneSelected"));
+            let (list, player) = area.split_left_right_at_x(area.left() + width);
+            let line = Stroke::new(1.0, theme::colors(ui).border);
+            ui.painter().vline(list.right(), area.y_range(), line);
+            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.show_list(ui, &clips));
+            ui.scope_builder(UiBuilder::new().max_rect(player), |ui| {
+                inset(ui, |ui| match &mut self.open {
+                    Some(open) => {
+                        let layout = Layout::bottom_up(Align::Min);
+                        ui.with_layout(layout, |ui| open.show(ui));
                     }
-                }
+                    None => work_area(ui, ui.max_rect(), message!("clips.noneSelected")),
+                });
             });
         });
     }
@@ -143,12 +143,11 @@ impl Clips {
         let is_limited = groups.len() > 1;
         let mut asked = None;
         ScrollArea::vertical().auto_shrink([false, true]).show(ui, |ui| {
-            for (index, group) in groups.iter().enumerate() {
-                if index > 0 {
-                    ui.add_space(GROUP_GAP);
-                }
+            for group in groups.iter() {
                 let heading = group.title.unwrap_or_else(|| message!("clips.otherSources"));
-                ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
+                Frame::new().inner_margin(HEADING_INSET).show(ui, |ui| {
+                    ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
+                });
                 let show = |ui: &mut Ui| self.show_group(ui, group);
                 let show = |ui: &mut Ui| {
                     if is_limited { limited(ui, group.title, show) } else { show(ui) }

@@ -12,7 +12,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
 - `theme` loads the fonts, keeps the few words the widgets show themselves, and sets egui's own styles. egui follows the system's choice of light or dark.
-- `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
+- `widgets` has the workbench frame (`sidebar`, `main_area`, `page_head`, and `top_bar` for narrow windows), the sheet under a page's head (`sheet`, `inset` for what keeps off its edges, `sheet_foot`), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented` and `checkbox`. More are added when an app needs them.
 
 ## Update to a new SELF version
 
@@ -28,7 +28,8 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files,
 - The wordmark is drawn into a texture at the screen's scale, because egui can't fill the letters' outlines itself.
 - The wordmark isn't a link, so its underscore shows only under the pointer. It blinks there even when the system asks for less motion, which egui doesn't report.
 - A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
-- The main area ends 24 above the window's edge, not 40, because its content fills the window instead of scrolling.
+- A sheet's content ends 16 above the window's edge, not 40, because it fills the window instead of scrolling.
+- A `fieldset` is a Section: it brings the sheet's inset and the hairline over it.
 - A one-line notice is 48 high, with its text centered on the close button.
 - egui places text by its own baseline rules.
 
