@@ -8,6 +8,7 @@ use windows::Win32::System::Memory::{
     PAGE_EXECUTE_READ, PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualAlloc2, VirtualFree,
     VirtualProtect,
 };
+use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use crate::{Error, Result};
@@ -21,10 +22,11 @@ impl Page {
     pub const SIZE: usize = 0x1000;
 
     pub fn open(near: usize) -> Result<Self> {
+        let end = (near + REACH).min(last_address() + 1) & !(BLOCK - 1);
         let start = near.saturating_sub(REACH).next_multiple_of(BLOCK).max(BLOCK);
         let mut limits = MEM_ADDRESS_REQUIREMENTS {
             LowestStartingAddress: start as *mut _,
-            HighestEndingAddress: ((near + REACH) & !(BLOCK - 1)).wrapping_sub(1) as *mut _,
+            HighestEndingAddress: (end - 1) as *mut _,
             Alignment: 0,
         };
         let mut parameters = [MEM_EXTENDED_PARAMETER {
@@ -68,6 +70,13 @@ impl Page {
         self.0 = null_mut();
         Ok(())
     }
+}
+
+fn last_address() -> usize {
+    let mut system = SYSTEM_INFO::default();
+    // SAFETY: the pointer refers to a live local.
+    unsafe { GetSystemInfo(&mut system) };
+    system.lpMaximumApplicationAddress as usize
 }
 
 impl Drop for Page {
