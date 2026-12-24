@@ -20,12 +20,12 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 cargo run -p self-egui-gen -- path\to\designs\systems\self
 ```
 
-This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
+This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files, and `src/drawing.rs`, the wordmark's shapes, from its `brand/wordmark.json`. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
 
 ## Differences from SELF
 
 - The Room (header, sidebar and footer) is opaque. egui can't blur what is behind it.
-- The wordmark is set in IBM Plex Sans 500, not in Ubuntu 500, which isn't bundled.
+- The wordmark is drawn into a texture at the screen's scale, because egui can't fill the letters' outlines itself.
 - The wordmark isn't a link, so its underscore shows only under the pointer. It blinks there even when the system asks for less motion, which egui doesn't report.
 - A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
 - The main area ends 24 above the window's edge, not 40, because its content fills the window instead of scrolling.
@@ -38,4 +38,4 @@ Anyone may use, change and share this for free for noncommercial purposes. Selli
 
 Companies can ask for a commercial license at [hazylua@proton.me](mailto:hazylua@proton.me).
 
-The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt), [IBM Plex Serif 3.006](fonts/ibm-plex-serif/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt). The icons are drawn after [Lucide](https://lucide.dev), under the [ISC License](icons/LICENSE).
+The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt), [IBM Plex Serif 3.006](fonts/ibm-plex-serif/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt). So do the wordmark's letters, which are outlines of [Familjen Grotesk](wordmark-LICENSE.txt). The icons are drawn after [Lucide](https://lucide.dev), under the [ISC License](icons/LICENSE).

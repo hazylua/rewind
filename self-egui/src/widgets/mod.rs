@@ -11,6 +11,7 @@ mod rows;
 mod segmented;
 mod shortcuts;
 mod sidebar;
+mod wordmark;
 mod work_area;
 
 pub use button::{Button, Variant};
