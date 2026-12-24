@@ -8,6 +8,7 @@ mod shortcuts;
 mod timeline;
 mod tray;
 mod updates;
+mod uploads;
 mod viewer;
 
 use std::path::PathBuf;
@@ -37,13 +38,16 @@ use crate::folders;
 use crate::messages::message;
 use crate::review::{Command, Playback, Review};
 use crate::update::Updates;
+use crate::upload::Uploads;
+use crate::youtube::Youtube;
 use chooser::{Chooser, Settling};
 use clips::Clips;
 use instance::Instance;
 use session::{Notify, Outcome, Session, Start};
-use settings::{SettingsScreen, Situation};
+use settings::{Others, SettingsScreen, Situation};
 use tray::{Requests, Tray};
 use updates::{UpdateScreen, Work};
+use uploads::UploadScreen;
 
 const NAME: &str = "rewind";
 
@@ -141,6 +145,10 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
                     .inspect_err(|error| tracing::error!("can't look for updates: {error:#}"))
                     .ok()
             });
+            let uploads = Youtube::of_this_build(&folder).map(|youtube| {
+                let ctx = ctx.clone();
+                UploadScreen::new(Uploads::to(youtube, move || ctx.request_repaint()))
+            });
             let mut app = App {
                 tray,
                 requests,
@@ -155,6 +163,7 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
                 clips: Clips::new(ctx, clips_folder.clone())?,
                 screen: SettingsScreen::new(&settings),
                 updates: updates.map(|updates| UpdateScreen::new(updates, updated_from.as_deref())),
+                uploads,
                 session: None,
                 renewal: None,
                 unaccepted: None,
@@ -254,6 +263,7 @@ struct App {
     clips: Clips,
     screen: SettingsScreen,
     updates: Option<UpdateScreen>,
+    uploads: Option<UploadScreen>,
     session: Option<Session>,
     renewal: Option<Renewal>,
     unaccepted: Option<Settings>,
@@ -435,8 +445,9 @@ impl eframe::App for App {
                         failed: status.recording == Recording::Failed,
                     };
                     let enabled = self.renewal.is_none() && self.unaccepted.is_none();
-                    let updates = self.updates.as_mut();
-                    let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation, updates);
+                    let others =
+                        Others { updates: self.updates.as_mut(), uploads: self.uploads.as_mut() };
+                    let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation, others);
                     if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
                         self.apply(ui.ctx(), settings, &status, &segments);
                     }
@@ -449,7 +460,12 @@ impl eframe::App for App {
         self.ask_about_game_capture(ui, &status, &segments);
         let is_recording = self.session.is_some() && status.recording != Recording::Failed;
         if let Some(updates) = &mut self.updates {
-            updates.show_dialog(ui, Work { is_recording, is_exporting: status.progress.is_some() });
+            let is_uploading = self.uploads.as_ref().is_some_and(UploadScreen::is_working);
+            let is_exporting = status.progress.is_some();
+            updates.show_dialog(ui, Work { is_recording, is_exporting, is_uploading });
+        }
+        if let Some(uploads) = &mut self.uploads {
+            uploads.show_dialog(ui);
         }
     }
 
@@ -688,7 +704,8 @@ impl App {
         let (mut chosen, mut change) = (None, false);
         let updated = self.updates.as_ref().and_then(UpdateScreen::result);
         let updates = &mut self.updates;
-        let mut asks_to_update = false;
+        let uploads = &mut self.uploads;
+        let mut opens_dialog = false;
         let places = |ui: &mut egui::Ui| {
             for (page, name, count) in [
                 (Page::Buffer, message!("buffer.title"), None),
@@ -708,7 +725,10 @@ impl App {
                 change = ui.add(NavItem::new(message!("buffer.recordSomethingElse"))).clicked();
             }
             if let Some(updates) = updates {
-                asks_to_update = updates.show_in_sidebar(ui);
+                opens_dialog = updates.show_in_sidebar(ui);
+            }
+            if let Some(uploads) = uploads {
+                opens_dialog |= uploads.show_in_sidebar(ui);
             }
         };
         sidebar(ui, NAME, &mut self.menu_open, places, |ui| {
@@ -725,7 +745,7 @@ impl App {
                 show_buffer(ui, &status.title, segments);
             }
         });
-        if asks_to_update {
+        if opens_dialog {
             self.menu_open = false;
             ui.ctx().request_repaint();
         }
@@ -763,6 +783,11 @@ impl App {
         {
             let busy = message!("clips.notSavedBusy");
             session.view.add_problem(busy.to_owned());
+        }
+        if self.page == Page::Clips
+            && let Some(uploads) = &mut self.uploads
+        {
+            uploads.show_button(ui, self.clips.open_clip());
         }
     }
 }

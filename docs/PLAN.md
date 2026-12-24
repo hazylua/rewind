@@ -546,6 +546,24 @@ so it's now at most 120 there. A test for the exact cut found this.
 - **WinHTTP and Windows' own SHA-256** do the work, so the only new crate is
   `serde_json`, which other crates already brought in.
 
+## Uploads
+
+- **`upload` knows no service.** It has the `Destination` trait (name, visibilities, title
+  rules, sign-in, upload) and runs one upload at a time on its own thread. The dialog, the
+  sidebar and the settings only use that. A file server is a second implementation, and
+  `app::run` chooses which one the window gets.
+- **`youtube` is the first destination.** Sign-in is part of an upload: if there is no
+  usable token, the browser opens and the upload goes on afterwards. The same path covers
+  a sign-in that Google has ended.
+- **The browser hands the sign-in to a port on 127.0.0.1**, with PKCE and a random state,
+  as Google asks of desktop apps. The scope only allows uploading.
+- **Clips go up in parts of 8 MiB** with YouTube's resumable protocol. After a lost
+  connection or a 5xx answer, rewind asks how much arrived and goes on from there. It
+  gives up after eight failures in a row without progress.
+- **The OAuth client comes from the build**, because this repository is public and GitHub
+  scans it for secrets. A build without one has no upload button.
+- **WinHTTP, DPAPI and Windows' random numbers** do the work, so there is no new crate.
+
 ## Picture quality
 
 - **The bitrate limit follows the frame rate that is recorded**, with the same bits per

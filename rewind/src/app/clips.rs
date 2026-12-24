@@ -55,6 +55,7 @@ struct Deleting {
 
 struct OpenClip {
     path: PathBuf,
+    name: String,
     view: Arc<BufferView>,
     review: Review,
     viewer: Viewer,
@@ -85,6 +86,10 @@ impl Clips {
 
     pub fn review(&self) -> Option<&Review> {
         self.open.as_ref().map(|open| &open.review)
+    }
+
+    pub fn open_clip(&self) -> Option<(&Path, &str)> {
+        self.open.as_ref().map(|open| (&*open.path, &*open.name))
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -292,11 +297,11 @@ impl OpenClip {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
         };
-        let view = Arc::new(BufferView::of_clip(repaint.clone(), name, source, segments));
+        let view = Arc::new(BufferView::of_clip(repaint.clone(), name.clone(), source, segments));
         let review = Review::start(&view, repaint)?;
         review.send(Command::Show { time: Ticks(0), exact: true });
         let (viewer, timeline) = (Viewer::default(), Timeline::of_clip());
-        Ok(Self { path, view, review, viewer, timeline })
+        Ok(Self { path, name, view, review, viewer, timeline })
     }
 
     fn show(&mut self, ui: &mut Ui) {

@@ -13,6 +13,7 @@ use self_egui::{theme, tokens};
 
 use super::ask_for_path;
 use super::updates::UpdateScreen;
+use super::uploads::UploadScreen;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
 use crate::encode::{EncoderKind, VideoFormat};
@@ -47,6 +48,11 @@ pub struct Situation<'a> {
     pub failed: bool,
 }
 
+pub struct Others<'a> {
+    pub updates: Option<&'a mut UpdateScreen>,
+    pub uploads: Option<&'a mut UploadScreen>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 struct Draft {
     buffer_seconds: String,
@@ -73,7 +79,7 @@ impl SettingsScreen {
         ui: &mut Ui,
         frame: &eframe::Frame,
         situation: &Situation,
-        updates: Option<&mut UpdateScreen>,
+        others: Others,
     ) -> Option<Settings> {
         self.finish_choosing();
         if let Some(problem) = &self.problem
@@ -93,8 +99,11 @@ impl SettingsScreen {
                 self.show_video(ui, situation, &problems);
                 self.show_sound(ui, situation);
                 self.show_clips(ui, frame, &problems);
+                if let Some(uploads) = others.uploads {
+                    uploads.show_settings(ui);
+                }
                 self.show_start(ui);
-                if let Some(updates) = updates {
+                if let Some(updates) = others.updates {
                     updates.show_settings(ui, &mut self.draft.rest.check_for_updates);
                 }
             });

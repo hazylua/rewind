@@ -23,6 +23,7 @@ pub struct UpdateScreen {
 pub struct Work {
     pub is_recording: bool,
     pub is_exporting: bool,
+    pub is_uploading: bool,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -158,6 +159,9 @@ fn show_state(ui: &mut Ui, state: &State, work: Work) {
         _ if work.is_exporting => {
             ui.label(message!("update.waitForExport"));
         }
+        _ if work.is_uploading => {
+            ui.label(message!("update.waitForUpload"));
+        }
         _ if work.is_recording => {
             ui.label(message!("update.interruptsRecording"));
         }
@@ -184,7 +188,8 @@ fn choose(ui: &mut Ui, state: &State, work: Work) -> Option<Choice> {
                 State::NotUpdated(..) => message!("update.tryAgain"),
                 _ => message!("update.start"),
             };
-            offer(!work.is_exporting, Variant::Primary, label, Choice::Update);
+            let can_start = !work.is_exporting && !work.is_uploading;
+            offer(can_start, Variant::Primary, label, Choice::Update);
             offer(true, Variant::Secondary, message!("update.cancel"), Choice::Close);
             offer(true, Variant::Ghost, message!("update.notes"), Choice::ReadNotes);
         }
