@@ -387,9 +387,10 @@ fn has_room() -> bool {
     (&raw const low as usize).saturating_sub(low) > LEAST_STACK
 }
 
+#[derive(Debug)]
 pub enum Error {
     Patch(code_patch::Error),
-    Direct3D,
+    Direct3D(windows::core::Error),
 }
 
 impl From<code_patch::Error> for Error {
@@ -399,8 +400,8 @@ impl From<code_patch::Error> for Error {
 }
 
 impl From<windows::core::Error> for Error {
-    fn from(_: windows::core::Error) -> Self {
-        Self::Direct3D
+    fn from(error: windows::core::Error) -> Self {
+        Self::Direct3D(error)
     }
 }
 
@@ -408,7 +409,7 @@ impl From<Error> for Refusal {
     fn from(error: Error) -> Self {
         match error {
             Error::Patch(_) => Self::OtherProgram,
-            Error::Direct3D => Self::Direct3D,
+            Error::Direct3D(_) => Self::Direct3D,
         }
     }
 }

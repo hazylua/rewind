@@ -135,6 +135,7 @@ fn run(id: u32) {
     let mut installed = Installed::default();
     loop {
         if let Err(error) = installed.install_missing() {
+            session.shared().explain(&format!("{error:?}"));
             session.shared().refuse(error.into());
         }
         session.shared().set_presents(detour::presents());
