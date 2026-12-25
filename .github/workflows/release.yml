@@ -38,6 +38,9 @@ jobs:
         run: cargo test --locked --workspace
 
       - name: Pack
+        env:
+          REWIND_YOUTUBE_CLIENT_ID: ${{ secrets.REWIND_YOUTUBE_CLIENT_ID }}
+          REWIND_YOUTUBE_CLIENT_SECRET: ${{ secrets.REWIND_YOUTUBE_CLIENT_SECRET }}
         run: powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Installer
 
       - name: Install, update and uninstall

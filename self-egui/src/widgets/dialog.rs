@@ -1,4 +1,6 @@
-use egui::{Align, Color32, Frame, Id, Layout, Margin, Modal, Sense, Stroke, Ui, UiBuilder, vec2};
+use egui::{
+    Align, Color32, Frame, Id, Layout, Margin, Modal, Popup, Sense, Stroke, Ui, UiBuilder, vec2,
+};
 
 use super::{Button, Icon};
 use crate::{theme, tokens};
@@ -21,6 +23,7 @@ pub fn dialog<R>(
         .shadow(ui.visuals().window_shadow)
         .inner_margin(Margin::same(INNER_MARGIN));
     let modal = Modal::new(Id::unique("self-dialog")).backdrop_color(colors.scrim).frame(frame);
+    let is_list_open = Popup::is_any_open(ui.ctx());
     let shown = modal.show(ui.ctx(), |ui| {
         ui.set_width(
             (ui.ctx().content_rect().width() - OUTER_MARGINS)
@@ -34,7 +37,7 @@ pub fn dialog<R>(
     });
     let (closed, decision) = shown.inner;
     let escaped = ui.input(|input| input.key_pressed(egui::Key::Escape));
-    (!escaped && !closed).then_some(decision)
+    (!closed && (!escaped || is_list_open)).then_some(decision)
 }
 
 fn head(ui: &mut Ui, title: &str) -> bool {

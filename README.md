@@ -64,6 +64,7 @@ In the window:
 - I marks the first frame of a clip and O the last. The handles on the timeline move them. **Export** saves that part as an MP4 with the name you choose. **Fast** copies it without encoding it again. Such a copy can only start and end at keyframes, so next to the button is the range the file will have. It always contains everything you marked. **Exact** saves exactly the frames you marked, and encodes the ones before the first keyframe again.
 - **Live** follows the newest frames, about two to four seconds behind the game.
 - **Clips** lists the MP4 files in the clips folder, also those from before. They are grouped by the program they were recorded from. rewind notes its title in the clip, so a renamed clip stays in its group. Older clips are grouped by their file name, and the ones it can't place are under **Other**. With more than one group, each shows four and a half clips and scrolls for the rest. Choose one to play it and step through it with the same keys. Point at a clip to see its bin icon, which moves it to the Recycle Bin, where it still takes disk space until you empty it. Windows asks first if the drive has no Recycle Bin. A paused clip can also be renamed, moved or deleted in Explorer while it's open.
+- **Upload to YouTube** sends the clip that is open to your channel, with the title, visibility and playlist you choose. rewind remembers the visibility and playlist for the next upload. The first time, your browser opens so you can sign in to Google and allow it. You can close the dialog and go on while it uploads: the sidebar shows how far it is, and leads back to the dialog. If the connection breaks off, the upload goes on where it stopped. Quitting rewind cancels it. **Settings > YouTube** signs out. The button is only there in a build that has a [Google client](#youtube).
 - What you are looking at, and 30 seconds on either side, isn't deleted until you move on, switch to the clips or minimise the window. If a part is marked, that part is kept instead.
 - Closing the window hides it, and recording goes on. Click the icon beside the clock to open it again. Its menu can also save a clip. Windows may keep the icon behind the arrow there. Hidden or minimised, rewind uses about as little as recording alone. Playing 1080p at 144 frames per second takes about one and a half CPU cores.
 
@@ -90,6 +91,21 @@ target\release\rewind record --window "part of the title" --seconds 60 --out cli
 ```
 
 Settings come from `%APPDATA%\rewind\config.toml`, or the file given with `--config`. Without a file, the defaults in [settings.rs](rewind-core/src/settings.rs) apply. Both ways of recording use `codec`, `quality`, `custom_bitrate_mbps`, `keyframe_interval_ms`, `output_scale`, `frame_rate_cap`, `capture_cursor` and `capture_adapter`. Logs go to `%LOCALAPPDATA%\rewind\logs`. The portable version has both in its `data` folder.
+
+## YouTube
+
+Google only lets an app upload if the app is registered, so a build needs its own OAuth client. Without one, everything else works and the upload button is left out. To make a client:
+
+1. Create a project in the [Google Cloud console](https://console.cloud.google.com/projectcreate) and turn on the [YouTube Data API v3](https://console.cloud.google.com/apis/library/youtube.googleapis.com) in it.
+2. Set up the [consent screen](https://console.cloud.google.com/auth/overview) for external users. Under Data access, add the scope `https://www.googleapis.com/auth/youtube`, which covers uploading and playlists. Under Audience, add the Google accounts that will upload as test users.
+3. Create a [client](https://console.cloud.google.com/auth/clients) of the type Desktop app.
+4. Set `REWIND_YOUTUBE_CLIENT_ID` and `REWIND_YOUTUBE_CLIENT_SECRET` to its ID and secret when building. GitHub's builds take them from repository secrets with the same names.
+
+The ID and the secret end up in the program, where anyone can read them. [Google expects that](https://developers.google.com/identity/protocols/oauth2#installed) of desktop apps. They identify the app and give no access to an account.
+
+While the consent screen is in testing, only its test users can sign in, and [Google ends each sign-in after seven days](https://support.google.com/cloud/answer/15549945). rewind then opens the browser again at the next upload. Once the app is published, anyone can sign in, but Google shows a warning and allows at most 100 users until it has verified the app.
+
+rewind keeps the sign-in in the file `youtube-token` in its data folder, encrypted by Windows for your user. Signing out deletes it and asks Google to revoke it.
 
 ## Text
 

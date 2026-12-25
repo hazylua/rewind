@@ -40,7 +40,7 @@ The whole repository is non-commercial, like hazylua/designs, in every version:
   note in the README saying where the matching FFmpeg source is).
 
 ## Out of scope
-In-game overlay, exclusive fullscreen, HDR, webcam/mic, uploads,
+In-game overlay, exclusive fullscreen, HDR, webcam/mic,
 editing beyond trimming, a RAM buffer, Linux/macOS. Loading a DLL into the game is only for game
 capture, which is off until the user accepts its warning.
 
