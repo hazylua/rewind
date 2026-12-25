@@ -261,7 +261,7 @@ dependencies = [
 
 [[package]]
 name = "code-patch"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "windows",
 ]
@@ -731,7 +731,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "framecounter"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "eframe",
  "rewind-core",
@@ -764,7 +764,7 @@ dependencies = [
 
 [[package]]
 name = "game-hook"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "code-patch",
  "game-link",
@@ -773,7 +773,7 @@ dependencies = [
 
 [[package]]
 name = "game-link"
-version = "0.3.0"
+version = "0.4.0"
 
 [[package]]
 name = "gethostname"
@@ -2072,7 +2072,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "rewind"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "anyhow",
  "crossbeam-channel",
@@ -2097,7 +2097,7 @@ dependencies = [
 
 [[package]]
 name = "rewind-core"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -2430,7 +2430,7 @@ dependencies = [
 
 [[package]]
 name = "test-game"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "rewind-core",
  "windows",
@@ -2438,7 +2438,7 @@ dependencies = [
 
 [[package]]
 name = "test-overlay"
-version = "0.3.0"
+version = "0.4.0"
 dependencies = [
  "code-patch",
  "windows",
