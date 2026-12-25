@@ -1,7 +1,9 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-pub const LAYOUT: u32 = 2;
+pub const LAYOUT: u32 = 3;
 pub const SLOTS: usize = 8;
+const DETAIL_PARTS: usize = 32;
+const PART: usize = size_of::<u64>();
 pub const START_MESSAGE: &str = "rewind-game-capture-start";
 pub const HOOK_PROCEDURE: &str = "rewind_receive_message";
 
@@ -85,6 +87,7 @@ pub struct Shared {
     read: AtomicU64,
     presents: AtomicU64,
     obstacle: AtomicU32,
+    detail: [AtomicU64; DETAIL_PARTS],
     slots: [Slot; SLOTS],
 }
 
@@ -127,6 +130,24 @@ impl Shared {
     pub fn refusal(&self) -> Option<Refusal> {
         let number = self.refusal.load(Ordering::Acquire);
         Refusal::ALL.into_iter().find(|refusal| *refusal as u32 == number)
+    }
+
+    pub fn explain(&self, detail: &str) {
+        for (part, bytes) in self.detail.iter().zip(detail.as_bytes().chunks(PART)) {
+            let mut padded = [0; PART];
+            padded[..bytes.len()].copy_from_slice(bytes);
+            part.store(u64::from_le_bytes(padded), Ordering::Relaxed);
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        let bytes: Vec<u8> = self
+            .detail
+            .iter()
+            .flat_map(|part| part.load(Ordering::Relaxed).to_le_bytes())
+            .take_while(|byte| *byte != 0)
+            .collect();
+        String::from_utf8_lossy(&bytes).into_owned()
     }
 
     pub fn meet(&self, obstacle: Obstacle) {
@@ -290,6 +311,17 @@ mod tests {
         shared.refuse(Refusal::PixelFormat);
         shared.refuse(Refusal::Crashed);
         assert_eq!(shared.refusal(), Some(Refusal::PixelFormat));
+    }
+
+    #[test]
+    fn the_detail_comes_out_whole_or_cut_off_at_the_end() {
+        let shared = Shared::default();
+        assert_eq!(shared.detail(), "");
+        shared.explain("Patch(TooFar)");
+        assert_eq!(shared.detail(), "Patch(TooFar)");
+        let longest = DETAIL_PARTS * PART;
+        shared.explain(&"x".repeat(longest + 1));
+        assert_eq!(shared.detail(), "x".repeat(longest));
     }
 
     #[test]

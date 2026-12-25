@@ -8,6 +8,7 @@ use windows::Win32::System::Memory::{
     PAGE_EXECUTE_READ, PAGE_PROTECTION_FLAGS, PAGE_READWRITE, VirtualAlloc2, VirtualFree,
     VirtualProtect,
 };
+use windows::Win32::System::SystemInformation::{GetSystemInfo, SYSTEM_INFO};
 use windows::Win32::System::Threading::GetCurrentProcess;
 
 use crate::{Error, Result};
@@ -21,9 +22,11 @@ impl Page {
     pub const SIZE: usize = 0x1000;
 
     pub fn open(near: usize) -> Result<Self> {
+        let end = (near + REACH).min(last_address() + 1) & !(BLOCK - 1);
+        let start = near.saturating_sub(REACH).next_multiple_of(BLOCK).max(BLOCK);
         let mut limits = MEM_ADDRESS_REQUIREMENTS {
-            LowestStartingAddress: (near.saturating_sub(REACH).max(BLOCK) & !(BLOCK - 1)) as *mut _,
-            HighestEndingAddress: ((near + REACH) & !(BLOCK - 1)).wrapping_sub(1) as *mut _,
+            LowestStartingAddress: start as *mut _,
+            HighestEndingAddress: (end - 1) as *mut _,
             Alignment: 0,
         };
         let mut parameters = [MEM_EXTENDED_PARAMETER {
@@ -69,11 +72,33 @@ impl Page {
     }
 }
 
+fn last_address() -> usize {
+    let mut system = SYSTEM_INFO::default();
+    // SAFETY: the pointer refers to a live local.
+    unsafe { GetSystemInfo(&mut system) };
+    system.lpMaximumApplicationAddress as usize
+}
+
 impl Drop for Page {
     fn drop(&mut self) {
         if !self.0.is_null() {
             // SAFETY: nothing runs or reads this page yet.
             let _freed = unsafe { VirtualFree(self.0, 0, MEM_RELEASE) };
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LAST: usize = 0x7FFF_FFFE_FFFF;
+
+    #[test]
+    fn finds_a_page_near_the_end_of_a_programs_memory() {
+        for near in [LAST - REACH - BLOCK, LAST - REACH + BLOCK, LAST - BLOCK] {
+            let page = Page::open(near).unwrap();
+            assert!(page.address().abs_diff(near) <= REACH);
         }
     }
 }
