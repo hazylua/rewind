@@ -15,13 +15,16 @@ use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
 use self_egui::theme;
-use self_egui::widgets::{Icon, Row, Tone, has_sidebar, inset, notice, rows, sheet, work_area};
+use self_egui::widgets::{
+    Icon, Row, RowResponse, Tone, has_sidebar, inset, notice, rows, sheet, work_area,
+};
 
 use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
 use crate::clips::{self, Clip, ClipList, Deleted, OpenError, Owner};
+use crate::ffi::shell;
 use crate::messages::message;
 use crate::review::{Command, Review};
 
@@ -48,6 +51,13 @@ struct Opening {
 enum Asked {
     Open(Clip),
     Delete(Clip),
+    OpenPage(String),
+}
+
+pub struct UploadPage {
+    pub url: String,
+    pub icon: Icon,
+    pub label: String,
 }
 
 struct Deleting {
@@ -106,7 +116,7 @@ impl Clips {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui, is_uploaded: &dyn Fn(&Clip) -> bool) {
+    pub fn show(&mut self, ui: &mut Ui, find_page: &dyn Fn(&Clip) -> Option<UploadPage>) {
         self.finish_deleting();
         let clips = self.list.clips();
         if self
@@ -133,7 +143,7 @@ impl Clips {
             let line = Stroke::new(1.0, theme::colors(ui).border);
             ui.painter().vline(list.right(), area.y_range(), line);
             ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
-                self.show_list(ui, &clips, is_uploaded);
+                self.show_list(ui, &clips, find_page);
             });
             ui.scope_builder(UiBuilder::new().max_rect(player), |ui| {
                 inset(ui, |ui| match &mut self.open {
@@ -147,7 +157,12 @@ impl Clips {
         });
     }
 
-    fn show_list(&mut self, ui: &mut Ui, clips: &[Clip], is_uploaded: &dyn Fn(&Clip) -> bool) {
+    fn show_list(
+        &mut self,
+        ui: &mut Ui,
+        clips: &[Clip],
+        find_page: &dyn Fn(&Clip) -> Option<UploadPage>,
+    ) {
         let muted = theme::colors(ui).text_muted;
         let groups = clip_name::by_title(clips, |clip| clip.title.as_deref());
         let is_limited = groups.len() > 1;
@@ -158,7 +173,7 @@ impl Clips {
                 Frame::new().inner_margin(HEADING_INSET).show(ui, |ui| {
                     ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
                 });
-                let show = |ui: &mut Ui| self.show_group(ui, group, is_uploaded);
+                let show = |ui: &mut Ui| self.show_group(ui, group, find_page);
                 let show = |ui: &mut Ui| {
                     if is_limited { limited(ui, group.title, show) } else { show(ui) }
                 };
@@ -168,6 +183,7 @@ impl Clips {
         match asked {
             Some(Asked::Open(clip)) => self.start_opening(ui.ctx(), clip),
             Some(Asked::Delete(clip)) => self.start_deleting(ui.ctx(), clip),
+            Some(Asked::OpenPage(url)) => shell::open_page(&url),
             None => {}
         }
     }
@@ -176,7 +192,7 @@ impl Clips {
         &self,
         ui: &mut Ui,
         group: &Group<Clip>,
-        is_uploaded: &dyn Fn(&Clip) -> bool,
+        find_page: &dyn Fn(&Clip) -> Option<UploadPage>,
     ) -> Option<Asked> {
         let now = SystemTime::now();
         let delete = message!("clips.moveToRecycleBin");
@@ -187,15 +203,14 @@ impl Clips {
                 Some(title) => clip_name::without_title(&clip.name, title),
                 None => &clip.name,
             };
-            let mut meta = describe(clip, now);
-            if is_uploaded(clip) {
-                meta = message!("clips.descriptionUploaded", description = meta);
-            }
+            let meta = describe(clip, now);
+            let page = find_page(clip);
+            let open = page.as_ref().map(|page| (page.icon, &*page.label));
             let row = Row::new(name, &meta).first(index == 0).selected(is_open);
             let enabled = !self.is_being_deleted(&clip.path);
-            let show = |ui: &mut Ui| row.show_with_button(ui, Icon::Delete, delete);
+            let show = |ui: &mut Ui| row.show_with_buttons(ui, (Icon::Delete, delete), open);
             let show = |ui: &mut Ui| ui.add_enabled_ui(enabled, show).inner;
-            let (row, button) = ui.push_id(&clip.path, show).inner;
+            let RowResponse { row, button, lasting } = ui.push_id(&clip.path, show).inner;
             if row.clicked() && !is_open {
                 asked = Some(Asked::Open(clip.clone()));
             }
@@ -203,6 +218,11 @@ impl Clips {
             let is_repeated = button.double_clicked() || button.triple_clicked();
             if button.clicked() && !is_repeated {
                 asked = Some(Asked::Delete(clip.clone()));
+            }
+            if let Some((page, open)) = page.zip(lasting)
+                && open.on_hover_text(&page.label).clicked()
+            {
+                asked = Some(Asked::OpenPage(page.url));
             }
         }
         asked

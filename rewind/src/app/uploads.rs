@@ -7,6 +7,7 @@ use self_egui::widgets::{
     Button, Icon, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
 };
 
+use super::clips::UploadPage;
 use super::viewer::row;
 use crate::clips::Clip;
 use crate::ffi::shell;
@@ -75,25 +76,21 @@ impl UploadScreen {
         self.were_clips_visible = are_clips_visible;
     }
 
-    pub fn is_uploaded(&self, clip: &Clip) -> bool {
-        self.uploads.find(clip.bytes).is_some()
+    pub fn page_of(&self, clip: &Clip) -> Option<UploadPage> {
+        let destination = self.uploads.destination();
+        self.uploads.find(clip.bytes).map(|posted| UploadPage {
+            url: posted.url.clone(),
+            icon: destination.icon(),
+            label: message!("upload.openOn", destination = destination.name()),
+        })
     }
 
     pub fn show_button(&mut self, ui: &mut Ui, clip: Option<&Clip>) {
-        let destination = self.uploads.destination();
-        let (name, icon) = (destination.name(), destination.icon());
-        let posted = clip.and_then(|clip| self.uploads.find(clip.bytes));
-        let enabled = clip.is_some() && posted.is_none() && !self.is_working();
-        let label = message!("upload.to", destination = name);
+        let new = clip.filter(|clip| self.uploads.find(clip.bytes).is_none());
+        let enabled = new.is_some() && !self.is_working();
+        let label = message!("upload.to", destination = self.uploads.destination().name());
         let button = ui.add_enabled(enabled, Button::icon(Icon::Upload, &label));
         let clicked = button.on_hover_text(&label).on_disabled_hover_text(&label).clicked();
-        if let Some(posted) = posted {
-            let label = message!("upload.openOn", destination = name);
-            let button = ui.add(Button::icon(icon, &label));
-            if button.on_hover_text(&label).clicked() {
-                shell::open_page(&posted.url);
-            }
-        }
         if let Some(clip) = clip.filter(|_| clicked) {
             self.open = Some(Open::Form {
                 upload: Upload {

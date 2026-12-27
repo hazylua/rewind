@@ -442,8 +442,7 @@ impl eframe::App for App {
                         handle_keys(ui, review);
                     }
                     let uploads = self.uploads.as_ref();
-                    self.clips
-                        .show(ui, &|clip| uploads.is_some_and(|uploads| uploads.is_uploaded(clip)));
+                    self.clips.show(ui, &|clip| uploads.and_then(|uploads| uploads.page_of(clip)));
                 }
                 (Page::Settings, _) => {
                     let situation = Situation {

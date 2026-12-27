@@ -7,7 +7,6 @@ use crate::tokens;
 const GRID: f32 = 24.0;
 const DOT_RADIUS: f32 = 1.0;
 const ARC_POINTS: u8 = 8;
-const YOUTUBE_RED: Color32 = Color32::from_rgb(255, 0, 51);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -88,10 +87,11 @@ impl Icon {
                     .into_iter()
                     .flat_map(|(x, y, from)| corner(at(x, y), 4.0 * scale, from, 90.0))
                     .collect();
+                let page = painter.ctx().global_style().visuals.panel_fill;
                 let play = vec![at(9.6, 8.4), at(15.8, 12.0), at(9.6, 15.6)];
                 let fill = |points, color| Shape::convex_polygon(points, color, Stroke::NONE);
-                painter.add(fill(outline, YOUTUBE_RED));
-                painter.add(fill(play, Color32::WHITE));
+                painter.add(fill(outline, color));
+                painter.add(fill(play, page));
             }
         }
     }
