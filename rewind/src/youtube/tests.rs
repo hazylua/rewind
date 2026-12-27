@@ -103,6 +103,7 @@ fn youtube(name: &str, google: &Google, answer: &'static str) -> (Youtube, Uploa
     let youtube = Youtube { account, videos, api, first_pause: Duration::ZERO };
     let upload = Upload {
         clip,
+        bytes: CHUNK + 10,
         title: "A clip".to_owned(),
         visibility: Visibility::Unlisted,
         playlist: None,
@@ -324,4 +325,60 @@ fn a_clip_that_misses_its_playlist_is_still_uploaded() {
     let (youtube, mut upload, _folder) = youtube("missed", &google, GIVEN);
     upload.playlist = Some(combos());
     assert_eq!(youtube.upload(&upload, &|_| true).unwrap(), uploaded(Some("HTTP 404, Gone.")));
+}
+
+const CHANNEL: &str =
+    r#"{"items": [{"contentDetails": {"relatedPlaylists": {"uploads": "UU1"}}}]}"#;
+
+#[test]
+fn lists_what_the_channel_has() {
+    let first = r#"{"items": [{"contentDetails": {"videoId": "a"}},
+        {"contentDetails": {"videoId": "b"}}], "nextPageToken": "n"}"#;
+    let videos = r#"{"items": [
+        {"id": "a", "snippet": {"title": "A"}, "status": {"uploadStatus": "processed"},
+            "fileDetails": {"fileSize": "8388618"}},
+        {"id": "b", "snippet": {"title": "B"}, "status": {"uploadStatus": "uploaded"}}]}"#;
+    let google = google(vec![
+        ("200 OK", TOKENS),
+        ("200 OK", CHANNEL),
+        ("200 OK", first),
+        ("200 OK", videos),
+        ("200 OK", r#"{"items": []}"#),
+    ]);
+    let (youtube, _, _folder) = youtube("posted", &google, GIVEN);
+    let posted = |url: &str, title: &str, bytes| Posted {
+        url: url.to_owned(),
+        title: title.to_owned(),
+        bytes,
+    };
+    assert_eq!(
+        youtube.posted(&|_| true).unwrap(),
+        [
+            posted("https://youtu.be/a", "A", Some(8_388_618)),
+            posted("https://youtu.be/b", "B", None)
+        ]
+    );
+    let asked: Vec<String> = google.asked.iter().map(|asked| asked.head).collect();
+    for (asked, path) in asked[1..].iter().zip([
+        "channels?part=contentDetails&mine=true",
+        "playlistItems?part=contentDetails&playlistId=UU1&maxResults=50",
+        "videos?part=snippet%2Cstatus%2CfileDetails&id=a%2Cb",
+        "playlistItems?part=contentDetails&playlistId=UU1&maxResults=50&pageToken=n",
+    ]) {
+        assert!(asked.starts_with(&format!("GET /{path} ")), "{asked}");
+    }
+}
+
+#[test]
+fn a_channel_without_videos_has_nothing() {
+    let gone = r#"{"error": {"message": "Gone.", "errors": [{"reason": "playlistNotFound"}]}}"#;
+    let google = google(vec![
+        ("200 OK", TOKENS),
+        ("200 OK", CHANNEL),
+        ("404 Not Found", gone),
+        ("200 OK", r#"{"pageInfo": {"totalResults": 0}}"#),
+    ]);
+    let (youtube, _, _folder) = youtube("empty", &google, GIVEN);
+    assert_eq!(youtube.posted(&|_| true).unwrap(), []);
+    assert_eq!(youtube.posted(&|_| true).unwrap(), []);
 }

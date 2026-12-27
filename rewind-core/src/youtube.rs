@@ -6,6 +6,7 @@ use serde_json::json;
 const AUTHORIZE: &str = "https://accounts.google.com/o/oauth2/v2/auth";
 const SCOPE: &str = "https://www.googleapis.com/auth/youtube";
 const LONGEST_TITLE: usize = 100;
+const NOT_THERE: [&str; 3] = ["deleted", "failed", "rejected"];
 const NOT_IN_TITLES: [char; 2] = ['<', '>'];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -75,6 +76,88 @@ struct PlaylistSnippet {
     title: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PostedVideo {
+    pub id: String,
+    pub title: String,
+    pub bytes: Option<u64>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EntryPage {
+    pub videos: Vec<String>,
+    pub next: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Items<T> {
+    #[serde(default = "Vec::new")]
+    items: Vec<T>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelItem {
+    content_details: ChannelDetails,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChannelDetails {
+    related_playlists: RelatedPlaylists,
+}
+
+#[derive(Deserialize)]
+struct RelatedPlaylists {
+    uploads: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryAnswer {
+    #[serde(default)]
+    items: Vec<EntryItem>,
+    next_page_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryItem {
+    content_details: EntryDetails,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EntryDetails {
+    video_id: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoItem {
+    id: String,
+    snippet: VideoSnippet,
+    status: VideoStatus,
+    file_details: Option<FileDetails>,
+}
+
+#[derive(Deserialize)]
+struct VideoSnippet {
+    title: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct VideoStatus {
+    upload_status: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct FileDetails {
+    file_size: Option<String>,
+}
+
 #[derive(Deserialize)]
 struct Video {
     id: String,
@@ -125,6 +208,22 @@ pub fn video_id(answer: &[u8]) -> Option<String> {
     serde_json::from_slice(answer).ok().map(|Video { id }| id)
 }
 
+pub fn uploads_playlist(answer: &[u8]) -> Option<Option<String>> {
+    let Items::<ChannelItem> { items } = serde_json::from_slice(answer).ok()?;
+    Some(items.into_iter().next().map(|item| item.content_details.related_playlists.uploads))
+}
+
+pub fn posted_videos(answer: &[u8]) -> Option<Vec<PostedVideo>> {
+    let Items::<VideoItem> { items } = serde_json::from_slice(answer).ok()?;
+    let is_there = |video: &VideoItem| !NOT_THERE.contains(&&*video.status.upload_status);
+    let posted = items.into_iter().filter(is_there).map(|video| PostedVideo {
+        id: video.id,
+        title: video.snippet.title,
+        bytes: video.file_details.and_then(|file| file.file_size?.parse().ok()),
+    });
+    Some(posted.collect())
+}
+
 pub fn playlist_entry(playlist_id: &str, video_id: &str) -> Vec<u8> {
     let video = json!({ "kind": "youtube#video", "videoId": video_id });
     json!({ "snippet": { "playlistId": playlist_id, "resourceId": video } })
@@ -152,6 +251,14 @@ impl PlaylistPage {
             .map(|PlaylistItem { id, snippet }| Playlist { id, title: snippet.title })
             .collect();
         Some(Self { playlists, next: next_page_token })
+    }
+}
+
+impl EntryPage {
+    pub fn from_answer(answer: &[u8]) -> Option<Self> {
+        let EntryAnswer { items, next_page_token } = serde_json::from_slice(answer).ok()?;
+        let videos = items.into_iter().map(|item| item.content_details.video_id).collect();
+        Some(Self { videos, next: next_page_token })
     }
 }
 
@@ -312,6 +419,41 @@ mod tests {
         let none = PlaylistPage { playlists: Vec::new(), next: None };
         assert_eq!(PlaylistPage::from_answer(br#"{"items": []}"#), Some(none));
         assert_eq!(PlaylistPage::from_answer(b"<html>"), None);
+    }
+
+    #[test]
+    fn reads_the_videos_of_a_channel() {
+        let channel = br#"{"items": [{"contentDetails": {"relatedPlaylists": {"likes": "LL",
+            "uploads": "UU1"}}}]}"#;
+        assert_eq!(uploads_playlist(channel), Some(Some("UU1".to_owned())));
+        assert_eq!(uploads_playlist(br#"{"pageInfo": {"totalResults": 0}}"#), Some(None));
+        assert_eq!(uploads_playlist(b"<html>"), None);
+        let entries = br#"{"nextPageToken": "n", "items": [{"contentDetails": {"videoId": "a",
+            "videoPublishedAt": "2026-12-27T11:00:00Z"}}]}"#;
+        let page = EntryPage { videos: vec!["a".to_owned()], next: Some("n".to_owned()) };
+        assert_eq!(EntryPage::from_answer(entries), Some(page));
+        assert_eq!(EntryPage::from_answer(b"<html>"), None);
+    }
+
+    #[test]
+    fn a_video_that_youtube_dropped_is_not_there() {
+        let video = |id: &str, status: &str, file: serde_json::Value| {
+            json!({ "id": id, "snippet": { "title": id }, "status": { "uploadStatus": status },
+                "fileDetails": file })
+        };
+        let answer = json!({ "items": [
+            video("a", "processed", json!({ "fileName": "unknown", "fileSize": "5000000000" })),
+            video("b", "uploaded", json!(null)),
+            video("c", "failed", json!({ "fileSize": "1" })),
+            video("d", "rejected", json!({ "fileSize": "2" })),
+        ] });
+        let posted =
+            |id: &str, bytes| PostedVideo { id: id.to_owned(), title: id.to_owned(), bytes };
+        assert_eq!(
+            posted_videos(answer.to_string().as_bytes()),
+            Some(vec![posted("a", Some(5_000_000_000)), posted("b", None)])
+        );
+        assert_eq!(posted_videos(b"<html>"), None);
     }
 
     #[test]

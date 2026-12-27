@@ -1,5 +1,6 @@
 mod account;
 mod playlists;
+mod posted;
 mod sign_in;
 mod transfer;
 
@@ -12,7 +13,7 @@ use rewind_core::youtube::{Refusal, TitleProblem, title_problem};
 use crate::ffi::http::{self, Answer};
 use crate::ffi::shell;
 use crate::messages::message;
-use crate::upload::{self, Destination, GoOn, Playlist, Upload, Uploaded, Visibility};
+use crate::upload::{self, Destination, GoOn, Playlist, Posted, Upload, Uploaded, Visibility};
 use account::Account;
 
 const CLIENT_ID: Option<&str> = option_env!("REWIND_YOUTUBE_CLIENT_ID");
@@ -92,11 +93,15 @@ impl Destination for Youtube {
         Ok(self.list_playlists(go_on)?)
     }
 
+    fn posted(&self, go_on: GoOn) -> Result<Vec<Posted>, upload::Error> {
+        Ok(self.list_posted(go_on)?)
+    }
+
     fn upload(&self, upload: &Upload, go_on: GoOn) -> Result<Uploaded, upload::Error> {
         let video = self.send(upload, go_on)?;
         let added = upload.playlist.as_ref().map(|playlist| self.add(&video, playlist, go_on));
         let playlist_error = added.and_then(Result::err).map(|error| error.to_string());
-        Ok(Uploaded { url: format!("https://youtu.be/{video}"), playlist_error })
+        Ok(Uploaded { url: address(&video), playlist_error })
     }
 }
 
@@ -122,6 +127,10 @@ impl Error {
     fn refused(answer: &Answer) -> Self {
         Self::Refused { status: answer.status, refusal: Refusal::from_answer(&answer.body) }
     }
+}
+
+fn address(video: &str) -> String {
+    format!("https://youtu.be/{video}")
 }
 
 fn describe(status: &u32, refusal: &Option<Refusal>) -> String {
