@@ -1,4 +1,5 @@
 mod button;
+mod chip;
 mod dialog;
 mod dot;
 mod form;
@@ -16,6 +17,7 @@ mod wordmark;
 mod work_area;
 
 pub use button::{Button, Variant};
+pub use chip::chip;
 pub use dialog::dialog;
 pub use dot::dot;
 pub use form::{checkbox, field, fieldset, text_input};

@@ -4,7 +4,7 @@ use egui::{
 };
 
 use super::wordmark::wordmark;
-use super::{Button, Icon, Variant};
+use super::{Button, Icon, Variant, chip};
 use crate::{theme, tokens};
 
 const WIDTH: f32 = 248.0;
@@ -40,6 +40,7 @@ pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mu
 pub fn sidebar(
     ui: &mut Ui,
     tool: &str,
+    version: &str,
     open: &mut bool,
     places: impl FnOnce(&mut Ui),
     foot: impl FnOnce(&mut Ui),
@@ -49,7 +50,7 @@ pub fn sidebar(
     if has_sidebar(ui) {
         *open = false;
         let panel = Panel::left("self-sidebar").resizable(false).exact_size(WIDTH);
-        panel.frame(frame).show(ui, |ui| parts(ui, tool, false, places, foot));
+        panel.frame(frame).show(ui, |ui| parts(ui, tool, version, false, places, foot));
         return;
     }
     if !*open {
@@ -68,7 +69,7 @@ pub fn sidebar(
         .show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let whole = UiBuilder::new().max_rect(rect);
-            ui.scope_builder(whole, |ui| parts(ui, tool, true, places, foot)).inner
+            ui.scope_builder(whole, |ui| parts(ui, tool, version, true, places, foot)).inner
         });
     if drawer.inner || drawer.should_close() {
         *open = false;
@@ -78,6 +79,7 @@ pub fn sidebar(
 fn parts(
     ui: &mut Ui,
     tool: &str,
+    version: &str,
     closable: bool,
     places: impl FnOnce(&mut Ui),
     foot: impl FnOnce(&mut Ui),
@@ -86,7 +88,11 @@ fn parts(
     let head = Panel::top("self-sidebar-head").exact_size(HEAD).frame(head);
     let closed = head.resizable(false).show_separator_line(false).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
+            ui.spacing_mut().item_spacing.x = 2.0 * tokens::SIZE_SPACE;
             wordmark(ui, tool);
+            if !closable {
+                chip(ui, version);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 closable && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
             })
@@ -102,6 +108,9 @@ fn parts(
         let small = theme::sans(tokens::SIZE_TYPE_SMALL);
         ui.style_mut().text_styles.insert(egui::TextStyle::Body, small);
         foot(ui);
+        if closable {
+            chip(ui, version);
+        }
     });
     if (shown.response.rect.bottom() - bottom).abs() > 1.0 {
         ui.ctx().request_discard("the sidebar's foot changed height");
@@ -132,6 +141,7 @@ mod tests {
                 sidebar(
                     ui,
                     "tool",
+                    "1.0.0",
                     &mut false,
                     |_| {},
                     |ui| {

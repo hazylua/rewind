@@ -37,7 +37,7 @@ use crate::config;
 use crate::folders;
 use crate::messages::message;
 use crate::review::{Command, Playback, Review};
-use crate::update::Updates;
+use crate::update::{self, Updates};
 use crate::upload::Uploads;
 use crate::youtube::Youtube;
 use chooser::{Chooser, Settling};
@@ -734,7 +734,7 @@ impl App {
                 opens_dialog |= uploads.show_in_sidebar(ui);
             }
         };
-        sidebar(ui, NAME, &mut self.menu_open, places, |ui| {
+        sidebar(ui, NAME, update::current_version(), &mut self.menu_open, places, |ui| {
             if let Some(updated) = updated {
                 dot(ui, Tone::Success, &updated);
             }
