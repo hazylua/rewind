@@ -122,9 +122,8 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
     let radius = tokens::SIZE_RADIUS_CTL;
     painter.rect(square, radius, fill, Stroke::new(1.0, border), StrokeKind::Inside);
     if *checked {
-        let at = |x: f32, y: f32| square.min + vec2(x, y);
-        let check = vec![at(4.0, 8.5), at(7.0, 11.5), at(12.0, 5.0)];
-        painter.line(check, Stroke::new(1.5, colors.accent_contrast));
+        let mark = Rect::from_center_size(square.center(), vec2(6.0, 6.0));
+        painter.rect_filled(mark, 1.0, colors.accent_contrast);
     }
     if response.has_focus() {
         let ring = Stroke::new(2.0, colors.accent);
