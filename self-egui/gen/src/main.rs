@@ -12,6 +12,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 const REM_PIXELS: f64 = 16.0;
 const MAX_ALIAS_CHAIN: usize = 16;
+const THEME: &str = "plum-and-sky.json";
 
 const COLORS: &[&str] = &[
     "bg",
@@ -86,8 +87,10 @@ fn main() -> Result<()> {
 
 fn generate(source: &Path) -> Result<String> {
     let base = read(&source.join("tokens.json"))?;
+    let theme = read(&source.join("tokens/themes").join(THEME))?;
     let with = |name: &str| -> Result<Tokens> {
         let mut tokens = base.clone();
+        tokens.extend(theme.clone());
         tokens.extend(read(&source.join("tokens").join(name))?);
         Ok(tokens)
     };

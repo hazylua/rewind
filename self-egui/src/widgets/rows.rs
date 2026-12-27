@@ -103,7 +103,7 @@ impl<'a> Row<'a> {
             let tint = theme::mix(colors.surface, colors.accent, 0.08);
             painter.rect_filled(rect, 0.0, tint);
         } else if is_under_pointer(ui, &response) {
-            painter.rect_filled(rect, 0.0, colors.bg);
+            painter.rect_filled(rect, 0.0, colors.surface_2);
         }
         if !self.first {
             painter.hline(rect.x_range(), rect.top(), Stroke::new(1.0, colors.border));

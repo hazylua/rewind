@@ -20,7 +20,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 cargo run -p self-egui-gen -- path\to\designs\systems\self
 ```
 
-This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files, and `src/drawing.rs`, the wordmark's shapes, from its `brand/wordmark.json`. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
+This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files, with the colors of its default theme, Plum and sky, and `src/drawing.rs`, the wordmark's shapes, from its `brand/wordmark.json`. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
 
 ## Differences from SELF
 
@@ -28,6 +28,7 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files,
 - The wordmark is drawn into a texture at the screen's scale, because egui can't fill the letters' outlines itself.
 - The wordmark isn't a link, so its underscore shows only under the pointer. It blinks there even when the system asks for less motion, which egui doesn't report.
 - A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
+- A sheet keeps SELF's insets for a narrow window, 16, at every width.
 - A sheet's content ends 16 above the window's edge, not 40, because it fills the window instead of scrolling.
 - A `fieldset` is a Section: it brings the sheet's inset and the hairline over it.
 - A one-line notice is 48 high, with its text centered on the close button.
