@@ -113,7 +113,7 @@ Everything rewind shows or prints is in [en.toml](rewind/locales/en.toml), and t
 
 ## Test tools
 
-Every pull request is formatted, linted and tested on GitHub with [checks.yml](.github/workflows/checks.yml), which also installs, updates and uninstalls it there. GitHub also runs `check_game_capture`. The other tools below need a window, a graphics card or a game, so they only run on a PC:
+Every pull request is formatted, linted, tested and packed on GitHub with [checks.yml](.github/workflows/checks.yml). GitHub runs `check_game_capture` only when a pull request changes game capture, with [game-capture.yml](.github/workflows/game-capture.yml), which can also be started by hand. The other tools below need a window, a graphics card or a game, so they only run on a PC:
 
 - `framecounter` opens a window that draws its own frame number 60 times per second.
 - `check_frames clip.mp4` reads those numbers back out of a recording, or out of all segments if you give it the buffer folder, and lists every missing one. It counts repeats, which are normal on Windows versions that deliver a frame on every monitor refresh.
@@ -137,7 +137,7 @@ Every pull request is formatted, linted and tested on GitHub with [checks.yml](.
 
 ## Release
 
-`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into the portable zip in `target\package`, which runs on a PC without any developer tools. With `-Installer` it also builds the install wizard from [rewind.iss](tools/installer/rewind.iss), which needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then tests rewind, packs both, and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
+`tools\package.ps1` builds rewind and packs it with FFmpeg and all license texts into the portable zip in `target\package`, which runs on a PC without any developer tools. With `-Installer` it also builds the install wizard from [rewind.iss](tools/installer/rewind.iss), which needs [Inno Setup](https://jrsoftware.org/isinfo.php) 6.6 or later. For a release, change `version` in `Cargo.toml` and push a tag with it, like `v0.1.0`. GitHub then packs both, installs, updates and uninstalls rewind, and makes a [draft release](.github/workflows/release.yml), which is public once you publish it.
 
 ## FFmpeg
 

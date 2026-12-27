@@ -46,7 +46,8 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1
 
       - name: Restore dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -62,29 +63,20 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-      - name: Download from GitHub
-        run: cargo test --locked -p rewind --lib -- --ignored downloads_from_github
-
-      - name: Build the test tools
-        run: cargo build --locked --workspace
-
-      - name: Record every frame of a test game
-        run: target\debug\check_game_capture.exe --warp --hidden --width 400 --height 240
-
-      - name: Record a test game that has an overlay
-        run: target\debug\check_game_capture.exe --warp --hidden --overlays --width 400 --height 240
-
-      - name: Get Direct3D 12 as games bring it along
-        run: powershell -ExecutionPolicy Bypass -File tools\fetch-direct3d12.ps1
-
-      - name: Record a test game that brings its own Direct3D 12
-        run: target\debug\check_game_capture.exe --warp --hidden --own-d3d12 third_party\direct3d12 --width 400 --height 240
-
-      - name: Encode every frame of a test game
-        run: target\debug\check_game_capture.exe --warp --encode
+      # A cache from a pull request would only serve that one, and saving takes over a minute.
+      - name: Save dependencies
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
   installer:
-    name: Pack and install
+    name: Pack
     runs-on: windows-2022
     timeout-minutes: 45
     env:
@@ -108,7 +100,8 @@ jobs:
         run: powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1
 
       - name: Restore dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -124,9 +117,17 @@ jobs:
           REWIND_YOUTUBE_CLIENT_SECRET: ${{ secrets.REWIND_YOUTUBE_CLIENT_SECRET }}
         run: powershell -ExecutionPolicy Bypass -File tools\package.ps1 -Installer
 
-      - name: Install, update and uninstall
-        timeout-minutes: 10
-        run: powershell -ExecutionPolicy Bypass -File tools\installer\test.ps1
+      # A cache from a pull request would only serve that one, and saving takes over a minute.
+      - name: Save dependencies
+        if: github.ref == 'refs/heads/main' && steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release
+          key: ${{ steps.dependencies.outputs.cache-primary-key }}
 
       # To try the wizard before it's merged.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

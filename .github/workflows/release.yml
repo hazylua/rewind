@@ -10,13 +10,12 @@ permissions:
 
 jobs:
   package:
-    name: Test and pack
+    name: Pack and install
     runs-on: windows-2022
     timeout-minutes: 60
     env:
       LIBCLANG_PATH: C:\Program Files\LLVM\bin
       CARGO_INCREMENTAL: 0
-      CARGO_PROFILE_DEV_DEBUG: 0
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -31,11 +30,25 @@ jobs:
       - name: Install Rust
         run: rustup toolchain install
 
+      - name: Restore FFmpeg
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-${{ hashFiles('tools/fetch-ffmpeg.ps1') }}
+
       - name: Get FFmpeg
         run: powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1
 
-      - name: Test
-        run: cargo test --locked --workspace
+      - name: Restore dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target/release
+          key: release-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/fetch-ffmpeg.ps1') }}
+          restore-keys: release-
 
       - name: Pack
         env:

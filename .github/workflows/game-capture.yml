@@ -1,0 +1,81 @@
+name: Game capture
+
+# It takes about ten minutes, so it only runs when a pull request changes game capture.
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/game-capture.yml
+      - code-patch/**
+      - game-hook/**
+      - game-link/**
+      - rewind/src/bin/check_game_capture.rs
+      - rewind/src/capture/**
+      - rewind/src/ffi/game.rs
+      - rewind/src/game_check.rs
+      - test-game/**
+      - test-overlay/**
+
+permissions:
+  contents: read
+
+concurrency:
+  group: game-capture-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  record:
+    name: Record a test game
+    runs-on: windows-2022
+    timeout-minutes: 45
+    env:
+      LIBCLANG_PATH: C:\Program Files\LLVM\bin
+      CARGO_INCREMENTAL: 0
+      # Nobody debugs here, and the files are much smaller without.
+      CARGO_PROFILE_DEV_DEBUG: 0
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # rust-toolchain.toml says which version.
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - name: Restore FFmpeg
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: third_party/ffmpeg
+          key: ffmpeg-${{ hashFiles('tools/fetch-ffmpeg.ps1') }}
+
+      - name: Get FFmpeg
+        run: powershell -ExecutionPolicy Bypass -File tools\fetch-ffmpeg.ps1
+
+      - name: Restore dependencies
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: cargo-${{ hashFiles('Cargo.lock', 'rust-toolchain.toml', '.cargo/config.toml', 'tools/fetch-ffmpeg.ps1') }}
+          restore-keys: cargo-
+
+      - name: Build the test tools
+        run: cargo build --locked --workspace
+
+      - name: Record every frame of a test game
+        run: target\debug\check_game_capture.exe --warp --hidden --width 400 --height 240
+
+      - name: Record a test game that has an overlay
+        run: target\debug\check_game_capture.exe --warp --hidden --overlays --width 400 --height 240
+
+      - name: Get Direct3D 12 as games bring it along
+        run: powershell -ExecutionPolicy Bypass -File tools\fetch-direct3d12.ps1
+
+      - name: Record a test game that brings its own Direct3D 12
+        run: target\debug\check_game_capture.exe --warp --hidden --own-d3d12 third_party\direct3d12 --width 400 --height 240
+
+      - name: Encode every frame of a test game
+        run: target\debug\check_game_capture.exe --warp --encode
