@@ -7,6 +7,7 @@ use crate::tokens;
 const GRID: f32 = 24.0;
 const DOT_RADIUS: f32 = 1.0;
 const ARC_POINTS: u8 = 8;
+const YOUTUBE_RED: Color32 = Color32::from_rgb(255, 0, 51);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Icon {
@@ -17,7 +18,7 @@ pub enum Icon {
     Close,
     Delete,
     Upload,
-    OpenOutside,
+    Youtube,
 }
 
 impl Icon {
@@ -80,11 +81,17 @@ impl Icon {
                 line(&[(17.0, 8.0), (12.0, 3.0), (7.0, 8.0)]);
                 rounded((21.0, 15.0), &[(19.0, 19.0, 0.0), (5.0, 19.0, 90.0)], (3.0, 15.0));
             }
-            Icon::OpenOutside => {
-                line(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
-                line(&[(10.0, 14.0), (21.0, 3.0)]);
-                let corners = [(16.0, 19.0, 0.0), (5.0, 19.0, 90.0), (5.0, 8.0, 180.0)];
-                rounded((18.0, 13.0), &corners, (11.0, 6.0));
+            Icon::Youtube => {
+                let corners =
+                    [(4.0, 7.5, 180.0), (20.0, 7.5, 270.0), (20.0, 16.5, 0.0), (4.0, 16.5, 90.0)];
+                let outline = corners
+                    .into_iter()
+                    .flat_map(|(x, y, from)| corner(at(x, y), 4.0 * scale, from, 90.0))
+                    .collect();
+                let play = vec![at(9.6, 8.4), at(15.8, 12.0), at(9.6, 15.6)];
+                let fill = |points, color| Shape::convex_polygon(points, color, Stroke::NONE);
+                painter.add(fill(outline, YOUTUBE_RED));
+                painter.add(fill(play, Color32::WHITE));
             }
         }
     }

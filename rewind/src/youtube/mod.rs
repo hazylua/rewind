@@ -9,6 +9,7 @@ use std::path::Path;
 use std::time::Duration;
 
 use rewind_core::youtube::{Refusal, TitleProblem, title_problem};
+use self_egui::widgets::Icon;
 
 use crate::ffi::http::{self, Answer};
 use crate::ffi::shell;
@@ -63,6 +64,10 @@ impl Youtube {
 impl Destination for Youtube {
     fn name(&self) -> &'static str {
         "YouTube"
+    }
+
+    fn icon(&self) -> Icon {
+        Icon::Youtube
     }
 
     fn visibilities(&self) -> &'static [Visibility] {

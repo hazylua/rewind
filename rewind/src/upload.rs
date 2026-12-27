@@ -4,6 +4,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use std::{io, thread};
 
+use self_egui::widgets::Icon;
+
 const STILL_NEW: Duration = Duration::from_secs(5 * 60);
 const LOOK_AGAIN: Duration = Duration::from_secs(60);
 
@@ -60,6 +62,7 @@ pub type GoOn<'a> = &'a dyn Fn(Stage) -> bool;
 
 pub trait Destination: Send + Sync {
     fn name(&self) -> &'static str;
+    fn icon(&self) -> Icon;
     fn visibilities(&self) -> &'static [Visibility];
     fn title_problem(&self, title: &str) -> Option<String>;
     fn is_signed_in(&self) -> bool;
@@ -367,6 +370,10 @@ mod tests {
     impl Destination for Shelf {
         fn name(&self) -> &'static str {
             "the shelf"
+        }
+
+        fn icon(&self) -> Icon {
+            Icon::Info
         }
 
         fn visibilities(&self) -> &'static [Visibility] {

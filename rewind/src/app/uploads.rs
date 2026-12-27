@@ -80,7 +80,8 @@ impl UploadScreen {
     }
 
     pub fn show_button(&mut self, ui: &mut Ui, clip: Option<&Clip>) {
-        let name = self.uploads.destination().name();
+        let destination = self.uploads.destination();
+        let (name, icon) = (destination.name(), destination.icon());
         let posted = clip.and_then(|clip| self.uploads.find(clip.bytes));
         let enabled = clip.is_some() && posted.is_none() && !self.is_working();
         let label = message!("upload.to", destination = name);
@@ -88,7 +89,7 @@ impl UploadScreen {
         let clicked = button.on_hover_text(&label).on_disabled_hover_text(&label).clicked();
         if let Some(posted) = posted {
             let label = message!("upload.openOn", destination = name);
-            let button = ui.add(Button::icon(Icon::OpenOutside, &label));
+            let button = ui.add(Button::icon(icon, &label));
             if button.on_hover_text(&label).clicked() {
                 shell::open_page(&posted.url);
             }
