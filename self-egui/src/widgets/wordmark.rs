@@ -31,7 +31,7 @@ struct Key {
     colors: tokens::Colors,
 }
 
-pub(super) fn wordmark(ui: &mut Ui, tool: &str) {
+pub fn wordmark(ui: &mut Ui, tool: &str) {
     let colors = theme::colors(ui);
     let drawing = compose(tool, colors);
     let unit = tokens::SIZE_TYPE_TITLE / drawing::HEIGHT;

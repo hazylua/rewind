@@ -29,6 +29,7 @@ pub use segmented::segmented;
 pub use select::select;
 pub use shortcuts::{Shortcut, shortcuts};
 pub use sidebar::{has_sidebar, sidebar, top_bar};
+pub use wordmark::wordmark;
 pub use work_area::{hatch, work_area};
 
 use egui::{Color32, Response};
