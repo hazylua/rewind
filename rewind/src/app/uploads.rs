@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{RichText, Ui};
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
+    Button, Icon, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
 };
 
 use super::viewer::row;
@@ -80,16 +80,19 @@ impl UploadScreen {
     }
 
     pub fn show_button(&mut self, ui: &mut Ui, clip: Option<&Clip>) {
+        let name = self.uploads.destination().name();
         let posted = clip.and_then(|clip| self.uploads.find(clip.bytes));
+        let enabled = clip.is_some() && posted.is_none() && !self.is_working();
+        let label = message!("upload.to", destination = name);
+        let button = ui.add_enabled(enabled, Button::icon(Icon::Upload, &label));
+        let clicked = button.on_hover_text(&label).on_disabled_hover_text(&label).clicked();
         if let Some(posted) = posted {
-            let label = message!("upload.openOn", destination = self.uploads.destination().name());
-            if ui.add(Button::new(Variant::Secondary, &label)).clicked() {
+            let label = message!("upload.openOn", destination = name);
+            let button = ui.add(Button::icon(Icon::OpenOutside, &label));
+            if button.on_hover_text(&label).clicked() {
                 shell::open_page(&posted.url);
             }
         }
-        let label = message!("upload.to", destination = self.uploads.destination().name());
-        let enabled = clip.is_some() && posted.is_none() && !self.is_working();
-        let clicked = ui.add_enabled(enabled, Button::new(Variant::Secondary, &label)).clicked();
         if let Some(clip) = clip.filter(|_| clicked) {
             self.open = Some(Open::Form {
                 upload: Upload {

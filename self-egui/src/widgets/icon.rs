@@ -16,6 +16,8 @@ pub enum Icon {
     Failure,
     Close,
     Delete,
+    Upload,
+    OpenOutside,
 }
 
 impl Icon {
@@ -27,6 +29,14 @@ impl Icon {
         let at = |x: f32, y: f32| rect.min + vec2(x, y) * scale;
         let line = |points: &[(f32, f32)]| {
             painter.line(points.iter().map(|&(x, y)| at(x, y)).collect(), stroke);
+        };
+        let rounded = |start: (f32, f32), corners: &[(f32, f32, f32)], end: (f32, f32)| {
+            let mut points = vec![at(start.0, start.1)];
+            for &(x, y, from) in corners {
+                points.extend(corner(at(x, y), 2.0 * scale, from, 90.0));
+            }
+            points.push(at(end.0, end.1));
+            painter.line(points, stroke);
         };
         let dot = |x, y| painter.circle_filled(at(x, y), DOT_RADIUS * scale, color);
         match self {
@@ -59,20 +69,22 @@ impl Icon {
                 line(&[(6.0, 6.0), (18.0, 18.0)]);
             }
             Icon::Delete => {
-                let rounded =
-                    |start: (f32, f32), corners: [(f32, f32, f32); 2], end: (f32, f32)| {
-                        let mut points = vec![at(start.0, start.1)];
-                        for (x, y, from) in corners {
-                            points.extend(corner(at(x, y), 2.0 * scale, from, 90.0));
-                        }
-                        points.push(at(end.0, end.1));
-                        painter.line(points, stroke);
-                    };
                 line(&[(3.0, 6.0), (21.0, 6.0)]);
-                rounded((19.0, 6.0), [(17.0, 20.0, 0.0), (7.0, 20.0, 90.0)], (5.0, 6.0));
-                rounded((8.0, 6.0), [(10.0, 4.0, 180.0), (14.0, 4.0, 270.0)], (16.0, 6.0));
+                rounded((19.0, 6.0), &[(17.0, 20.0, 0.0), (7.0, 20.0, 90.0)], (5.0, 6.0));
+                rounded((8.0, 6.0), &[(10.0, 4.0, 180.0), (14.0, 4.0, 270.0)], (16.0, 6.0));
                 line(&[(10.0, 11.0), (10.0, 17.0)]);
                 line(&[(14.0, 11.0), (14.0, 17.0)]);
+            }
+            Icon::Upload => {
+                line(&[(12.0, 3.0), (12.0, 15.0)]);
+                line(&[(17.0, 8.0), (12.0, 3.0), (7.0, 8.0)]);
+                rounded((21.0, 15.0), &[(19.0, 19.0, 0.0), (5.0, 19.0, 90.0)], (3.0, 15.0));
+            }
+            Icon::OpenOutside => {
+                line(&[(15.0, 3.0), (21.0, 3.0), (21.0, 9.0)]);
+                line(&[(10.0, 14.0), (21.0, 3.0)]);
+                let corners = [(16.0, 19.0, 0.0), (5.0, 19.0, 90.0), (5.0, 8.0, 180.0)];
+                rounded((18.0, 13.0), &corners, (11.0, 6.0));
             }
         }
     }
