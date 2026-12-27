@@ -30,6 +30,12 @@ pub struct Row<'a> {
     selected: bool,
 }
 
+pub struct RowResponse {
+    pub row: Response,
+    pub button: Response,
+    pub lasting: Option<Response>,
+}
+
 impl Row<'_> {
     pub const HEIGHT: f32 = 56.0;
 }
@@ -49,12 +55,24 @@ impl<'a> Row<'a> {
         self
     }
 
-    pub fn show_with_button(self, ui: &mut Ui, icon: Icon, label: &str) -> (Response, Response) {
+    pub fn show_with_buttons(
+        self,
+        ui: &mut Ui,
+        (icon, label): (Icon, &str),
+        lasting: Option<(Icon, &str)>,
+    ) -> RowResponse {
         let button = vec2(tokens::SIZE_CONTROL_H, tokens::SIZE_CONTROL_H);
-        let row = self.show(ui, button.x + GAP);
-        let area = row.rect.shrink2(vec2(PADDING / 2.0, 0.0));
-        let area = Align2::RIGHT_CENTER.align_size_within_rect(button, area);
-        let mut over = ui.new_child(UiBuilder::new().id_salt("button").max_rect(area));
+        let count = if lasting.is_some() { 2.0 } else { 1.0 };
+        let row = self.show(ui, count * (button.x + GAP));
+        let mut area = row.rect.shrink2(vec2(PADDING / 2.0, 0.0));
+        let lasting = lasting.map(|(icon, label)| {
+            let place = Align2::RIGHT_CENTER.align_size_within_rect(button, area);
+            area.max.x = place.left() - GAP;
+            let mut over = ui.new_child(UiBuilder::new().id_salt("lasting").max_rect(place));
+            over.add(Button::icon(icon, label))
+        });
+        let place = Align2::RIGHT_CENTER.align_size_within_rect(button, area);
+        let mut over = ui.new_child(UiBuilder::new().id_salt("button").max_rect(place));
         let id = over.next_auto_id();
         if !is_under_pointer(ui, &row)
             && !row.has_focus()
@@ -62,7 +80,7 @@ impl<'a> Row<'a> {
         {
             over.set_opacity(0.0);
         }
-        (row, over.add(Button::icon(icon, label)))
+        RowResponse { row, button: over.add(Button::icon(icon, label)), lasting }
     }
 
     fn show(self, ui: &mut Ui, reserved: f32) -> Response {

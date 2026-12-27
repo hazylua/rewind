@@ -26,7 +26,7 @@ pub use icon::Icon;
 pub use meter::meter;
 pub use nav_item::NavItem;
 pub use notice::notice;
-pub use rows::{Row, rows};
+pub use rows::{Row, RowResponse, rows};
 pub use segmented::segmented;
 pub use select::select;
 pub use shortcuts::{Shortcut, shortcuts};

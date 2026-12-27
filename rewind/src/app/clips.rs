@@ -15,13 +15,16 @@ use rewind_core::ring::Segment;
 use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
 use self_egui::theme;
-use self_egui::widgets::{Icon, Row, Tone, has_sidebar, inset, notice, rows, sheet, work_area};
+use self_egui::widgets::{
+    Icon, Row, RowResponse, Tone, has_sidebar, inset, notice, rows, sheet, work_area,
+};
 
 use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
 use crate::clips::{self, Clip, ClipList, Deleted, OpenError, Owner};
+use crate::ffi::shell;
 use crate::messages::message;
 use crate::review::{Command, Review};
 
@@ -48,6 +51,13 @@ struct Opening {
 enum Asked {
     Open(Clip),
     Delete(Clip),
+    OpenPage(String),
+}
+
+pub struct UploadPage {
+    pub url: String,
+    pub icon: Icon,
+    pub label: String,
 }
 
 struct Deleting {
@@ -56,8 +66,7 @@ struct Deleting {
 }
 
 struct OpenClip {
-    path: PathBuf,
-    name: String,
+    clip: Clip,
     view: Arc<BufferView>,
     review: Review,
     viewer: Viewer,
@@ -90,8 +99,8 @@ impl Clips {
         self.open.as_ref().map(|open| &open.review)
     }
 
-    pub fn open_clip(&self) -> Option<(&Path, &str)> {
-        self.open.as_ref().map(|open| (&*open.path, &*open.name))
+    pub fn open_clip(&self) -> Option<&Clip> {
+        self.open.as_ref().map(|open| &open.clip)
     }
 
     pub fn set_visible(&mut self, visible: bool) {
@@ -107,10 +116,14 @@ impl Clips {
         }
     }
 
-    pub fn show(&mut self, ui: &mut Ui) {
+    pub fn show(&mut self, ui: &mut Ui, find_page: &dyn Fn(&Clip) -> Option<UploadPage>) {
         self.finish_deleting();
         let clips = self.list.clips();
-        if self.open.as_ref().is_some_and(|open| !clips.iter().any(|clip| clip.path == open.path)) {
+        if self
+            .open
+            .as_ref()
+            .is_some_and(|open| !clips.iter().any(|clip| clip.path == open.clip.path))
+        {
             self.open = None;
         }
         self.finish_opening(ui.ctx());
@@ -129,7 +142,9 @@ impl Clips {
             let (list, player) = area.split_left_right_at_x(area.left() + width);
             let line = Stroke::new(1.0, theme::colors(ui).border);
             ui.painter().vline(list.right(), area.y_range(), line);
-            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| self.show_list(ui, &clips));
+            ui.scope_builder(UiBuilder::new().max_rect(list), |ui| {
+                self.show_list(ui, &clips, find_page);
+            });
             ui.scope_builder(UiBuilder::new().max_rect(player), |ui| {
                 inset(ui, |ui| match &mut self.open {
                     Some(open) => {
@@ -142,7 +157,12 @@ impl Clips {
         });
     }
 
-    fn show_list(&mut self, ui: &mut Ui, clips: &[Clip]) {
+    fn show_list(
+        &mut self,
+        ui: &mut Ui,
+        clips: &[Clip],
+        find_page: &dyn Fn(&Clip) -> Option<UploadPage>,
+    ) {
         let muted = theme::colors(ui).text_muted;
         let groups = clip_name::by_title(clips, |clip| clip.title.as_deref());
         let is_limited = groups.len() > 1;
@@ -153,7 +173,7 @@ impl Clips {
                 Frame::new().inner_margin(HEADING_INSET).show(ui, |ui| {
                     ui.add(Label::new(RichText::new(heading).color(muted)).truncate());
                 });
-                let show = |ui: &mut Ui| self.show_group(ui, group);
+                let show = |ui: &mut Ui| self.show_group(ui, group, find_page);
                 let show = |ui: &mut Ui| {
                     if is_limited { limited(ui, group.title, show) } else { show(ui) }
                 };
@@ -163,11 +183,17 @@ impl Clips {
         match asked {
             Some(Asked::Open(clip)) => self.start_opening(ui.ctx(), clip),
             Some(Asked::Delete(clip)) => self.start_deleting(ui.ctx(), clip),
+            Some(Asked::OpenPage(url)) => shell::open_page(&url),
             None => {}
         }
     }
 
-    fn show_group(&self, ui: &mut Ui, group: &Group<Clip>) -> Option<Asked> {
+    fn show_group(
+        &self,
+        ui: &mut Ui,
+        group: &Group<Clip>,
+        find_page: &dyn Fn(&Clip) -> Option<UploadPage>,
+    ) -> Option<Asked> {
         let now = SystemTime::now();
         let delete = message!("clips.moveToRecycleBin");
         let mut asked = None;
@@ -178,11 +204,13 @@ impl Clips {
                 None => &clip.name,
             };
             let meta = describe(clip, now);
+            let page = find_page(clip);
+            let open = page.as_ref().map(|page| (page.icon, &*page.label));
             let row = Row::new(name, &meta).first(index == 0).selected(is_open);
             let enabled = !self.is_being_deleted(&clip.path);
-            let show = |ui: &mut Ui| row.show_with_button(ui, Icon::Delete, delete);
+            let show = |ui: &mut Ui| row.show_with_buttons(ui, (Icon::Delete, delete), open);
             let show = |ui: &mut Ui| ui.add_enabled_ui(enabled, show).inner;
-            let (row, button) = ui.push_id(&clip.path, show).inner;
+            let RowResponse { row, button, lasting } = ui.push_id(&clip.path, show).inner;
             if row.clicked() && !is_open {
                 asked = Some(Asked::Open(clip.clone()));
             }
@@ -190,6 +218,11 @@ impl Clips {
             let is_repeated = button.double_clicked() || button.triple_clicked();
             if button.clicked() && !is_repeated {
                 asked = Some(Asked::Delete(clip.clone()));
+            }
+            if let Some((page, open)) = page.zip(lasting)
+                && open.on_hover_text(&page.label).clicked()
+            {
+                asked = Some(Asked::OpenPage(page.url));
             }
         }
         asked
@@ -202,7 +235,7 @@ impl Clips {
     fn start_deleting(&mut self, ctx: &Context, clip: Clip) {
         self.problem = None;
         self.opening.take_if(|opening| opening.clip.path == clip.path);
-        self.open.take_if(|open| open.path == clip.path);
+        self.open.take_if(|open| open.clip.path == clip.path);
         let (sender, result) = bounded(1);
         let (path, ctx, owner) = (clip.path.clone(), ctx.clone(), Owner::foreground());
         let delete = move || {
@@ -243,7 +276,7 @@ impl Clips {
     fn is_current(&self, path: &Path) -> bool {
         match (&self.opening, &self.open) {
             (Some(opening), _) => opening.clip.path == path,
-            (None, open) => open.as_ref().is_some_and(|open| open.path == path),
+            (None, open) => open.as_ref().is_some_and(|open| open.clip.path == path),
         }
     }
 
@@ -268,9 +301,9 @@ impl Clips {
         let Ok(result) = opening.result.try_recv() else { return };
         let clip = opening.clip.clone();
         self.opening = None;
-        let opened = result.map_err(anyhow::Error::from).and_then(|(source, segments)| {
-            OpenClip::new(ctx, clip.path, clip.name.clone(), source, segments)
-        });
+        let opened = result
+            .map_err(anyhow::Error::from)
+            .and_then(|(source, segments)| OpenClip::new(ctx, clip.clone(), source, segments));
         match opened {
             Ok(open) => {
                 open.review.send(Command::SetVisible(self.visible));
@@ -287,8 +320,7 @@ impl Clips {
 impl OpenClip {
     fn new(
         ctx: &Context,
-        path: PathBuf,
-        name: String,
+        clip: Clip,
         source: Source,
         segments: Vec<Segment>,
     ) -> anyhow::Result<Self> {
@@ -296,11 +328,12 @@ impl OpenClip {
             let ctx = ctx.clone();
             move || ctx.request_repaint()
         };
-        let view = Arc::new(BufferView::of_clip(repaint.clone(), name.clone(), source, segments));
+        let view =
+            Arc::new(BufferView::of_clip(repaint.clone(), clip.name.clone(), source, segments));
         let review = Review::start(&view, repaint)?;
         review.send(Command::Show { time: Ticks(0), exact: true });
         let (viewer, timeline) = (Viewer::default(), Timeline::of_clip());
-        Ok(Self { path, name, view, review, viewer, timeline })
+        Ok(Self { clip, view, review, viewer, timeline })
     }
 
     fn show(&mut self, ui: &mut Ui) {

@@ -39,4 +39,4 @@ Anyone may use, change and share this for free for noncommercial purposes. Selli
 
 Companies can ask for a commercial license at [hazylua@proton.me](mailto:hazylua@proton.me).
 
-The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt), [IBM Plex Serif 3.006](fonts/ibm-plex-serif/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt). So do the wordmark's letters, which are outlines of [Familjen Grotesk](wordmark-LICENSE.txt). The icons are drawn after [Lucide](https://lucide.dev), under the [ISC License](icons/LICENSE).
+The fonts have their own license, the SIL Open Font License 1.1: [IBM Plex Sans 3.006](fonts/ibm-plex-sans/OFL.txt), [IBM Plex Serif 3.006](fonts/ibm-plex-serif/OFL.txt) and [Lilex 2.630](fonts/lilex/OFL.txt). So do the wordmark's letters, which are outlines of [Familjen Grotesk](wordmark-LICENSE.txt). The icons are drawn after [Lucide](https://lucide.dev), under the [ISC License](icons/LICENSE). The YouTube icon is the exception: it belongs to Google.

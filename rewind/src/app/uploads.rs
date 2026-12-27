@@ -4,10 +4,12 @@ use std::path::{Path, PathBuf};
 use eframe::egui::{RichText, Ui};
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
+    Button, Icon, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
 };
 
+use super::clips::UploadPage;
 use super::viewer::row;
+use crate::clips::Clip;
 use crate::ffi::shell;
 use crate::messages::message;
 use crate::upload::{Destination, Playlist, Playlists, Stage, State, Upload, Uploads, Visibility};
@@ -20,6 +22,7 @@ pub struct UploadScreen {
     last: Last,
     file: PathBuf,
     problem: Option<String>,
+    were_clips_visible: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -29,8 +32,16 @@ struct Last {
 }
 
 enum Open {
-    Form(Upload),
+    Form { upload: Upload, is_copied: bool },
     Progress { is_copied: bool },
+}
+
+#[derive(Clone, Copy)]
+enum Step {
+    SignIn,
+    SigningIn,
+    Looking,
+    Upload { is_valid: bool },
 }
 
 enum Choice {
@@ -47,25 +58,52 @@ impl UploadScreen {
     pub fn new(uploads: Uploads, folder: &Path) -> Self {
         let file = folder.join("last-upload.txt");
         let last = fs::read_to_string(&file).ok().and_then(|text| Last::from_text(&text));
-        Self { uploads, open: None, last: last.unwrap_or_default(), file, problem: None }
+        let last = last.unwrap_or_default();
+        Self { uploads, open: None, last, file, problem: None, were_clips_visible: false }
     }
 
     pub fn is_working(&self) -> bool {
         self.uploads.is_working()
     }
 
-    pub fn show_button(&mut self, ui: &mut Ui, clip: Option<(&Path, &str)>) {
+    pub fn update(&mut self, are_clips_visible: bool) {
+        self.uploads.update();
+        if are_clips_visible && !self.were_clips_visible {
+            self.uploads.look_if_old();
+        } else if (are_clips_visible || self.open.is_some()) && !self.uploads.has_looked() {
+            self.uploads.look();
+        }
+        self.were_clips_visible = are_clips_visible;
+    }
+
+    pub fn page_of(&self, clip: &Clip) -> Option<UploadPage> {
+        let destination = self.uploads.destination();
+        self.uploads.find(clip.bytes).map(|posted| UploadPage {
+            url: posted.url.clone(),
+            icon: destination.icon(),
+            label: message!("upload.openOn", destination = destination.name()),
+        })
+    }
+
+    pub fn show_button(&mut self, ui: &mut Ui, clip: Option<&Clip>) {
+        let new = clip.filter(|clip| self.uploads.find(clip.bytes).is_none());
+        let enabled = new.is_some() && !self.is_working();
         let label = message!("upload.to", destination = self.uploads.destination().name());
-        let enabled = clip.is_some() && !self.is_working();
-        let clicked = ui.add_enabled(enabled, Button::new(Variant::Secondary, &label)).clicked();
-        if let Some((path, name)) = clip.filter(|_| clicked) {
-            self.open = Some(Open::Form(Upload {
-                clip: path.to_owned(),
-                title: name.to_owned(),
-                visibility: self.last.visibility,
-                playlist: self.last.playlist.clone(),
-            }));
+        let button = ui.add_enabled(enabled, Button::icon(Icon::Upload, &label));
+        let clicked = button.on_hover_text(&label).on_disabled_hover_text(&label).clicked();
+        if let Some(clip) = clip.filter(|_| clicked) {
+            self.open = Some(Open::Form {
+                upload: Upload {
+                    clip: clip.path.clone(),
+                    bytes: clip.bytes,
+                    title: clip.name.clone(),
+                    visibility: self.last.visibility,
+                    playlist: self.last.playlist.clone(),
+                },
+                is_copied: false,
+            });
             self.uploads.load_playlists();
+            self.uploads.look();
         }
     }
 
@@ -92,15 +130,18 @@ impl UploadScreen {
     }
 
     pub fn show_settings(&mut self, ui: &mut Ui) {
-        let destination = self.uploads.destination();
-        if !destination.is_signed_in() && self.problem.is_none() {
+        let (name, is_signed_in) = {
+            let destination = self.uploads.destination();
+            (destination.name(), destination.is_signed_in())
+        };
+        if !is_signed_in && self.problem.is_none() {
             return;
         }
-        fieldset(ui, destination.name(), "", |ui| {
+        fieldset(ui, name, "", |ui| {
             row(ui, |ui| {
                 let sign_out = Button::new(Variant::Secondary, message!("upload.signOut"));
                 if ui.add_enabled(!self.uploads.is_working(), sign_out).clicked() {
-                    self.problem = destination.sign_out().err().map(|error| {
+                    self.problem = self.uploads.sign_out().err().map(|error| {
                         tracing::error!(%error, "can't sign out");
                         message!("upload.signOutFailed", error = error)
                     });
@@ -118,25 +159,46 @@ impl UploadScreen {
         let Some(open) = &mut self.open else { return };
         let title = message!("upload.to", destination = self.uploads.destination().name());
         let choice = match open {
-            Open::Form(upload) => {
+            Open::Form { upload, is_copied } => {
                 let destination = self.uploads.destination();
                 let problem = destination.title_problem(&upload.title);
                 let is_valid = problem.is_none();
                 let playlists = self.uploads.playlists();
-                let mut signs_in = false;
-                let chosen = dialog(
-                    ui,
-                    &title,
-                    |ui| {
-                        show_form(ui, destination, upload, problem.as_deref());
-                        if destination.has_playlists() {
-                            let last = self.last.playlist.as_ref();
-                            signs_in = show_playlists(ui, &playlists, last, &mut upload.playlist);
-                        }
-                    },
-                    |ui| choose_in_form(ui, is_valid, destination.is_signed_in()),
-                );
-                if signs_in { Some(Some(Choice::SignIn)) } else { chosen }
+                let is_asking = matches!(playlists, Playlists::SigningIn);
+                let is_signed_out = destination.has_playlists()
+                    && matches!(playlists, Playlists::SignedOut | Playlists::SigningIn);
+                let step = if is_asking {
+                    Step::SigningIn
+                } else if is_signed_out || !destination.is_signed_in() {
+                    Step::SignIn
+                } else if self.uploads.is_looking() || !self.uploads.has_looked() {
+                    Step::Looking
+                } else {
+                    Step::Upload { is_valid }
+                };
+                let posted = self.uploads.find(upload.bytes);
+                let content = |ui: &mut Ui| {
+                    show_form(ui, destination, upload, problem.as_deref());
+                    if destination.has_playlists() && !is_signed_out {
+                        let last = self.last.playlist.as_ref();
+                        show_playlists(ui, &playlists, last, &mut upload.playlist);
+                    }
+                    if is_asking {
+                        ui.label(message!("upload.waitingForSignIn"));
+                    }
+                    if let Some(error) = self.uploads.look_problem() {
+                        let text = message!("upload.lookFailed", error = error);
+                        ui.label(RichText::new(text).color(theme::colors(ui).danger));
+                    }
+                };
+                match posted {
+                    Some(posted) => {
+                        let text = message!("upload.alreadyUploaded", title = posted.title);
+                        let content = |ui: &mut Ui| show_link(ui, &text, &posted.url);
+                        dialog(ui, &title, content, |ui| choose_when_done(ui, *is_copied))
+                    }
+                    None => dialog(ui, &title, content, |ui| choose_in_form(ui, step)),
+                }
             }
             Open::Progress { is_copied } => {
                 let Some((upload, state)) = self.uploads.current() else {
@@ -160,7 +222,7 @@ impl UploadScreen {
             Choice::Close => self.close(),
             Choice::SignIn => self.uploads.sign_in_for_playlists(),
             Choice::Start => {
-                if let Some(Open::Form(upload)) = self.open.take() {
+                if let Some(Open::Form { upload, .. }) = self.open.take() {
                     let (visibility, playlist) = (upload.visibility, upload.playlist.clone());
                     self.last = Last { visibility, playlist };
                     self.last.save(&self.file);
@@ -177,17 +239,31 @@ impl UploadScreen {
                 self.open = None;
             }
             Choice::OpenVideo => {
-                if let Some((_, State::Done(uploaded))) = self.uploads.current() {
-                    shell::open_page(&uploaded.url);
+                if let Some(url) = self.shown_url() {
+                    shell::open_page(&url);
                 }
                 self.close();
             }
             Choice::CopyLink => {
-                if let Some((_, State::Done(uploaded))) = self.uploads.current() {
-                    ui.ctx().copy_text(uploaded.url);
+                if let Some(url) = self.shown_url() {
+                    ui.ctx().copy_text(url);
                 }
-                self.open = Some(Open::Progress { is_copied: true });
+                if let Some(Open::Form { is_copied, .. } | Open::Progress { is_copied }) =
+                    &mut self.open
+                {
+                    *is_copied = true;
+                }
             }
+        }
+    }
+
+    fn shown_url(&self) -> Option<String> {
+        match (self.open.as_ref()?, self.uploads.current()) {
+            (Open::Form { upload, .. }, _) => {
+                self.uploads.find(upload.bytes).map(|posted| posted.url.clone())
+            }
+            (Open::Progress { .. }, Some((_, State::Done(uploaded)))) => Some(uploaded.url),
+            _ => None,
         }
     }
 
@@ -232,7 +308,7 @@ fn show_playlists(
     playlists: &Playlists,
     last: Option<&Playlist>,
     chosen: &mut Option<Playlist>,
-) -> bool {
+) {
     let known: Vec<&Playlist> = match playlists {
         Playlists::Found(found) => found.iter().collect(),
         _ => last.into_iter().collect(),
@@ -248,35 +324,26 @@ fn show_playlists(
     let width = TITLE_WIDTH.min(ui.available_width());
     let name = message!("upload.playlist");
     field(ui, name, "", Some(&problem), |ui| {
-        let is_signed_out = matches!(playlists, Playlists::SignedOut | Playlists::SigningIn);
-        if !is_signed_out || !known.is_empty() {
-            let mut names = vec![message!("upload.playlistNone")];
-            names.extend(known.iter().map(|playlist| &*playlist.title));
-            let index = position.map_or(0, |position| position + 1);
-            let pick = |ui: &mut Ui| select(ui, name, &names, index, width);
-            let is_loaded = !matches!(playlists, Playlists::Loading);
-            if let Some(picked) = ui.add_enabled_ui(is_loaded, pick).inner {
-                *chosen = picked.checked_sub(1).map(|at| known[at].clone());
-            }
+        let mut names = vec![message!("upload.playlistNone")];
+        names.extend(known.iter().map(|playlist| &*playlist.title));
+        let index = position.map_or(0, |position| position + 1);
+        let pick = |ui: &mut Ui| select(ui, name, &names, index, width);
+        let is_loaded = !matches!(playlists, Playlists::Loading);
+        if let Some(picked) = ui.add_enabled_ui(is_loaded, pick).inner {
+            *chosen = picked.checked_sub(1).map(|at| known[at].clone());
         }
-        match playlists {
-            Playlists::SignedOut => {
-                let label = message!("upload.signInForPlaylists");
-                ui.add(Button::new(Variant::Secondary, label)).clicked()
-            }
-            Playlists::SigningIn => {
-                ui.label(message!("upload.waitingForSignIn"));
-                false
-            }
-            _ => false,
-        }
-    })
+    });
 }
 
-fn choose_in_form(ui: &mut Ui, is_valid: bool, is_signed_in: bool) -> Option<Choice> {
-    let label = if is_signed_in { message!("upload.start") } else { message!("upload.signIn") };
-    if ui.add_enabled(is_valid, Button::new(Variant::Primary, label)).clicked() {
-        return Some(Choice::Start);
+fn choose_in_form(ui: &mut Ui, step: Step) -> Option<Choice> {
+    let (label, enabled, choice) = match step {
+        Step::SignIn => (message!("upload.signIn"), true, Choice::SignIn),
+        Step::SigningIn => (message!("upload.signIn"), false, Choice::SignIn),
+        Step::Looking => (message!("upload.looking"), false, Choice::Start),
+        Step::Upload { is_valid } => (message!("upload.start"), is_valid, Choice::Start),
+    };
+    if ui.add_enabled(enabled, Button::new(Variant::Primary, label)).clicked() {
+        return Some(choice);
     }
     let cancel = Button::new(Variant::Secondary, message!("upload.cancel"));
     ui.add(cancel).clicked().then_some(Choice::Close)
@@ -293,8 +360,7 @@ fn show_state(ui: &mut Ui, upload: &Upload, state: &State) {
             meter(ui, *done);
         }
         State::Done(uploaded) => {
-            ui.label(message!("upload.uploaded", title = title));
-            ui.label(RichText::new(&uploaded.url).color(theme::colors(ui).text_muted));
+            show_link(ui, &message!("upload.uploaded", title = title), &uploaded.url);
             if let (Some(error), Some(playlist)) = (&uploaded.playlist_error, &upload.playlist) {
                 let text =
                     message!("upload.notInPlaylist", playlist = playlist.title, error = error);
@@ -319,18 +385,26 @@ fn choose_in_progress(ui: &mut Ui, state: &State, is_copied: bool) -> Option<Cho
         State::Working(_) => {
             offer(Variant::Secondary, message!("upload.cancelUpload"), Choice::Cancel);
         }
-        State::Done(_) => {
-            let copy =
-                if is_copied { message!("upload.copied") } else { message!("upload.copyLink") };
-            offer(Variant::Primary, message!("upload.open"), Choice::OpenVideo);
-            offer(Variant::Secondary, copy, Choice::CopyLink);
-        }
+        State::Done(_) => return choose_when_done(ui, is_copied),
         State::Failed(_) => {
             offer(Variant::Primary, message!("upload.tryAgain"), Choice::Retry);
             offer(Variant::Secondary, message!("upload.cancel"), Choice::Close);
         }
     }
     choice
+}
+
+fn show_link(ui: &mut Ui, text: &str, url: &str) {
+    ui.label(text);
+    ui.label(RichText::new(url).color(theme::colors(ui).text_muted));
+}
+
+fn choose_when_done(ui: &mut Ui, is_copied: bool) -> Option<Choice> {
+    let copy = if is_copied { message!("upload.copied") } else { message!("upload.copyLink") };
+    if ui.add(Button::new(Variant::Primary, message!("upload.open"))).clicked() {
+        return Some(Choice::OpenVideo);
+    }
+    ui.add(Button::new(Variant::Secondary, copy)).clicked().then_some(Choice::CopyLink)
 }
 
 fn visibility_name(visibility: Visibility) -> &'static str {

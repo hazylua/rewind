@@ -54,7 +54,13 @@ impl Youtube {
         }
     }
 
-    fn ask(&self, method: &str, path: &str, body: &[u8], go_on: GoOn) -> Result<Vec<u8>, Error> {
+    pub(super) fn ask(
+        &self,
+        method: &str,
+        path: &str,
+        body: &[u8],
+        go_on: GoOn,
+    ) -> Result<Vec<u8>, Error> {
         match self.ask_once(method, path, body, go_on) {
             Err(Error::Refused { status: 401, .. }) => {
                 self.account.forget_access();

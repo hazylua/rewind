@@ -378,6 +378,10 @@ impl eframe::App for App {
         if let Some(session) = &mut self.session {
             session.set_visible(on_screen && self.page == Page::Buffer);
         }
+        if let Some(uploads) = &mut self.uploads {
+            let is_looked_at = ctx.input(|input| input.focused);
+            uploads.update(is_looked_at && on_screen && self.page == Page::Clips);
+        }
         ctx.request_repaint_after(LOOK);
     }
 
@@ -437,7 +441,8 @@ impl eframe::App for App {
                     if let Some(review) = self.clips.review() {
                         handle_keys(ui, review);
                     }
-                    self.clips.show(ui);
+                    let uploads = self.uploads.as_ref();
+                    self.clips.show(ui, &|clip| uploads.and_then(|uploads| uploads.page_of(clip)));
                 }
                 (Page::Settings, _) => {
                     let situation = Situation {
