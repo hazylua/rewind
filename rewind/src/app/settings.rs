@@ -13,10 +13,12 @@ use self_egui::widgets::{
 use self_egui::{theme, tokens};
 
 use super::ask_for_path;
+use super::auto_record::AutoRecord;
 use super::updates::UpdateScreen;
 use super::uploads::UploadScreen;
 use crate::audio::Heard;
 use crate::buffer::EncoderInUse;
+use crate::capture::{Choice, Target};
 use crate::encode::{EncoderKind, VideoFormat};
 use crate::messages::message;
 use crate::{autostart, buffer, capture, hotkeys};
@@ -45,12 +47,14 @@ pub struct Situation<'a> {
     pub captured: Option<VideoFormat>,
     pub encoder: Option<EncoderInUse>,
     pub heard: Option<Heard>,
+    pub is_recording: bool,
     pub failed: bool,
 }
 
 pub struct Others<'a> {
     pub updates: Option<&'a mut UpdateScreen>,
     pub uploads: Option<&'a mut UploadScreen>,
+    pub auto_record: Option<(&'a mut AutoRecord, &'a [Choice])>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -100,6 +104,9 @@ impl SettingsScreen {
                 if let Some(uploads) = others.uploads {
                     uploads.show_settings(ui);
                 }
+                if let Some((auto_record, open)) = others.auto_record {
+                    self.show_auto_record(ui, auto_record, open);
+                }
                 self.show_start(ui);
                 if let Some(updates) = others.updates {
                     updates.show_settings(ui, &mut self.draft.rest.check_for_updates);
@@ -134,7 +141,10 @@ impl SettingsScreen {
             }
             let hint = if !valid {
                 message!("settings.correctFirst")
-            } else if changed && !situation.failed && situation.current.needs_new_buffer(settings) {
+            } else if changed
+                && situation.is_recording
+                && situation.current.needs_new_buffer(settings)
+            {
                 message!("settings.startsNewBuffer")
             } else {
                 ""
@@ -280,6 +290,29 @@ impl SettingsScreen {
         }
     }
 
+    fn show_auto_record(&mut self, ui: &mut Ui, auto_record: &mut AutoRecord, open: &[Choice]) {
+        let programs = programs_to_offer(auto_record.programs(), open);
+        let hint = message!("autoRecord.hint");
+        fieldset(ui, message!("autoRecord.title"), hint, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            if programs.is_empty() {
+                let text = message!("chooser.noOpenWindows");
+                ui.label(RichText::new(text).color(theme::colors(ui).text_muted));
+            }
+            for program in &programs {
+                let mut on = auto_record.includes(program);
+                let ticked = ui.push_id(&program.program, |ui| {
+                    checkbox(ui, &mut on, &describe_program(program)).changed()
+                });
+                if ticked.inner
+                    && let Err(error) = auto_record.set(program, on)
+                {
+                    self.problem = Some(message!("autoRecord.notSaved", error = error));
+                }
+            }
+        });
+    }
+
     fn show_start(&mut self, ui: &mut Ui) {
         let description = message!("settings.startHint");
         fieldset(ui, message!("settings.start"), description, |ui| {
@@ -395,6 +428,28 @@ impl Draft {
         }
         (settings, problems)
     }
+}
+
+fn programs_to_offer(chosen: &[Target], open: &[Choice]) -> Vec<Target> {
+    let mut programs = chosen.to_vec();
+    for Choice { target, .. } in open {
+        let is_listed = programs.iter().any(|known| known.program == target.program);
+        if target.program.is_some() && !is_listed {
+            programs.push(target.clone());
+        }
+    }
+    programs.sort_by_key(|target| target.program.as_ref().map(|program| program.to_lowercase()));
+    programs
+}
+
+fn describe_program(target: &Target) -> String {
+    const LONGEST: usize = 48;
+    let program = target.program.as_deref().unwrap_or_default();
+    if target.title.chars().count() <= LONGEST {
+        return format!("{} ({program})", target.title);
+    }
+    let start: String = target.title.chars().take(LONGEST - 1).collect();
+    format!("{}\u{2026} ({program})", start.trim_end())
 }
 
 fn describe_encoder(encoder: EncoderInUse) -> String {

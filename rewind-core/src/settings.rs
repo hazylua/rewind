@@ -144,7 +144,11 @@ impl Settings {
     }
 
     pub fn needs_new_buffer(&self, new: &Self) -> bool {
-        let applied = Self {
+        self.with_changes_to_running(new) != *new
+    }
+
+    pub fn with_changes_to_running(&self, new: &Self) -> Self {
+        Self {
             buffer_seconds: new.buffer_seconds,
             max_disk_gb: new.max_disk_gb,
             clips_folder: new.clips_folder.clone(),
@@ -153,8 +157,7 @@ impl Settings {
             game_capture_accepted: new.game_capture_accepted,
             check_for_updates: new.check_for_updates,
             ..self.clone()
-        };
-        applied != *new
+        }
     }
 
     pub fn keyframe_interval(&self) -> Ticks {

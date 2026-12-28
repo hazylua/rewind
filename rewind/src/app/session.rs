@@ -13,7 +13,7 @@ use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{self, BufferFolder, BufferView, Change, Controls, Earlier, Files, Report};
-use crate::capture::Wanted;
+use crate::capture::{Choice, Wanted};
 use crate::messages::message;
 use crate::review::{Command, Review};
 
@@ -29,6 +29,7 @@ pub struct Session {
     viewer: Viewer,
     timeline: Timeline,
     pub marks: Marks,
+    settings: Settings,
 }
 
 pub struct Start {
@@ -53,6 +54,7 @@ impl Session {
         }
         let review = Review::start(&view, repaint)?;
         review.send(Command::Live);
+        let settings = start.settings.clone();
         let recorder = Recorder::start(start, &view)?;
         Ok(Self {
             view,
@@ -62,6 +64,7 @@ impl Session {
             viewer: Viewer::default(),
             timeline: Timeline::of_buffer(),
             marks: Marks::default(),
+            settings,
         })
     }
 
@@ -69,6 +72,18 @@ impl Session {
         if self.recorder.changes.send(change).is_err() {
             tracing::debug!("the recorder has ended already");
         }
+    }
+
+    pub fn use_settings(&self, new: &Settings) {
+        let settings = self.settings.with_changes_to_running(new);
+        self.change(Change::Settings(Box::new(settings)));
+    }
+
+    pub fn can_continue_with(&self, choice: &Choice, settings: &Settings) -> bool {
+        let status = self.view.status();
+        status.title == choice.target.title
+            && status.captured.is_some_and(|captured| captured.size == choice.size)
+            && !self.settings.needs_new_buffer(settings)
     }
 
     pub fn changes(&self) -> &Sender<Change> {
@@ -93,7 +108,10 @@ impl Session {
             shortcuts::show_for_buffer(ui);
             let selection = Some(&mut self.marks.selection);
             self.timeline.show(ui, &segments, &status.runs, &screen, &self.review, selection);
-            let showing = Showing::Buffer(status.recording, self.timeline.follows_newest());
+            let follows_newest = self.timeline.follows_newest();
+            let from_start = self.marks.frames_from_start(&segments, &screen);
+            let showing =
+                Showing::Buffer { recording: status.recording, follows_newest, from_start };
             if self.viewer.show(ui, &screen, &self.review, span, showing) {
                 self.timeline.follow_newest();
             }

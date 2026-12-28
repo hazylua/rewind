@@ -1,6 +1,7 @@
 mod transcode;
 
-use std::fs;
+use std::fs::{self, File};
+use std::io;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -72,7 +73,7 @@ pub struct Part {
 pub fn save(clip: &Clip, folder: &Path) -> Result<PathBuf, ClipError> {
     fs::create_dir_all(folder)
         .map_err(|source| ClipError::File { path: folder.to_owned(), source })?;
-    let path = unused_path(folder, &name(&clip.title));
+    let path = reserve_path(folder, &name(&clip.title));
     save_as(clip, &path, |_| {}).map(|()| path)
 }
 
@@ -88,7 +89,7 @@ pub fn name(title: &str) -> String {
 }
 
 pub fn save_as(clip: &Clip, path: &Path, progress: impl Fn(f32)) -> Result<(), ClipError> {
-    let unfinished = path.with_extension("mp4.part");
+    let unfinished = unfinished(path);
     let written = write(clip, &unfinished, &progress).and_then(|()| {
         fs::rename(&unfinished, path)
             .map_err(|source| ClipError::File { path: path.to_owned(), source })
@@ -240,14 +241,30 @@ fn file_name(title: &str) -> String {
     if name.is_empty() { message!("clips.defaultName").to_owned() } else { name }
 }
 
-fn unused_path(folder: &Path, name: &str) -> PathBuf {
+fn unfinished(path: &Path) -> PathBuf {
+    path.with_extension("mp4.part")
+}
+
+fn reserve_path(folder: &Path, name: &str) -> PathBuf {
     let mut path = folder.join(format!("{name}.mp4"));
     let mut number = 2;
-    while path.exists() {
+    while !reserve(&path) {
         path = folder.join(format!("{name} ({number}).mp4"));
         number += 1;
     }
     path
+}
+
+fn reserve(path: &Path) -> bool {
+    let unfinished = unfinished(path);
+    match File::create_new(&unfinished) {
+        Ok(_) if path.exists() => {
+            let _removed = fs::remove_file(&unfinished);
+            false
+        }
+        Ok(_) => true,
+        Err(error) => error.kind() != io::ErrorKind::AlreadyExists && !path.exists(),
+    }
 }
 
 #[cfg(test)]
@@ -269,6 +286,19 @@ mod tests {
             if is_video { video.push(time) } else { audio.push(time) }
         }
         (video, audio)
+    }
+
+    #[test]
+    fn two_clips_of_the_same_second_get_their_own_names() {
+        let folder = std::env::temp_dir().join(format!("rewind-names-{}", std::process::id()));
+        fs::create_dir_all(&folder).unwrap();
+        let first = reserve_path(&folder, "game 12.00.00");
+        let second = reserve_path(&folder, "game 12.00.00");
+        fs::rename(unfinished(&first), &first).unwrap();
+        let third = reserve_path(&folder, "game 12.00.00");
+        let names = ["game 12.00.00.mp4", "game 12.00.00 (2).mp4", "game 12.00.00 (3).mp4"];
+        assert_eq!([first, second, third], names.map(|name| folder.join(name)));
+        fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]

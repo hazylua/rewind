@@ -1,3 +1,4 @@
+mod auto_record;
 mod chooser;
 mod clips;
 mod instance;
@@ -24,15 +25,16 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme::{self, Labels};
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, dialog, dot, inset, main_area, meter, notice, page_head, sheet,
-    sidebar, top_bar, work_area,
+    Button, NavItem, Tone, Variant, checkbox, dialog, dot, inset, main_area, meter, notice,
+    page_head, sheet, sidebar, top_bar, work_area,
 };
 
 use crate::audio::Heard;
+use crate::autostart;
 use crate::buffer::{
     self, BufferFolder, CaptureInUse, Change, Earlier, Recording, Report, Segments, Status,
 };
-use crate::capture::{self, Wanted};
+use crate::capture::{self, Choice, Target, Wanted};
 use crate::config;
 use crate::folders;
 use crate::messages::message;
@@ -40,7 +42,8 @@ use crate::review::{Command, Playback, Review};
 use crate::update::{self, Updates};
 use crate::upload::Uploads;
 use crate::youtube::Youtube;
-use chooser::{Chooser, Settling};
+use auto_record::AutoRecord;
+use chooser::Chooser;
 use clips::Clips;
 use instance::Instance;
 use session::{Notify, Outcome, Session, Start};
@@ -52,8 +55,6 @@ use uploads::UploadScreen;
 const NAME: &str = "rewind";
 
 const LOOK: Duration = Duration::from_millis(500);
-
-const SEARCH: Duration = Duration::from_secs(2);
 
 const CLIP_SAVE_PATIENCE: Duration = Duration::from_secs(20);
 const BUTTONS_SETTLE: Duration = Duration::from_millis(600);
@@ -94,15 +95,21 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
     let mut tray = tray::show(&requests)
         .inspect_err(|error| tracing::error!(%error, "there is no icon beside the clock"))
         .ok();
-    let chooser = Chooser::new(&folder);
+    let mut chooser = Chooser::new(&folder);
+    let mut auto_record = instance.is_some().then(|| {
+        AutoRecord::open(&folder, || chooser.last().filter(|_| autostart::is_on()).cloned())
+    });
     if matches!(first, First::Continue) {
         let last = chooser.last().filter(|last| last.find().is_some());
         wanted = last.cloned().map(Wanted::Program);
     }
-    if let (First::Wait, Some(tray), Some(instance)) = (&first, &mut tray, &instance) {
-        match wait(&chooser, tray, &requests, instance, &stop) {
-            Waited::Found => {
-                wanted = chooser.last().cloned().map(Wanted::Program);
+    if let (First::Wait, Some(tray), Some(instance), Some(auto_record)) =
+        (&first, &mut tray, &instance, &mut auto_record)
+    {
+        match wait(auto_record, tray, &requests, instance, &stop) {
+            Waited::Found(target) => {
+                chooser.remember(&target);
+                wanted = Some(Wanted::Program(target));
                 hidden = true;
             }
             Waited::Open => {}
@@ -158,6 +165,8 @@ pub fn run(launch: Launch) -> anyhow::Result<Option<Report>> {
                 hide_in: if hidden { 2 } else { 0 },
                 quitting: false,
                 chooser,
+                auto_record,
+                is_choosing: false,
                 page: Page::Buffer,
                 menu_open: false,
                 clips: Clips::new(ctx, clips_folder.clone())?,
@@ -195,27 +204,27 @@ const OUT_OF_SIGHT: [f32; 2] = [-20_000.0, -20_000.0];
 const IN_SIGHT: egui::Pos2 = egui::pos2(80.0, 80.0);
 
 enum Waited {
-    Found,
+    Found(Target),
     Open,
     Quit,
 }
 
 fn wait(
-    chooser: &Chooser,
+    auto_record: &mut AutoRecord,
     tray: &mut Tray,
     requests: &Requests,
     instance: &Instance,
     stop: &Receiver<()>,
 ) -> Waited {
-    let text = match chooser.last() {
-        Some(last) => message!("tray.waitsFor", title = last.title),
-        None => message!("tray.chooseWhatToRecord").to_owned(),
+    let text = match auto_record.programs() {
+        [] => message!("tray.chooseWhatToRecord").to_owned(),
+        [only] => message!("tray.waitsFor", title = only.title),
+        _ => message!("tray.notRecording").to_owned(),
     };
     if let Err(error) = tray.set_tooltip(&text) {
         tracing::warn!(%error, "the icon can't say what rewind waits for");
     }
     tracing::info!("{text}");
-    let (mut settling, mut searched) = (Settling::new(), None::<Instant>);
     let waited = loop {
         capture::handle_messages(Duration::from_millis(250));
         tray.follow_taskbar();
@@ -225,15 +234,8 @@ fn wait(
         if requests.take_open() || instance.take_call() {
             break Waited::Open;
         }
-        if searched.is_some_and(|searched| searched.elapsed() < SEARCH) {
-            continue;
-        }
-        searched = Some(Instant::now());
-        let found = chooser.last().and_then(|last| last.find()).and_then(|(_, window)| {
-            Some((window.as_raw_hwnd() as usize, capture::visible_size(window).ok()?))
-        });
-        if settling.has_settled(found, Instant::now()) {
-            break Waited::Found;
+        if let Some(target) = auto_record.look(None) {
+            break Waited::Found(target);
         }
     };
     if let Err(error) = tray.set_tooltip("rewind") {
@@ -258,6 +260,8 @@ struct App {
     hide_in: u8,
     quitting: bool,
     chooser: Chooser,
+    auto_record: Option<AutoRecord>,
+    is_choosing: bool,
     page: Page,
     menu_open: bool,
     clips: Clips,
@@ -308,7 +312,7 @@ impl Renewal {
 
 enum Next {
     Settings(Settings),
-    Choose,
+    Record(Target),
 }
 
 enum Step {
@@ -330,10 +334,14 @@ impl eframe::App for App {
             tray.follow_taskbar();
         }
         self.renew(ctx);
+        self.record_automatically(ctx);
         let recording = self.session.as_ref().map(|session| session.view.status().recording);
-        let ended = matches!(recording, None | Some(Recording::Stopped | Recording::Failed));
-        if recording == Some(Recording::Stopped) && self.renewal.is_none() {
-            ctx.send_viewport_cmd(ViewportCommand::Close);
+        if let Some(tray) = &mut self.tray {
+            tray.follow_recording(recording);
+        }
+        let is_active = recording.is_some_and(Recording::is_active);
+        if recording == Some(Recording::Ended) && self.renewal.is_none() {
+            self.quitting = true;
         }
         let (minimized, closing) =
             ctx.input(|input| (input.viewport().minimized, input.viewport().close_requested()));
@@ -341,10 +349,12 @@ impl eframe::App for App {
             self.quitting = true;
         }
         if self.instance.as_ref().is_some_and(Instance::take_end) {
-            self.requests.stop_and_quit();
+            self.requests.ask_to_quit();
         }
         let called = self.instance.as_ref().is_some_and(Instance::take_call);
-        if (self.requests.quit() || self.quitting) && ended {
+        let waits = self.tray.is_some()
+            && self.auto_record.as_ref().is_some_and(|auto| !auto.programs().is_empty());
+        if (self.requests.quit() || self.quitting) && !is_active {
             ctx.send_viewport_cmd(ViewportCommand::Close);
         } else if self.requests.take_open() || called {
             self.hidden = false;
@@ -354,7 +364,7 @@ impl eframe::App for App {
             ctx.send_viewport_cmd(ViewportCommand::Visible(true));
             ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
             ctx.send_viewport_cmd(ViewportCommand::Focus);
-        } else if closing && !ended && !self.hidden {
+        } else if closing && (is_active || waits) && !self.hidden {
             ctx.send_viewport_cmd(ViewportCommand::CancelClose);
             self.hidden = self.tray.is_some();
             ctx.send_viewport_cmd(if self.hidden {
@@ -396,13 +406,15 @@ impl eframe::App for App {
         let title = match self.page {
             Page::Clips => message!("clips.title"),
             Page::Settings => message!("settings.title"),
-            Page::Buffer if status.title.is_empty() => message!("buffer.title"),
+            Page::Buffer if status.title.is_empty() || self.shows_chooser() => {
+                message!("buffer.title")
+            }
             Page::Buffer => &status.title,
         };
-        let is_choosing = self.is_choosing();
+        let is_empty = self.is_empty();
         top_bar(ui, NAME, &mut self.menu_open, |ui| {
             if !show_result(ui, &status) {
-                show_recording(ui, &status, is_choosing);
+                show_recording(ui, &status, is_empty);
             }
         });
         self.show_sidebar(ui, &status, &segments);
@@ -418,20 +430,18 @@ impl eframe::App for App {
                     session.view.close_problem(index);
                 }
             }
+            let shows_chooser = self.shows_chooser();
             match (self.page, &mut self.session) {
+                (Page::Buffer, _) if shows_chooser => {
+                    if let Some(choice) = self.chooser.show(ui) {
+                        self.choose(ui.ctx(), choice, &segments);
+                    }
+                }
                 (Page::Buffer, Some(session)) => {
                     handle_keys(ui, &session.review);
                     sheet(ui, |ui| {
                         inset(ui, |ui| session.show(ui, frame, &self.clips_folder));
                     });
-                }
-                (Page::Buffer, None) if self.renewal.is_none() => {
-                    if let Some(target) = self.chooser.show(ui) {
-                        self.wanted = Some(Wanted::Program(target));
-                        if let Err(error) = self.start_session(ui.ctx(), Earlier::Continue) {
-                            self.chooser.say(message!("recording.cantStart", error = error));
-                        }
-                    }
                 }
                 (Page::Buffer, None) => {
                     let message = message!("buffer.startingNew");
@@ -450,11 +460,18 @@ impl eframe::App for App {
                         captured: status.captured,
                         encoder: status.encoder,
                         heard: status.heard,
+                        is_recording: self.session.is_some() && status.recording.is_active(),
                         failed: status.recording == Recording::Failed,
                     };
                     let enabled = self.renewal.is_none() && self.unaccepted.is_none();
-                    let others =
-                        Others { updates: self.updates.as_mut(), uploads: self.uploads.as_mut() };
+                    let others = Others {
+                        updates: self.updates.as_mut(),
+                        uploads: self.uploads.as_mut(),
+                        auto_record: self
+                            .auto_record
+                            .as_mut()
+                            .map(|auto_record| (auto_record, self.chooser.choices(ui))),
+                    };
                     let show = |ui: &mut egui::Ui| self.screen.show(ui, frame, &situation, others);
                     if let Some(settings) = ui.add_enabled_ui(enabled, show).inner {
                         self.apply(ui.ctx(), settings, &status, &segments);
@@ -466,7 +483,7 @@ impl eframe::App for App {
             self.ask_about_buffer(ui, &status, &segments);
         }
         self.ask_about_game_capture(ui, &status, &segments);
-        let is_recording = self.session.is_some() && status.recording != Recording::Failed;
+        let is_recording = self.session.is_some() && status.recording.is_active();
         if let Some(updates) = &mut self.updates {
             let is_uploading = self.uploads.as_ref().is_some_and(UploadScreen::is_working);
             let is_exporting = status.progress.is_some();
@@ -485,8 +502,54 @@ impl eframe::App for App {
 }
 
 impl App {
-    fn is_choosing(&self) -> bool {
+    fn is_empty(&self) -> bool {
         self.session.is_none() && self.renewal.is_none()
+    }
+
+    fn shows_chooser(&self) -> bool {
+        self.renewal.is_none() && (self.session.is_none() || self.is_choosing)
+    }
+
+    fn choose(&mut self, ctx: &egui::Context, choice: Choice, segments: &Segments) {
+        let step = match &self.session {
+            None => return self.record(ctx, choice.target),
+            Some(session) if session.can_continue_with(&choice, &self.settings) => Step::Stopping,
+            Some(_) if segments.is_empty() => Step::Stopping,
+            Some(_) => Step::Asking,
+        };
+        self.renewal = Some(Renewal::new(Next::Record(choice.target), step));
+    }
+
+    fn record(&mut self, ctx: &egui::Context, target: Target) {
+        self.is_choosing = false;
+        self.chooser.remember(&target);
+        self.wanted = Some(Wanted::Program(target));
+        if let Err(error) = self.start_session(ctx, Earlier::Continue) {
+            self.chooser.say(message!("recording.cantStart", error = error));
+        }
+    }
+
+    fn record_automatically(&mut self, ctx: &egui::Context) {
+        let Some(auto_record) = &mut self.auto_record else { return };
+        let recording = self.session.as_ref().map(|session| session.view.status().recording);
+        let is_lost = recording == Some(Recording::TargetLost);
+        let is_busy = recording.is_some_and(Recording::is_active) && !is_lost;
+        if is_busy || self.renewal.is_some() || self.quitting || self.requests.quit() {
+            auto_record.rest();
+            return;
+        }
+        let awaited = match &self.wanted {
+            Some(Wanted::Program(target)) if is_lost => Some(target),
+            _ => None,
+        };
+        let Some(target) = auto_record.look(awaited) else { return };
+        tracing::info!(title = target.title, "recording automatically");
+        if self.session.is_some() {
+            self.renewal = Some(Renewal::new(Next::Record(target), Step::Stopping));
+            ctx.request_repaint();
+        } else {
+            self.record(ctx, target);
+        }
     }
 
     fn start_session(&mut self, ctx: &egui::Context, earlier: Earlier) -> std::io::Result<()> {
@@ -521,13 +584,20 @@ impl App {
             self.use_settings(ctx, settings);
             return;
         }
+        if status.recording == Recording::Stopped {
+            self.use_settings(ctx, settings.clone());
+            if let Some(session) = &self.session {
+                session.use_settings(&settings);
+            }
+            return;
+        }
         let failed = status.recording == Recording::Failed;
         if failed || self.settings.needs_new_buffer(&settings) {
             self.start_renewal(Next::Settings(settings), segments);
         } else {
             self.use_settings(ctx, settings.clone());
             if let Some(session) = &self.session {
-                session.change(Change::Settings(Box::new(settings)));
+                session.use_settings(&settings);
             }
         }
     }
@@ -576,7 +646,15 @@ impl App {
             (Step::Saving, Some(session)) => match session.view.status().saved_buffer {
                 Some(Ok(_)) => renewal.step = Step::Stopping,
                 Some(Err(error)) => {
-                    self.screen.problem = Some(message!("buffer.notSaved", error = error));
+                    match &renewal.next {
+                        Next::Settings(_) => {
+                            let problem = message!("buffer.notSavedForSettings", error = error);
+                            self.screen.problem = Some(problem);
+                        }
+                        Next::Record(_) => {
+                            self.chooser.say(message!("buffer.notSaved", error = error));
+                        }
+                    }
                     self.renewal = None;
                 }
                 None => {}
@@ -589,21 +667,22 @@ impl App {
                 }
                 let settings = match &renewal.next {
                     Next::Settings(settings) => Some(settings.clone()),
-                    Next::Choose => None,
+                    Next::Record(_) => None,
                 };
                 self.requests.clear_recorder();
                 if let Some(session) = self.session.take() {
                     renewal.step = Step::Emptying(session.end());
                 }
-                match settings {
-                    Some(settings) => self.use_settings(ctx, settings),
-                    None => self.wanted = None,
+                if let Some(settings) = settings {
+                    self.use_settings(ctx, settings);
                 }
                 ctx.request_repaint();
             }
             (Step::Emptying(folder), _) if folder.strong_count() == 0 => {
-                self.renewal = None;
-                if let Err(error) = self.start_session(ctx, Earlier::Delete) {
+                let next = self.renewal.take().map(|renewal| renewal.next);
+                if let Some(Next::Record(target)) = next {
+                    self.record(ctx, target);
+                } else if let Err(error) = self.start_session(ctx, Earlier::Delete) {
                     self.screen.problem = Some(message!("recording.cantStart", error = error));
                 }
             }
@@ -639,9 +718,12 @@ impl App {
     }
 
     fn ask_about_buffer(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
-        let can_save = status.recording == Recording::Running;
-        let is_choice = matches!(&self.renewal, Some(Renewal { next: Next::Choose, .. }));
-        let can_start = can_save || status.recording == Recording::Failed || is_choice;
+        let chosen = match &self.renewal {
+            Some(Renewal { next: Next::Record(target), .. }) => Some(target.title.clone()),
+            _ => None,
+        };
+        let can_save = matches!(status.recording, Recording::Running | Recording::Stopped);
+        let can_start = can_save || status.recording == Recording::Failed || chosen.is_some();
         let offer = Offer { can_save, can_start };
         let settled = self
             .renewal
@@ -650,18 +732,18 @@ impl App {
         if !settled {
             ui.ctx().request_repaint_after(BUTTONS_SETTLE);
         }
-        let (title, go_on) = if is_choice {
-            (message!("buffer.recordSomethingElse"), message!("buffer.stopRecording"))
-        } else {
-            (message!("buffer.startNew"), message!("buffer.delete"))
-        };
         let decision = dialog(
             ui,
-            title,
+            message!("buffer.startNew"),
             |ui| {
                 let length = duration_text(recorded_seconds(segments));
-                ui.label(if is_choice {
-                    message!("buffer.choosingDeletes", length = length, title = status.title)
+                ui.label(if let Some(chosen) = &chosen {
+                    message!(
+                        "buffer.recordingDeletes",
+                        chosen = chosen,
+                        length = length,
+                        title = status.title
+                    )
                 } else if can_start {
                     message!("buffer.startingDeletes", length = length)
                 } else if status.title.is_empty() {
@@ -681,7 +763,7 @@ impl App {
                     offer(Variant::Primary, message!("buffer.save"), Decision::Save);
                 }
                 if can_start {
-                    offer(Variant::Danger, go_on, Decision::Discard);
+                    offer(Variant::Danger, message!("buffer.delete"), Decision::Discard);
                 }
                 offer(Variant::Secondary, message!("buffer.cancel"), Decision::Keep);
                 decision
@@ -696,8 +778,12 @@ impl App {
                     renewal.step = Step::Saving;
                 } else {
                     self.renewal = None;
-                    let busy = message!("buffer.notSavedBusy");
-                    self.screen.problem = Some(busy.to_owned());
+                    let busy = message!("buffer.notSavedBusy").to_owned();
+                    if chosen.is_some() {
+                        self.chooser.say(busy);
+                    } else {
+                        self.screen.problem = Some(busy);
+                    }
                 }
             }
             Some(None) => {}
@@ -707,9 +793,8 @@ impl App {
 
     fn show_sidebar(&mut self, ui: &mut egui::Ui, status: &Status, segments: &Segments) {
         let clips = self.clips.count().to_string();
-        let is_choosing = self.is_choosing();
-        let can_change = self.session.is_some() && self.renewal.is_none();
-        let (mut chosen, mut change) = (None, false);
+        let is_empty = self.is_empty();
+        let mut chosen = None;
         let updated = self.updates.as_ref().and_then(UpdateScreen::result);
         let updates = &mut self.updates;
         let uploads = &mut self.uploads;
@@ -728,10 +813,6 @@ impl App {
                     chosen = Some(page);
                 }
             }
-            if can_change {
-                ui.add_space(12.0);
-                change = ui.add(NavItem::new(message!("buffer.recordSomethingElse"))).clicked();
-            }
             if let Some(updates) = updates {
                 opens_dialog = updates.show_in_sidebar(ui);
             }
@@ -747,9 +828,9 @@ impl App {
             if status.heard == Some(Heard::Everything) {
                 ui.label(message!("sound.allPrograms"));
             }
-            show_recording(ui, status, is_choosing);
+            show_recording(ui, status, is_empty);
             show_capture(ui, status);
-            if !is_choosing {
+            if !is_empty {
                 show_buffer(ui, &status.title, segments);
             }
         });
@@ -757,32 +838,35 @@ impl App {
             self.menu_open = false;
             ui.ctx().request_repaint();
         }
-        if change {
-            self.start_renewal(Next::Choose, segments);
-            self.menu_open = false;
-            chosen = Some(Page::Buffer);
-        }
         if let Some(page) = chosen {
             self.page = page;
+            self.is_choosing = false;
             self.menu_open = false;
             ui.ctx().request_repaint();
         }
     }
 
     fn actions(&mut self, ui: &mut egui::Ui, status: &Status) {
-        if ui.add(Button::new(Variant::Ghost, message!("app.stopAndQuit"))).clicked() {
-            self.renewal = None;
-            match &self.session {
-                Some(session) if status.recording != Recording::Failed => {
-                    session.change(Change::Stop);
+        if let Some(session) = self.session.as_ref().filter(|_| self.renewal.is_none()) {
+            if status.recording.is_active() {
+                let stop = Button::new(Variant::Secondary, message!("recording.stop"));
+                if ui.add(stop).clicked() {
+                    session.change(Change::StopRecording);
                 }
-                _ => self.quitting = true,
+            } else if self.is_choosing && self.page == Page::Buffer {
+                let back = Button::new(Variant::Secondary, message!("buffer.back"));
+                if ui.add(back).clicked() {
+                    self.is_choosing = false;
+                }
+            } else {
+                let start = Button::new(Variant::Secondary, message!("recording.start"));
+                if ui.add(start).clicked() {
+                    self.is_choosing = true;
+                    self.page = Page::Buffer;
+                }
             }
         }
-        let can_save = matches!(
-            status.recording,
-            Recording::Running | Recording::Paused | Recording::TargetLost
-        );
+        let can_save = status.recording.can_save();
         let label = message!("clips.saveLast", seconds = self.settings.hotkey_save_seconds);
         let save = Button::new(Variant::Primary, &label);
         if ui.add_enabled(can_save, save).clicked()
@@ -796,6 +880,25 @@ impl App {
             && let Some(uploads) = &mut self.uploads
         {
             uploads.show_button(ui, self.clips.open_clip());
+        }
+        if self.page == Page::Buffer && !self.shows_chooser() {
+            self.offer_auto_record(ui, status);
+        }
+    }
+
+    fn offer_auto_record(&mut self, ui: &mut egui::Ui, status: &Status) {
+        let Some(auto_record) = &mut self.auto_record else { return };
+        let Some(Wanted::Program(Target { program: Some(program), title })) = &self.wanted else {
+            return;
+        };
+        let title = if status.title.is_empty() { title } else { &status.title };
+        let target = Target { title: title.clone(), program: Some(program.clone()) };
+        let mut on = auto_record.includes(&target);
+        if checkbox(ui, &mut on, message!("autoRecord.title")).changed()
+            && let Err(error) = auto_record.set(&target, on)
+            && let Some(session) = &self.session
+        {
+            session.view.add_problem(message!("autoRecord.notSaved", error = error));
         }
     }
 }
@@ -846,8 +949,8 @@ fn shuttle(speed: f64, direction: f64) -> f64 {
     if speed * direction > 0.0 { (speed * 2.0).clamp(-8.0, 8.0) } else { direction }
 }
 
-fn show_recording(ui: &mut egui::Ui, status: &Status, is_choosing: bool) {
-    if is_choosing {
+fn show_recording(ui: &mut egui::Ui, status: &Status, is_empty: bool) {
+    if is_empty {
         dot(ui, Tone::Neutral, message!("recording.notRecording"));
         return;
     }
@@ -856,7 +959,7 @@ fn show_recording(ui: &mut egui::Ui, status: &Status, is_choosing: bool) {
         Recording::Running => (Tone::Success, message!("recording.running")),
         Recording::Paused => (Tone::Neutral, message!("recording.minimised")),
         Recording::TargetLost => (Tone::Warning, message!("recording.gameClosed")),
-        Recording::Stopped => (Tone::Neutral, message!("recording.stopped")),
+        Recording::Stopped | Recording::Ended => (Tone::Neutral, message!("recording.stopped")),
         Recording::Failed => (Tone::Danger, message!("recording.failed")),
     };
     dot(ui, tone, word);
@@ -933,7 +1036,7 @@ mod tests {
 
     #[test]
     fn buttons_wait_after_the_choice_changes_under_the_pointer() {
-        let mut renewal = Renewal::new(Next::Choose, Step::Asking);
+        let mut renewal = Renewal::new(Next::Settings(Settings::default()), Step::Asking);
         let start = Instant::now();
         let cancel_only = Offer { can_save: false, can_start: false };
         let all = Offer { can_save: true, can_start: true };

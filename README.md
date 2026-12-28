@@ -61,7 +61,7 @@ Most clip recorders come with ads, a login or a page of encoder settings. rewind
 - **Your game stays fast.** Beside Path of Exile 2 at 1080p and 144 Hz, rewind used about 1% of the processor, and the typical frame took as long as without it ([measurements](docs/PLAN.md#milestone-8-decisions)).
 - **Clips that are yours.** They're plain MP4 files in a folder on your PC, and rewind lists them by game. Nothing is uploaded unless you upload it. rewind only asks GitHub for updates, which you can turn off.
 - **Only the game's sound.** Your music and your calls stay out of the clip. If Windows can't keep them apart, rewind says so.
-- **It's there when you play.** Let it start with Windows, and it records your last game whenever that opens.
+- **It starts by itself.** Tick **Auto-record** once and let rewind start with Windows. Then that game is recorded whenever it opens.
 
 ## Before you install
 

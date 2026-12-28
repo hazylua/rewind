@@ -11,6 +11,7 @@ mod view;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 use std::{env, io, thread};
 
@@ -69,6 +70,7 @@ pub enum Earlier {
 
 pub enum Change {
     Settings(Box<Settings>),
+    StopRecording,
     Stop,
 }
 
@@ -148,7 +150,7 @@ pub fn run(
     let mut keys = settings.save_hotkey.clone();
 
     let captured = Arc::new(CaptureCounters::default());
-    let (mut follower, sources) = WindowFollower::start(
+    let (follower, sources) = WindowFollower::start(
         gpu,
         settings,
         title,
@@ -160,20 +162,33 @@ pub fn run(
     let encoding =
         thread::Builder::new().name("encode".to_owned()).spawn(move || encoder.run(&sources))?;
 
+    let mut capture = Some((follower, encoding));
+    let mut captured_all = Ok(());
     let mut stopping = false;
     let end = duration.map(|duration| Instant::now() + duration);
     while end.is_none_or(|end| Instant::now() < end)
         && !stopping
         && controls.stop.try_recv().is_err()
         && !keeping.is_finished()
-        && !encoding.is_finished()
+        && !capture.as_ref().is_some_and(|(_, encoding)| encoding.is_finished())
     {
         let left = end.map_or(CHECK, |end| end.saturating_duration_since(Instant::now()));
         capture::handle_messages(CHECK.min(left));
         for change in controls.changes.try_iter() {
-            let Change::Settings(changed) = change else {
-                stopping = true;
-                break;
+            let changed = match change {
+                Change::Settings(changed) => changed,
+                Change::StopRecording => {
+                    let Some(capture) = capture.take() else { continue };
+                    captured_all = end_capture(capture);
+                    stopping |= captured_all.is_err();
+                    let _delivered = messages.send(Message::EncoderEnded);
+                    view.set_recording(Recording::Stopped);
+                    continue;
+                }
+                Change::Stop => {
+                    stopping = true;
+                    break;
+                }
             };
             let _delivered = messages.send(Message::Limit(limits_of(&changed, format)?));
             if changed.save_hotkey != keys {
@@ -182,18 +197,21 @@ pub fn run(
                 keys = changed.save_hotkey;
             }
         }
-        follower.check();
-        view.set_recording(follower.recording());
+        if let Some((follower, _)) = &mut capture {
+            follower.check();
+            view.set_recording(follower.recording());
+        }
     }
 
-    follower.stop();
-    let encoding = encoding.join().map_err(|_| anyhow!(message!("encoder.threadCrashed")))?;
+    if let Some(capture) = capture {
+        captured_all = end_capture(capture);
+    }
     let _delivered = messages.send(Message::Stop);
     let kept = keeping
         .join()
         .map_err(|_| anyhow!(message!("buffer.threadCrashed")))?
         .context(message!("buffer.cantManageSegments"))?;
-    encoding?;
+    captured_all?;
 
     let report = Report {
         delivered: captured.delivered.load(Ordering::Relaxed),
@@ -205,6 +223,14 @@ pub fn run(
     };
     tracing::info!(?report, "stopped");
     Ok(report)
+}
+
+type Encoder = JoinHandle<Result<(), encoding::BufferError>>;
+
+fn end_capture((follower, encoding): (WindowFollower, Encoder)) -> anyhow::Result<()> {
+    follower.stop();
+    encoding.join().map_err(|_| anyhow!(message!("encoder.threadCrashed")))??;
+    Ok(())
 }
 
 fn register_hotkey(

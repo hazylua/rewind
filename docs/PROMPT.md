@@ -200,8 +200,8 @@ capture adapter override.
   first third of a GOP.
 - Cached steps land within 16 ms, GOP-crossing steps within 150 ms, measured
   from keypress to the new frame on screen, logged.
-- Show the frame number, the timestamp, and the gap to the previous frame in ms
-  and in 60 Hz frames.
+- Show the timestamp, the gap to the previous frame in ms and in 60 Hz frames,
+  and the number of frames from the marked start.
 
 ### 5. Frame accuracy
 - Seeking to frame N decodes forward from the keyframe before it and shows
