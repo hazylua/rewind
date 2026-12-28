@@ -28,6 +28,8 @@ LicenseFile=..\..\LICENSE
 SetupIconFile=rewind.ico
 UninstallDisplayIcon={app}\rewind.ico
 UninstallDisplayName=rewind
+; Windows keeps an old picture of rewind.ico until it's told to look again.
+ChangesAssociations=yes
 Uninstallable=not IsPortable
 WizardStyle=modern dynamic
 Compression=lzma2/max
