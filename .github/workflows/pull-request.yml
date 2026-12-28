@@ -21,3 +21,4 @@ jobs:
           messages: |
             rewind/locales/*.toml
             tools/installer/locales/*.isl
+            site/locales/*.json

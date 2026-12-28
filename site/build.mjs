@@ -21,14 +21,20 @@ const files = {
   "site/window.webp": "window.webp",
 };
 
+const messages = JSON.parse(readFileSync(join(here, "locales", "en.json"), "utf8"));
 const template = readFileSync(join(here, "page.html"), "utf8");
 
 rmSync(dist, { recursive: true, force: true });
 for (const { source, folder, root } of pages) {
   const markdown = readFileSync(join(here, source), "utf8");
   const heading = markdown.match(/^# (.+)$/m)[1];
-  const values = { title: folder ? `${heading} - rewind` : heading, root, content: marked.parse(markdown) };
+  const title = folder ? messages.pageTitle.replace("{page}", heading) : heading;
+  const page = template
+    .replaceAll("{{root}}", root)
+    .replace(/data-message="(\w+)"([^>]*)>/g, (_, key, rest) => `${rest.trim()}>${messages[key]}`)
+    .replace("<title></title>", () => `<title>${title}</title>`)
+    .replace("<main></main>", () => `<main>\n${marked.parse(markdown)}</main>`);
   mkdirSync(join(out, folder), { recursive: true });
-  writeFileSync(join(out, folder, "index.html"), template.replace(/\{\{(\w+)\}\}/g, (_, name) => values[name]));
+  writeFileSync(join(out, folder, "index.html"), page);
 }
 for (const [from, to] of Object.entries(files)) cpSync(join(repository, from), join(out, to));
