@@ -11,6 +11,7 @@ mod tray;
 mod updates;
 mod uploads;
 mod viewer;
+mod wheel;
 
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError, Weak};
@@ -329,6 +330,11 @@ enum Decision {
 }
 
 impl eframe::App for App {
+    fn raw_input_hook(&mut self, ctx: &egui::Context, input: &mut egui::RawInput) {
+        let notch = ctx.options(|options| options.input_options.line_scroll_speed);
+        wheel::follow_windows(input, notch);
+    }
+
     fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         if let Some(tray) = &mut self.tray {
             tray.follow_taskbar();

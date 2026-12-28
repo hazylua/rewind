@@ -5,7 +5,10 @@ use windows::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegG
 use windows::Win32::UI::Shell::{
     NIF_INFO, NIIF_WARNING, NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
-use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSMICON, SW_SHOWNORMAL};
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetSystemMetrics, SM_CXSMICON, SPI_GETWHEELSCROLLCHARS, SPI_GETWHEELSCROLLLINES, SW_SHOWNORMAL,
+    SYSTEM_PARAMETERS_INFO_ACTION, SystemParametersInfoW,
+};
 use windows::core::{HSTRING, PCWSTR, w};
 
 const ICON_NUMBERS: RangeInclusive<u32> = 1..=8;
@@ -69,6 +72,25 @@ pub fn small_icon_size() -> u32 {
     u32::try_from(size).unwrap_or(0)
 }
 
+/// How many lines one notch of the wheel scrolls. `u32::MAX` stands for a whole page.
+pub fn wheel_lines() -> Option<u32> {
+    number_setting(SPI_GETWHEELSCROLLLINES)
+}
+
+/// How many characters one notch of a sideways wheel scrolls.
+pub fn wheel_characters() -> Option<u32> {
+    number_setting(SPI_GETWHEELSCROLLCHARS)
+}
+
+fn number_setting(setting: SYSTEM_PARAMETERS_INFO_ACTION) -> Option<u32> {
+    let mut value = 0u32;
+    // SAFETY: both settings above are one `u32`, and the pointer refers to a live local one.
+    let read = unsafe {
+        SystemParametersInfoW(setting, 0, Some((&raw mut value).cast()), Default::default())
+    };
+    read.is_ok().then_some(value)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +107,11 @@ mod tests {
     #[test]
     fn a_window_without_an_icon_shows_no_notification() {
         assert!(!notify(0, "title", "text"));
+    }
+
+    #[test]
+    fn windows_says_how_far_the_wheel_scrolls() {
+        assert!(wheel_lines().is_some());
+        assert!(wheel_characters().is_some());
     }
 }
