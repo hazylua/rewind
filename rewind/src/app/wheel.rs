@@ -7,20 +7,18 @@ const DEFAULT: u32 = 3;
 const WHOLE_PAGE: u32 = u32::MAX;
 const LIST_IN_WINDOW: f32 = 0.7;
 
-/// egui scrolls the same distance for every notch, whatever Windows' mouse settings say.
-/// `egui_notch` is that distance in points.
-pub fn follow_windows(input: &mut RawInput, egui_notch: f32) {
+pub fn follow_windows(input: &mut RawInput, egui_points_per_notch: f32) {
     if !input.events.iter().any(|event| matches!(event, Event::MouseWheel { .. })) {
         return;
     }
-    let lines = shell::wheel_lines().unwrap_or(DEFAULT);
-    let characters = shell::wheel_characters().unwrap_or(DEFAULT);
+    let lines = shell::lines_per_notch().unwrap_or(DEFAULT);
+    let characters = shell::characters_per_notch().unwrap_or(DEFAULT);
     for event in &mut input.events {
-        scale(event, lines, characters, egui_notch);
+        scale(event, lines, characters, egui_points_per_notch);
     }
 }
 
-fn scale(event: &mut Event, lines: u32, characters: u32, egui_notch: f32) {
+fn scale(event: &mut Event, lines: u32, characters: u32, egui_points_per_notch: f32) {
     let Event::MouseWheel { unit: unit @ MouseWheelUnit::Line, delta, modifiers, .. } = event
     else {
         return;
@@ -34,8 +32,8 @@ fn scale(event: &mut Event, lines: u32, characters: u32, egui_notch: f32) {
         *delta *= LIST_IN_WINDOW;
         return;
     }
-    delta.x *= characters as f32 * POINTS_PER_LINE / egui_notch;
-    delta.y *= lines as f32 * POINTS_PER_LINE / egui_notch;
+    delta.x *= characters as f32 * POINTS_PER_LINE / egui_points_per_notch;
+    delta.y *= lines as f32 * POINTS_PER_LINE / egui_points_per_notch;
 }
 
 #[cfg(test)]

@@ -72,13 +72,11 @@ pub fn small_icon_size() -> u32 {
     u32::try_from(size).unwrap_or(0)
 }
 
-/// How many lines one notch of the wheel scrolls. `u32::MAX` stands for a whole page.
-pub fn wheel_lines() -> Option<u32> {
+pub fn lines_per_notch() -> Option<u32> {
     number_setting(SPI_GETWHEELSCROLLLINES)
 }
 
-/// How many characters one notch of a sideways wheel scrolls.
-pub fn wheel_characters() -> Option<u32> {
+pub fn characters_per_notch() -> Option<u32> {
     number_setting(SPI_GETWHEELSCROLLCHARS)
 }
 
@@ -111,7 +109,7 @@ mod tests {
 
     #[test]
     fn windows_says_how_far_the_wheel_scrolls() {
-        assert!(wheel_lines().is_some());
-        assert!(wheel_characters().is_some());
+        assert!(lines_per_notch().is_some());
+        assert!(characters_per_notch().is_some());
     }
 }
