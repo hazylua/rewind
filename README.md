@@ -37,7 +37,7 @@ Open a clip, press the upload icon, and it goes to your channel with the title, 
 - Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
 - Clips that are already on your channel have a YouTube icon, which opens the video.
 
-<sub>Google hasn't verified rewind yet, so it limits who can sign in for now.</sub>
+<sub>In testing: for now, only invited Google accounts can sign in.</sub>
 
 ## What it has over the others
 
