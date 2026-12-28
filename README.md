@@ -36,13 +36,13 @@ In my head, something so simple should have been made a long time ago. So I made
 I use it for two things:
 
 - **Reviewing my own matches.** If I drop a punish in a fighting game or a teamfight goes wrong in a MOBA, I can go back right away and step through it.
-- **Saving clips.** One hotkey while the game is running.
+- **Saving clips.** I press one hotkey and keep playing.
 
 ## How it works
 
 1. Pick the game from the list of open windows. Recording starts right away.
-2. Play. rewind keeps the last 5 minutes on disk and deletes the oldest part as new footage comes in. You can set it to up to 30 minutes.
-3. Press **Ctrl+Alt+F10** to save the last 60 seconds as an MP4. It works while the game has the focus.
+2. Play. The last 5 minutes are always on disk, or up to 30 if you change it in the settings.
+3. Press **Ctrl+Alt+F10** without leaving the game to save the last 60 seconds as an MP4.
 
 If you tick **Auto-record** for a game, recording starts by itself whenever that game opens.
 
@@ -52,23 +52,23 @@ Pause and use `,` and `.` to step one frame back or forward. `I` and `O` mark th
 
 <img src="docs/images/stepping.webp" width="920" alt="The buttons and keys for moving through the game: play, previous frame, next frame, live, mark start and mark end">
 
-Next to the time, rewind shows how many milliseconds passed since the previous frame, and how many frames you are from the start you marked. So if you drop a combo, you can count by how many frames.
+Next to the time, rewind shows how many milliseconds passed since the previous frame, and how many frames you are from the start you marked, so when you drop a combo you can tell how many frames late you were.
 
-There are two ways to export. **Fast** copies the video without encoding it again, but can only cut at keyframes, so you may get a little extra on each side. **Exact** cuts on the frames you marked.
+Export with **Exact** if the clip has to start and end on the frames you marked. **Fast** doesn't encode the video again, so you may get a little extra on each side.
 
 ## Planned: YouTube uploads
 
 > [!NOTE]
-> This isn't open to everyone yet. For now it only works for Google accounts I've invited.
+> For now this only works with Google accounts I've invited.
 
-Open a clip, press the upload icon, and pick a title, visibility and playlist. rewind sends it straight to your channel.
+Open a clip, press the upload icon, and pick a title, visibility and playlist.
 
 <img src="docs/images/clips.webp" width="920" alt="Three Path of Exile 2 clips in rewind, two of them with a YouTube icon, beside the clip that is open">
 
-- Uploads run in the background. If your connection drops, they continue where they stopped.
+- You can close the dialog while a clip uploads, and if your connection drops, it picks up where it stopped.
 - Clips that are already on your channel get a YouTube icon that opens the video.
 
-The [privacy policy](site/privacy.md) says what rewind reads from your account, and the [terms of service](site/terms.md) cover the rest.
+See the [privacy policy](site/privacy.md) for what rewind reads from your account, and the [terms of service](site/terms.md).
 
 ## Compared to other recorders
 
@@ -80,44 +80,41 @@ The [privacy policy](site/privacy.md) says what rewind reads from your account, 
 </picture>
 
 <details>
-<summary>The same as text, with sources</summary>
+<summary>Text version with sources</summary>
 
 | | rewind | Steam | Medal | Outplayed | NVIDIA App | OBS Studio |
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | No ads | ✅ | ✅ | ❌ [unless you pay][medal] | ❌ [unless you pay][outplayed] | ✅ | ✅ |
 | No watermark | ✅ | ✅ | ❌ [unless you pay][medal] | ❌ [unless you pay][outplayed-faq] | ✅ | ✅ |
-| Games from any store | ✅ | ❌ [Steam only][steam] | ✅ | ✅ | ✅ | ✅ |
+| Games from any store | ✅ | ❌ [add to Steam][steam] | ✅ | ✅ | ✅ | ✅ |
 | Needs no other app | ✅ | ❌ [needs Steam][steam] | ✅ | ❌ [needs Overwolf][outplayed] | ✅ | ✅ |
 | No GeForce card needed | ✅ | ✅ | ✅ | ✅ | ❌ [GeForce only][nvidia] | ✅ |
 | No account or setup guide | ✅ | ❌ [Steam account][steam] | ❌ [account first][medal-account] | ✅ | ✅ | ❌ [setup first][obs] |
-| Above 60 fps for free | ✅ | – | ❌ [unless you pay][medal] | – | ✅ | ✅ |
-| Uploads to YouTube | planned | ❌ [by hand][steam-share] | – | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | – |
+| Above 60 fps for free | ✅ | ? | ❌ [unless you pay][medal] | ? | ✅ | ✅ |
+| Uploads to YouTube | planned | ❌ [by hand][steam-share] | ? | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | ? |
 
 </details>
 
-<sub>Free versions, checked in December 2026. A dash means I couldn't find out.</sub>
+<sub>Free versions, checked in December 2026.</sub>
 
 ## Good to know
 
 - Clips are plain MP4 files in `Videos\rewind`, grouped by game in the app.
 - Only the game's sound is recorded, so music and calls stay out. If Windows can't separate them, rewind records everything and tells you.
 - Five minutes of 1080p at 60 fps takes at most about 2.3 GB on disk.
-- rewind goes online to check GitHub for updates, which you can turn off, and for YouTube if you use it.
-- It follows Windows' light or dark mode.
+- rewind only goes online for updates from GitHub, which you can turn off, and for YouTube if you sign in.
 
 ## Installing
 
 - You need Windows 10 (version 2004 or later) or Windows 11, 64-bit. Games have to run windowed or borderless.
-- There's an installer and a portable zip. Both can update themselves.
+- There's an installer and a portable zip, and both can update themselves.
 - rewind isn't signed yet, so Windows may show a "Windows protected your PC" warning. Click **More info**, then **Run anyway**.
 
 More: [using rewind](docs/manual.md) · [building it](docs/building.md) · [privacy policy](site/privacy.md) · [terms of service](site/terms.md)
 
 ## License
 
-Anyone may use, change and share this for free for noncommercial purposes. Selling it or using it commercially is not allowed. The terms are [PolyForm Noncommercial 1.0.0](LICENSE).
-
-Companies can ask for a commercial license at [hazylua@proton.me](mailto:hazylua@proton.me).
+You can use, change and share rewind for free, as long as it isn't commercial. The full terms are in the [PolyForm Noncommercial 1.0.0](LICENSE) license. If you want to use it commercially, write to [hazylua@proton.me](mailto:hazylua@proton.me).
 
 <sub>The game in the pictures is Path of Exile 2, by Grinding Gear Games, which has nothing to do with rewind.</sub>
 
