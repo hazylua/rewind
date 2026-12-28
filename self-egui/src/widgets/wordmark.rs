@@ -26,34 +26,25 @@ struct Drawing {
 
 #[derive(Clone, PartialEq)]
 struct Key {
-    start: &'static str,
     tool: String,
     pixels_per_unit: f32,
     colors: tokens::Colors,
 }
 
 pub fn wordmark(ui: &mut Ui, tool: &str) {
-    address(ui, "hazylua://", tool);
-}
-
-pub fn short_wordmark(ui: &mut Ui, tool: &str) {
-    address(ui, "://", tool);
-}
-
-fn address(ui: &mut Ui, start: &'static str, tool: &str) {
     let colors = theme::colors(ui);
-    let drawing = compose(start, tool, colors);
+    let drawing = compose(tool, colors);
     let unit = tokens::SIZE_TYPE_TITLE / drawing::HEIGHT;
     let size = vec2(drawing.width, drawing::HEIGHT) * unit;
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
-    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("{start}{tool}")));
+    response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("://{tool}")));
     if !ui.is_rect_visible(rect) {
         return;
     }
 
     let pixels_per_point = ui.pixels_per_point();
     let pixels_per_unit = unit * pixels_per_point;
-    let key = Key { start, tool: tool.to_owned(), pixels_per_unit, colors: *colors };
+    let key = Key { tool: tool.to_owned(), pixels_per_unit, colors: *colors };
     let id = Id::unique("self-wordmark");
     let cached = ui.data(|data| data.get_temp::<(Key, TextureHandle)>(id));
     let texture = match cached {
@@ -98,16 +89,11 @@ fn caret_opacity(ui: &Ui, id: Id, pointed_at: bool) -> f32 {
     if (halves as u64).is_multiple_of(2) { shown } else { 0.0 }
 }
 
-fn compose(start: &str, tool: &str, colors: &tokens::Colors) -> Drawing {
+fn compose(tool: &str, colors: &tokens::Colors) -> Drawing {
     let mut shapes = Vec::new();
-    let mut x = 0.0;
-    if start.starts_with("hazylua") {
-        x = write(&mut shapes, x, "hazy", colors.brand_haze);
-        x = write(&mut shapes, x, "lua", colors.text) + drawing::SCHEME_BEFORE;
-    }
-    shapes.push(Shape { x, contours: drawing::SCHEME, color: colors.brand });
-    shapes.push(Shape { x, contours: drawing::SCHEME_END, color: colors.brand_scheme_end });
-    x += drawing::SCHEME_ADVANCE;
+    let mut x = drawing::SCHEME_ADVANCE;
+    shapes.push(Shape { x: 0.0, contours: drawing::SCHEME, color: colors.brand });
+    shapes.push(Shape { x: 0.0, contours: drawing::SCHEME_END, color: colors.brand_scheme_end });
     let (first_words, end) = tool.rsplit_once('-').unwrap_or(("", tool));
     for word in first_words.split('-').filter(|word| !word.is_empty()) {
         x = write(&mut shapes, x, word, colors.brand_haze) + drawing::WORD_GAP;
@@ -192,18 +178,10 @@ mod tests {
 
     #[test]
     fn composes_an_address_as_wide_as_self_does() {
-        for (tool, width) in [("rewind", 773.76), ("my-history", 903.17), ("rocky-v2", 819.85)] {
-            let drawing = compose("hazylua://", tool, &tokens::LIGHT);
+        for (tool, width) in [("rewind", 423.25), ("my-history", 552.66), ("rocky-v2", 469.34)] {
+            let drawing = compose(tool, &tokens::LIGHT);
             assert!((drawing.width - width).abs() < 0.02, "{tool}: {} {width}", drawing.width);
         }
-    }
-
-    #[test]
-    fn a_short_address_leaves_out_only_the_name_of_the_site() {
-        let long = compose("hazylua://", "rewind", &tokens::LIGHT);
-        let short = compose("://", "rewind", &tokens::LIGHT);
-        assert_eq!(short.shapes.len(), long.shapes.len() - "hazylua".len());
-        assert_eq!(short.shapes[0].x, 0.0);
     }
 
     #[test]
