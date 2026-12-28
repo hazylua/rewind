@@ -14,12 +14,12 @@
 
 *A little mockingbird sat down to watch you play, and now it won't stop singing about it.*
 
-It keeps the last few minutes while you play. Press a key to save them as a clip,
-or scroll back and look at any moment, frame by frame.
+rewind is a replay buffer for Windows. It records the game you're playing into a rolling buffer,
+so you can save the last minute as a clip, or go back through it frame by frame.
 
 ### [Download for Windows](https://github.com/hazylua/rewind/releases/latest)
 
-Free. No ads, no account, no watermark.
+Windows 10 or 11, 64-bit. Free for noncommercial use.
 
 <img src="docs/images/buffer.webp" width="920" alt="rewind's window: Path of Exile 2 paused on one frame, 27 seconds back, with a timeline of small pictures below it">
 
@@ -35,38 +35,42 @@ In my head, something so simple should have been made a long time ago. So I made
 
 I use it for two things:
 
-- **Review yourself while it's fresh.** Go back to the punish you dropped in a fighting game, or the teamfight that went wrong in a MOBA, and see what really happened, one frame at a time.
-- **Keep the moment.** Press a key and it's saved. Sending it to YouTube from the same window is planned.
+- **Reviewing my own matches.** If I drop a punish in a fighting game or a teamfight goes wrong in a MOBA, I can go back right away and step through it.
+- **Saving clips.** One hotkey while the game is running.
 
 ## How it works
 
-1. **Pick your game** from the list of open windows, and rewind starts recording.
-2. **Play.** The last five minutes are always there, or up to 30 if you like.
-3. **Press Ctrl+Alt+F10** to save the last minute without leaving the game.
+1. Pick the game from the list of open windows. Recording starts right away.
+2. Play. rewind keeps the last 5 minutes on disk and deletes the oldest part as new footage comes in. You can set it to up to 30 minutes.
+3. Press **Ctrl+Alt+F10** to save the last 60 seconds as an MP4. It works while the game has the focus.
 
-Tick **Auto-record** and you can skip the first step: rewind starts whenever that game opens.
+If you tick **Auto-record** for a game, recording starts by itself whenever that game opens.
 
-## See exactly what happened
+## Going frame by frame
 
-Pause, then step through the game one frame at a time with `.` and `,`. Mark a start and an end, and export that part as an MP4.
+Pause and use `,` and `.` to step one frame back or forward. `I` and `O` mark the start and end of a clip, and **Export** saves that part as an MP4.
 
 <img src="docs/images/stepping.webp" width="920" alt="The buttons and keys for moving through the game: play, previous frame, next frame, live, mark start and mark end">
 
-rewind shows how many milliseconds passed between two frames, and how many frames it is from the start you marked. Handy when a combo drops and you want to know by how much.
+Next to the time, rewind shows how many milliseconds passed since the previous frame, and how many frames you are from the start you marked. So if you drop a combo, you can count by how many frames.
 
-## Planned: from the game to YouTube
+There are two ways to export. **Fast** copies the video without encoding it again, but can only cut at keyframes, so you may get a little extra on each side. **Exact** cuts on the frames you marked.
+
+## Planned: YouTube uploads
 
 > [!NOTE]
-> **Planned.** Uploads aren't open to everyone yet. They work for a few invited Google accounts.
+> This isn't open to everyone yet. For now it only works for Google accounts I've invited.
 
-You'll pick a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose.
+Open a clip, press the upload icon, and pick a title, visibility and playlist. rewind sends it straight to your channel.
 
 <img src="docs/images/clips.webp" width="920" alt="Three Path of Exile 2 clips in rewind, two of them with a YouTube icon, beside the clip that is open">
 
-- Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
-- Clips that are already on your channel have a YouTube icon, which opens the video.
+- Uploads run in the background. If your connection drops, they continue where they stopped.
+- Clips that are already on your channel get a YouTube icon that opens the video.
 
-## Beside the others
+The [privacy policy](site/privacy.md) says what rewind reads from your account, and the [terms of service](site/terms.md) cover the rest.
+
+## Compared to other recorders
 
 <picture>
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/compare-dark-narrow.webp">
@@ -82,30 +86,32 @@ You'll pick a clip, press the upload icon, and it goes to your channel with the 
 |---|:---:|:---:|:---:|:---:|:---:|:---:|
 | No ads | ✅ | ✅ | ❌ [unless you pay][medal] | ❌ [unless you pay][outplayed] | ✅ | ✅ |
 | No watermark | ✅ | ✅ | ❌ [unless you pay][medal] | ❌ [unless you pay][outplayed-faq] | ✅ | ✅ |
-| Games from any store | ✅ | ❌ [only through Steam][steam] | ✅ | ✅ | ✅ | ✅ |
+| Games from any store | ✅ | ❌ [Steam only][steam] | ✅ | ✅ | ✅ | ✅ |
 | Needs no other app | ✅ | ❌ [needs Steam][steam] | ✅ | ❌ [needs Overwolf][outplayed] | ✅ | ✅ |
-| Works without a GeForce card | ✅ | ✅ | ✅ | ✅ | ❌ [GeForce only][nvidia] | ✅ |
+| No GeForce card needed | ✅ | ✅ | ✅ | ✅ | ❌ [GeForce only][nvidia] | ✅ |
 | No account or setup guide | ✅ | ❌ [Steam account][steam] | ❌ [account first][medal-account] | ✅ | ✅ | ❌ [setup first][obs] |
 | Above 60 fps for free | ✅ | – | ❌ [unless you pay][medal] | – | ✅ | ✅ |
-| Uploads to YouTube | planned | ❌ [save it, then upload][steam-share] | – | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | – |
+| Uploads to YouTube | planned | ❌ [by hand][steam-share] | – | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | – |
 
 </details>
 
 <sub>Free versions, checked in December 2026. A dash means I couldn't find out.</sub>
 
-## And the rest
+## Good to know
 
-- **A window worth looking at.** Your game, a timeline, and the keys that move it. Light and dark, following Windows.
-- **Clips that are yours.** They're plain MP4 files in a folder on your PC, and rewind lists them by game. Nothing is uploaded unless you upload it. rewind only asks GitHub for updates, which you can turn off.
-- **Only the game's sound.** Your music and your calls stay out of the clip. If Windows can't keep them apart, rewind says so.
+- Clips are plain MP4 files in `Videos\rewind`, grouped by game in the app.
+- Only the game's sound is recorded, so music and calls stay out. If Windows can't separate them, rewind records everything and tells you.
+- Five minutes of 1080p at 60 fps takes at most about 2.3 GB on disk.
+- rewind goes online to check GitHub for updates, which you can turn off, and for YouTube if you use it.
+- It follows Windows' light or dark mode.
 
-## Before you install
+## Installing
 
-- You need Windows 10 (version 2004) or 11, 64-bit, and a game that runs windowed or borderless.
-- rewind isn't signed yet, so Windows may say that it protected your PC. **More info**, then **Run anyway** starts it.
-- There's an installer and a portable zip. Both update themselves when you say so.
+- You need Windows 10 (version 2004 or later) or Windows 11, 64-bit. Games have to run windowed or borderless.
+- There's an installer and a portable zip. Both can update themselves.
+- rewind isn't signed yet, so Windows may show a "Windows protected your PC" warning. Click **More info**, then **Run anyway**.
 
-More: [using rewind](docs/manual.md) · [building it](docs/building.md)
+More: [using rewind](docs/manual.md) · [building it](docs/building.md) · [privacy policy](site/privacy.md) · [terms of service](site/terms.md)
 
 ## License
 
