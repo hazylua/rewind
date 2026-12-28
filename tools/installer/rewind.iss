@@ -172,6 +172,9 @@ begin
   DelTree(Folder + 'logs\rewind.*.log', False, True, False);
   RemoveDir(Folder + 'logs');
   DeleteFile(Folder + 'last-program.txt');
+  DeleteFile(Folder + 'auto-record.txt');
+  DeleteFile(Folder + 'last-upload.txt');
+  DeleteFile(Folder + 'youtube-token');
   DeleteFile(Folder + 'window.lock');
   DeleteFile(Folder + 'open-window');
   DeleteFile(Folder + 'quit');
