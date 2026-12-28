@@ -32,7 +32,7 @@ Steam's replay buffer is lovely. It's always there, and when something happens y
 So rewind is its own small program. I use it to look back at my matches in competitive games, and to keep the good moments from everything else I play.
 
 - **Review yourself while it's fresh.** Go back to the punish you dropped in a fighting game, or the teamfight that went wrong in a MOBA, and see what really happened, one frame at a time.
-- **Keep the moment.** Press a key to save it, then send it to YouTube from the same window.
+- **Keep the moment.** Press a key and it's saved. Sending it to YouTube from the same window is planned.
 
 ## How it works
 
@@ -50,16 +50,17 @@ Pause, then step through the game one frame at a time with `.` and `,`. Mark a s
 
 rewind shows how many milliseconds passed between two frames, and how many frames it is from the start you marked. Handy when a combo drops and you want to know by how much.
 
-## From the game to YouTube
+## Planned: from the game to YouTube
 
-Pick a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose.
+> [!NOTE]
+> **Planned.** Uploads aren't open to everyone yet. They work for a few invited Google accounts.
+
+You'll pick a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose.
 
 <img src="docs/images/clips.webp" width="920" alt="Three Path of Exile 2 clips in rewind, two of them with a YouTube icon, beside the clip that is open">
 
 - Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
 - Clips that are already on your channel have a YouTube icon, which opens the video.
-
-<sub>In testing: for now, only invited Google accounts can sign in.</sub>
 
 ## Beside the others
 
@@ -67,7 +68,7 @@ Pick a clip, press the upload icon, and it goes to your channel with the title, 
   <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/compare-dark-narrow.webp">
   <source media="(max-width: 600px)" srcset="docs/images/compare-light-narrow.webp">
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/compare-dark.webp">
-  <img src="docs/images/compare-light.webp" width="920" alt="rewind has everything on the list: no ads, no watermark, games from any store, no other app, no GeForce card needed, no account or setup guide, above 60 fps for free, and YouTube uploads, which are in testing. Steam, Medal, Outplayed, the NVIDIA App and OBS Studio each miss at least one. The table below has the details.">
+  <img src="docs/images/compare-light.webp" width="920" alt="rewind has no ads and no watermark, records games from any store, needs no other app, GeForce card, account or setup guide, and goes above 60 fps for free. YouTube uploads are planned. Steam, Medal, Outplayed, the NVIDIA App and OBS Studio each miss at least one. The table below has the details.">
 </picture>
 
 <details>
@@ -82,22 +83,11 @@ Pick a clip, press the upload icon, and it goes to your channel with the title, 
 | Works without a GeForce card | ✅ | ✅ | ✅ | ✅ | ❌ [GeForce only][nvidia] | ✅ |
 | No account or setup guide | ✅ | ❌ [Steam account][steam] | ❌ [account first][medal-account] | ✅ | ✅ | ❌ [setup first][obs] |
 | Above 60 fps for free | ✅ | – | ❌ [unless you pay][medal] | – | ✅ | ✅ |
-| Uploads to YouTube | ✅ in testing | ❌ [save it, then upload][steam-share] | – | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | – |
+| Uploads to YouTube | planned | ❌ [save it, then upload][steam-share] | – | ✅ [yes][outplayed-share] | ❌ [removed][nvidia-share] | – |
 
 </details>
 
 <sub>Free versions, checked in December 2026. A dash means I couldn't find out.</sub>
-
-## Your game stays fast
-
-<picture>
-  <source media="(max-width: 600px) and (prefers-color-scheme: dark)" srcset="docs/images/measure-dark-narrow.webp">
-  <source media="(max-width: 600px)" srcset="docs/images/measure-light-narrow.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/measure-dark.webp">
-  <img src="docs/images/measure-light.webp" width="920" alt="1% of the processor. 8.9 ms per frame with or without rewind; the slowest 1% took 17.8 ms with it and 19.4 ms without. 0 frames lost out of 54,004 in three minutes at 300 fps. Measured at 1080p on a Radeon RX 7700 XT.">
-</picture>
-
-The slowest frames came out faster with rewind. I don't know why, so don't count on that part. [All the measurements](docs/PLAN.md#milestone-8-decisions) are in the plan.
 
 ## And the rest
 
