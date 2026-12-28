@@ -1,3 +1,5 @@
 /target/
 /third_party/
 /recordings/
+/dist/
+node_modules/

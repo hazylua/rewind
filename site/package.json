@@ -1,0 +1,8 @@
+{
+  "name": "rewind-site",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "type": "module",
+  "scripts": { "build": "node build.mjs" },
+  "devDependencies": { "marked": "^17.0.0" }
+}

@@ -1,0 +1,7 @@
+{
+  "name": "hazylua-rewind",
+  "private": true,
+  "license": "PolyForm-Noncommercial-1.0.0",
+  "scripts": { "deploy": "wrangler deploy" },
+  "devDependencies": { "wrangler": "4.171.0" }
+}
