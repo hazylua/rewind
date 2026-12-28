@@ -1,13 +1,21 @@
 <div align="center">
 
-<img src="rewind/assets/icon/rewind.svg" width="88" alt="">
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="rewind/assets/icon/tray-white.svg">
+  <img src="rewind/assets/icon/tray-black.svg" width="128" alt="A singing mockingbird">
+</picture>
 
-# rewind
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/wordmark-dark.svg">
+    <img src="docs/images/wordmark-light.svg" height="44" alt="rewind">
+  </picture>
+</h1>
 
-**The play you just made is already recorded.**
+**A mockingbird sings back what it just heard. rewind does that with your game.**
 
-rewind keeps the last few minutes of your game. Press a key to save them as a clip,
-or scroll back and look at any moment frame by frame while you keep playing.
+It keeps the last few minutes while you play. Press a key to save them as a clip,
+or scroll back and look at any moment, frame by frame.
 
 ### [Download for Windows](https://github.com/hazylua/rewind/releases/latest)
 
@@ -22,17 +30,28 @@ Free. No ads, no account, no watermark.
 
 ## How it works
 
-1. **Pick your game** from the list of open windows. rewind starts recording.
+1. **Pick your game** from the list of open windows, and rewind starts recording.
 2. **Play.** The last five minutes are always there, or up to 30 if you like.
-3. **Press Ctrl+Alt+F10** to save the last minute, without leaving the game.
+3. **Press Ctrl+Alt+F10** to save the last minute without leaving the game.
 
-For a cleaner cut, mark the start and the end on the timeline and export exactly that.
+Tick **Auto-record** and you can skip the first step: rewind starts whenever that game opens.
 
-<img src="docs/images/stepping.webp" width="920" alt="Stepping through the race one frame at a time, marking a start and an end">
+## See exactly what happened
+
+Pause, then step through the game one frame at a time with `.` and `,`. Mark a start and an end, and export that part as an MP4.
+
+<img src="docs/images/stepping.webp" width="920" alt="Stepping through the race one frame at a time, then marking a start and an end">
+
+rewind shows how many milliseconds passed between two frames, and how many frames it is from the start you marked. Handy when a combo drops and you want to know by how much.
 
 ## From the game to YouTube
 
-Open a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose. There's no browser upload page and no file to look for.
+Pick a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clips-dark.webp">
+  <img src="docs/images/clips-light.webp" width="920" alt="rewind's list of clips, two of them with a YouTube icon, beside the clip that is open">
+</picture>
 
 - Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
 - Clips that are already on your channel have a YouTube icon, which opens the video.
@@ -54,14 +73,12 @@ Most clip recorders come with ads, a login or a page of encoder settings. rewind
 
 <sub>Free versions, checked in December 2026. A dash means its pages don't say.</sub>
 
-## What you get
+## And the rest
 
-- **Every frame, one key apart.** Step forward and back with `.` and `,` to see the exact frame where the combo dropped. rewind shows how many milliseconds passed between two frames.
-- **A window worth looking at.** Your game, a timeline and the keys that move it. Light and dark, following Windows.
+- **A window worth looking at.** Your game, a timeline, and the keys that move it. Light and dark, following Windows.
 - **Your game stays fast.** Beside Path of Exile 2 at 1080p and 144 Hz, rewind used about 1% of the processor, and the typical frame took as long as without it ([measurements](docs/PLAN.md#milestone-8-decisions)).
 - **Clips that are yours.** They're plain MP4 files in a folder on your PC, and rewind lists them by game. Nothing is uploaded unless you upload it. rewind only asks GitHub for updates, which you can turn off.
 - **Only the game's sound.** Your music and your calls stay out of the clip. If Windows can't keep them apart, rewind says so.
-- **It starts by itself.** Tick **Auto-record** once and let rewind start with Windows. Then that game is recorded whenever it opens.
 
 ## Before you install
 
