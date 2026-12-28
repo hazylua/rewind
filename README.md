@@ -27,9 +27,13 @@ Free. No ads, no account, no watermark.
 
 ## Why I made it
 
-Steam's replay buffer is lovely. It's always there, and when something happens you just go back and grab it. I wanted that for every game, without Steam around it, and with more control over what I do with the recording.
+Steam's replay buffer is great and really convenient, but I always feel like little things are missing, like going back frame by frame, or saving outside of Steam itself. And of course it's bound to Steam. Having to add a non-Steam game every time I want to record one is really kind of annoying.
 
-So rewind is its own small program. I use it to look back at my matches in competitive games, and to keep the good moments from everything else I play.
+So I looked around for something with the same features: a buffer you can scroll, nudging forward and back, saving clips, easy to use. Most of what I found was either AI slop or, like Medal, had features locked behind a payment. OBS is kind of obnoxious to set up when you're not a streamer. Getting it to start with the PC, setting up the buffer and saving it just isn't fun. The AMD and NVIDIA ones only work with their own cards, and in my experience they're sometimes just bad.
+
+In my head, something so simple should have been made a long time ago. So I made it: intuitive, easy to use, easy to share from, and especially fast, without hogging your resources.
+
+I use it for two things:
 
 - **Review yourself while it's fresh.** Go back to the punish you dropped in a fighting game, or the teamfight that went wrong in a MOBA, and see what really happened, one frame at a time.
 - **Keep the moment.** Press a key and it's saved. Sending it to YouTube from the same window is planned.
