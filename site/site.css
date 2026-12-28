@@ -1,0 +1,19 @@
+body { margin: 0; font-size: 16px; line-height: 1.6; }
+header, main { max-width: 640px; margin-inline: auto; padding-inline: 20px; }
+header { display: flex; flex-wrap: wrap; gap: 12px 24px; align-items: center; justify-content: space-between; padding-block: 28px 20px; border-bottom: 1px solid var(--color-border); }
+header img { display: block; }
+nav { display: flex; gap: 20px; }
+main { padding-block: 24px 80px; }
+h1, h2 { font-family: var(--font-display); font-weight: 400; line-height: 1.2; }
+h1 { font-size: 34px; margin-block: 16px 20px; }
+h2 { font-size: 23px; margin-block: 40px 12px; }
+p, ul { margin-block: 0 14px; }
+ul { padding-inline-start: 22px; }
+li { margin-block: 4px; }
+a { color: inherit; text-decoration-color: var(--color-brand); text-underline-offset: 3px; }
+nav a { text-decoration: none; }
+a:hover { color: var(--color-accent); }
+main img { max-width: 100%; height: auto; border-radius: 8px; }
+table { width: 100%; border-collapse: collapse; margin-block: 0 18px; font-size: 15px; }
+th, td { text-align: start; vertical-align: top; padding: 10px 16px 10px 0; border-bottom: 1px solid var(--color-border); }
+th { font-weight: 500; }
