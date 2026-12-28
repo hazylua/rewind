@@ -30,6 +30,15 @@ For a cleaner cut, mark the start and the end on the timeline and export exactly
 
 <img src="docs/images/stepping.webp" width="920" alt="Stepping through the race one frame at a time, marking a start and an end">
 
+## From the game to YouTube
+
+Open a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose. There's no browser upload page and no file to look for.
+
+- Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
+- Clips that are already on your channel have a YouTube icon, which opens the video.
+
+<sub>Google hasn't verified rewind yet, so it limits who can sign in for now.</sub>
+
 ## What it has over the others
 
 Most clip recorders come with ads, a login or a page of encoder settings. rewind is one window with your game in it.
@@ -53,7 +62,6 @@ Most clip recorders come with ads, a login or a page of encoder settings. rewind
 - **Clips that are yours.** They're plain MP4 files in a folder on your PC, and rewind lists them by game. Nothing is uploaded unless you upload it. rewind only asks GitHub for updates, which you can turn off.
 - **Only the game's sound.** Your music and your calls stay out of the clip. If Windows can't keep them apart, rewind says so.
 - **It's there when you play.** Let it start with Windows, and it records your last game whenever that opens.
-- **YouTube, if you want it.** Send a clip to your channel from the same window. Google is still limiting who can sign in.
 
 ## Before you install
 
