@@ -18,7 +18,6 @@ pub fn generate(drawing: &Tokens) -> Result<String> {
     for (name, value) in [
         ("TOP", &space["top"]),
         ("HEIGHT", &space["height"]),
-        ("SCHEME_BEFORE", &scheme["before"]),
         ("SCHEME_ADVANCE", &scheme["advance"]),
         ("WORD_GAP", part("word-gap")?),
         ("CARET_BEFORE", &caret["before"]),

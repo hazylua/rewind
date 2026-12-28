@@ -7,7 +7,6 @@ pub struct Glyph {
 }
 pub const TOP: f32 = -85.0;
 pub const HEIGHT: f32 = 100.0;
-pub const SCHEME_BEFORE: f32 = 7.0;
 pub const SCHEME_ADVANCE: f32 = 72.0;
 pub const WORD_GAP: f32 = 1.5;
 pub const CARET_BEFORE: f32 = 4.0;
