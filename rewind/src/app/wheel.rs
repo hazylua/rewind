@@ -5,6 +5,7 @@ use crate::ffi::shell;
 const POINTS_PER_LINE: f32 = 100.0 / 3.0;
 const DEFAULT: u32 = 3;
 const WHOLE_PAGE: u32 = u32::MAX;
+const LIST_IN_WINDOW: f32 = 0.7;
 
 /// egui scrolls the same distance for every notch, whatever Windows' mouse settings say.
 /// `egui_notch` is that distance in points.
@@ -30,6 +31,7 @@ fn scale(event: &mut Event, lines: u32, characters: u32, egui_notch: f32) {
     }
     if lines == WHOLE_PAGE && delta.y != 0.0 {
         *unit = MouseWheelUnit::Page;
+        *delta *= LIST_IN_WINDOW;
         return;
     }
     delta.x *= characters as f32 * POINTS_PER_LINE / egui_notch;
@@ -74,9 +76,9 @@ mod tests {
     }
 
     #[test]
-    fn a_notch_can_scroll_a_page() {
+    fn a_page_never_skips_what_the_list_shows() {
         let page = scaled(vec2(0.0, -1.0), Modifiers::NONE, WHOLE_PAGE);
-        assert_eq!(page, (MouseWheelUnit::Page, vec2(0.0, -1.0)));
+        assert_eq!(page, (MouseWheelUnit::Page, vec2(0.0, -LIST_IN_WINDOW)));
     }
 
     #[test]
