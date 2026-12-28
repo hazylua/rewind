@@ -18,7 +18,7 @@ const RESIZE_SETTLES: Duration = Duration::from_millis(150);
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Showing {
-    Buffer(Recording, bool),
+    Buffer { recording: Recording, follows_newest: bool, from_start: Option<i64> },
     Clip,
 }
 
@@ -52,7 +52,7 @@ impl Viewer {
         let message = match (&screen.error, showing) {
             (Some(error), _) if recorded.is_some() => error,
             (_, Showing::Clip) => message!("viewer.openingClip"),
-            (_, Showing::Buffer(Recording::Stopped | Recording::Failed, _)) => {
+            (_, Showing::Buffer { recording, .. }) if !recording.is_active() => {
                 message!("viewer.nothingRecorded")
             }
             _ => message!("viewer.waitingForPicture"),
@@ -162,7 +162,10 @@ fn controls(
                 review.send(Command::Step { forward, pressed: Instant::now() });
             }
         }
-        let Showing::Buffer(_, follows_newest) = showing else { return };
+        let Showing::Buffer { recording, follows_newest, .. } = showing else { return };
+        if !recording.is_active() {
+            return;
+        }
         let is_live = follows_newest && screen.playback == Playback::Live;
         let live = Button::new(Variant::Secondary, message!("viewer.live"));
         if ui.add(live.selected(is_live)).clicked() {
@@ -180,7 +183,7 @@ fn controls(
         Showing::Clip => {
             (format!("/ {}", timecode(recorded.end)), message!("viewer.clipLengthHint"))
         }
-        Showing::Buffer(..) => {
+        Showing::Buffer { .. } => {
             let behind = (recorded.end - screen.position).as_millis_f64().max(0.0) / 1000.0;
             (
                 message!("viewer.behind", seconds = format!("{behind:.1}")),
@@ -194,9 +197,9 @@ fn controls(
     {
         ui.label(format!("{speed}x"));
     }
-    if let Some(picture) = &screen.picture {
-        let number = message!("viewer.frameNumber", number = picture.number);
-        ui.label(RichText::new(number).color(muted));
+    if let Showing::Buffer { from_start: Some(frames), .. } = showing {
+        let text = message!("viewer.framesFromStart", count = frames);
+        ui.label(RichText::new(text).color(muted));
     }
     if let Some(gap) = screen.since_previous
         && paused

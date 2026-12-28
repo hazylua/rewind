@@ -20,6 +20,7 @@ use crate::messages::message;
 pub enum Message {
     Closed(SegmentId, SegmentIndex),
     UpToDate,
+    EncoderEnded,
     SaveClip,
     SaveBuffer,
     Limit(Limits),
@@ -73,6 +74,7 @@ pub struct Kept {
 struct Work {
     save_by: Option<Instant>,
     save_all: bool,
+    encoder_ended: bool,
     saving: usize,
     held: Option<Lease>,
     clips: Vec<PathBuf>,
@@ -94,10 +96,14 @@ impl Keeper {
             match self.receiver.recv_timeout(wait) {
                 Ok(Message::Closed(id, index)) => self.add(id, index, &mut work)?,
                 Ok(Message::UpToDate) => self.save_requested_clip(&mut work)?,
-                Ok(Message::SaveClip) => self.request_clip(&mut work),
+                Ok(Message::EncoderEnded) => {
+                    work.encoder_ended = true;
+                    self.save_requested_clip(&mut work)?;
+                }
+                Ok(Message::SaveClip) => self.request_clip(&mut work)?,
                 Ok(Message::SaveBuffer) => {
                     work.save_all = true;
-                    self.request_clip(&mut work);
+                    self.request_clip(&mut work)?;
                 }
                 Ok(Message::Limit(limits)) => self.limit(limits, &mut work),
                 Ok(Message::Export(range, cut, path)) => {
@@ -201,12 +207,16 @@ impl Keeper {
         }
     }
 
-    fn request_clip(&self, work: &mut Work) {
+    fn request_clip(&mut self, work: &mut Work) -> io::Result<()> {
         if work.save_by.is_none() {
             tracing::info!("saving a clip");
             work.save_by = Some(Instant::now() + LONGEST_WAIT);
             self.cut_requested.store(true, Ordering::Relaxed);
         }
+        if work.encoder_ended {
+            self.save_requested_clip(work)?;
+        }
+        Ok(())
     }
 
     fn save_requested_clip(&mut self, work: &mut Work) -> io::Result<()> {
@@ -522,6 +532,17 @@ mod tests {
         let left =
             files.filter(|file| is_segment(file.as_ref().unwrap().file_name().to_str().unwrap()));
         assert_eq!(left.count(), kept.segments);
+        fs::remove_dir_all(&path).unwrap();
+    }
+
+    #[test]
+    fn saves_at_once_after_the_recording_stopped() {
+        let path = std::env::temp_dir().join(format!("rewind-stopped-{}", std::process::id()));
+        let started = Instant::now();
+        let requests = vec![Message::EncoderEnded, Message::SaveBuffer, Message::SaveClip];
+        let (_, kept, clip) = carry_out(&path, requests);
+        assert!(clip.unwrap().is_ok() && kept.clips.len() == 2, "{:?}", kept.clips);
+        assert!(started.elapsed() < LONGEST_WAIT, "{:?}", started.elapsed());
         fs::remove_dir_all(&path).unwrap();
     }
 

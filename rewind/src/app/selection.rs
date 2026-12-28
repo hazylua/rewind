@@ -141,7 +141,7 @@ impl Marks {
         if let Some(path) = answer
             && !view.export((range.start, range.end), cut, path)
         {
-            let problem = if view.is_growing() {
+            let problem = if view.takes_requests() {
                 message!("clips.notExportedBusy")
             } else {
                 message!("clips.notExportedStopped")
@@ -157,6 +157,12 @@ impl Marks {
             self.kept = kept;
             review.send(Command::Keep(kept));
         }
+    }
+
+    pub fn frames_from_start(&self, segments: &Segments, screen: &Screen) -> Option<i64> {
+        let place = timeline::frame_at(segments, self.selection.first()?)?;
+        let start = segments[place.segment].index.frames[place.frame].number;
+        Some(screen.picture.as_ref()?.number as i64 - start as i64)
     }
 
     pub fn frame_time(segments: &Segments, time: Ticks) -> Option<Ticks> {

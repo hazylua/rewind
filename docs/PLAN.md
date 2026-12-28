@@ -492,8 +492,16 @@ so it's now at most 120 there. A test for the exact cut found this.
   needs neither `unsafe` nor another crate.
 - **Only one rewind is opened this way at a time.** Another start leaves a file that
   the first one looks for, and ends. With a title in the terminal there can be more.
-- **Choosing something else keeps the buffer** until another program is recorded, so
-  choosing the same one again goes on with it.
+- **Stopping keeps the buffer open.** Capture and encoder end, but the thread that keeps
+  the buffer goes on, so exports and clips still work. Recording the same program again
+  goes on with the buffer. Another program deletes it, so rewind asks first.
+- **Auto-record reacts to a program that opens**, not to one that is open. What was open
+  while something was being recorded is left alone until it opens again. Otherwise
+  stopping would start the recording again five seconds later, and a game that crashes
+  would lose its buffer to another ticked program in the background.
+- **The ticked programs are in their own file**, not in the settings, because ticking one
+  applies at once and the settings wait for Apply. Without that file, a rewind that starts
+  with Windows ticks the program chosen last, which is what it recorded before.
 
 ## Download
 

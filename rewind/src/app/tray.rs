@@ -6,12 +6,13 @@ use eframe::egui::{Context, IconData};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
-use crate::buffer::{BufferView, Change};
+use crate::buffer::{BufferView, Change, Recording};
 use crate::ffi::shell;
 use crate::messages::message;
 
 const OPEN: &str = "open";
 const SAVE: &str = "save";
+const STOP: &str = "stop";
 const QUIT: &str = "quit";
 
 #[derive(Default)]
@@ -44,7 +45,7 @@ impl Requests {
         let _first = self.window.set(ctx.clone());
     }
 
-    pub fn stop_and_quit(&self) {
+    pub fn ask_to_quit(&self) {
         self.handle(QUIT);
     }
 
@@ -56,6 +57,9 @@ impl Requests {
                 if !view.save_clip() {
                     tracing::error!("can't save a clip: the recorder is busy or has ended");
                 }
+            }
+            (STOP, Some((_, changes))) => {
+                let _delivered = changes.send(Change::StopRecording);
             }
             (QUIT, recorder) => {
                 self.quit.store(true, Ordering::Relaxed);
@@ -73,11 +77,14 @@ impl Requests {
 }
 
 pub fn show(requests: &Arc<Requests>) -> anyhow::Result<Tray> {
+    let save = MenuItem::with_id(SAVE, message!("tray.saveClip"), false, None);
+    let stop = MenuItem::with_id(STOP, message!("recording.stop"), false, None);
     let menu = Menu::with_items(&[
         &MenuItem::with_id(OPEN, message!("tray.open"), true, None),
-        &MenuItem::with_id(SAVE, message!("tray.saveClip"), true, None),
+        &save,
+        &stop,
         &PredefinedMenuItem::separator(),
-        &MenuItem::with_id(QUIT, message!("app.stopAndQuit"), true, None),
+        &MenuItem::with_id(QUIT, message!("tray.quit"), true, None),
     ])?;
     let look = TrayLook::now();
     let icon = TrayIconBuilder::new()
@@ -105,7 +112,7 @@ pub fn show(requests: &Arc<Requests>) -> anyhow::Result<Tray> {
             on_click.handle(OPEN);
         }
     }));
-    Ok(Tray { icon, look })
+    Ok(Tray { icon, look, save, stop, recording: None })
 }
 
 pub fn window_icon() -> IconData {
@@ -127,11 +134,22 @@ impl TrayLook {
 pub struct Tray {
     icon: TrayIcon,
     look: TrayLook,
+    save: MenuItem,
+    stop: MenuItem,
+    recording: Option<Recording>,
 }
 
 impl Tray {
     pub fn set_tooltip(&self, text: &str) -> tray_icon::Result<()> {
         self.icon.set_tooltip(Some(text))
+    }
+
+    pub fn follow_recording(&mut self, recording: Option<Recording>) {
+        if recording != self.recording {
+            self.recording = recording;
+            self.save.set_enabled(recording.is_some_and(Recording::can_save));
+            self.stop.set_enabled(recording.is_some_and(Recording::is_active));
+        }
     }
 
     pub fn notifier(&self) -> impl Fn(&str) + Send + Sync + use<> {
@@ -227,14 +245,16 @@ mod tests {
     }
 
     #[test]
-    fn quitting_reaches_the_recorder_and_the_window() {
+    fn stopping_and_quitting_reach_the_recorder_and_the_window() {
         let requests = Requests::default();
         let (sender, changes) = crossbeam_channel::unbounded();
         requests.set_recorder(&Arc::new(BufferView::new(|| {})), &sender);
         requests.handle(OPEN);
         assert!(requests.take_open() && !requests.take_open());
         assert!(!requests.quit() && changes.is_empty());
-        requests.stop_and_quit();
+        requests.handle(STOP);
+        assert!(!requests.quit() && matches!(changes.try_recv(), Ok(Change::StopRecording)));
+        requests.ask_to_quit();
         assert!(requests.quit() && matches!(changes.try_recv(), Ok(Change::Stop)));
     }
 }
