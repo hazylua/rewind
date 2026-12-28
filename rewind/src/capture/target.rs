@@ -106,6 +106,41 @@ pub struct Choice {
 
 const SMALLEST: u32 = 200;
 
+fn is_large_enough(size: Size) -> bool {
+    size.width >= SMALLEST && size.height >= SMALLEST
+}
+
+pub type Shown = (usize, Size);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OpenProgram {
+    pub program: String,
+    pub title: String,
+    pub shown: Option<Shown>,
+}
+
+pub fn open_programs(among: &[Target]) -> Result<Vec<OpenProgram>, TargetError> {
+    let mut open: Vec<OpenProgram> = Vec::new();
+    for (title, window) in list_windows()? {
+        let Ok(program) = window.process_name() else { continue };
+        if !among.iter().any(|target| target.program.as_ref() == Some(&program)) {
+            continue;
+        }
+        let is_shown = is_showing(window) && !is_cloaked(window);
+        let size = is_shown.then(|| visible_size(window).ok()).flatten();
+        let shown = size
+            .filter(|size| is_large_enough(*size))
+            .map(|size| (window.as_raw_hwnd() as usize, size));
+        let found = OpenProgram { program, title, shown };
+        match open.iter_mut().find(|known| known.program == found.program) {
+            Some(known) if known.shown.is_none() => *known = found,
+            Some(_) => {}
+            None => open.push(found),
+        }
+    }
+    Ok(open)
+}
+
 pub fn choices() -> Result<Vec<Choice>, TargetError> {
     let mut choices: Vec<Choice> = list_windows()?
         .into_iter()
@@ -115,7 +150,7 @@ pub fn choices() -> Result<Vec<Choice>, TargetError> {
             let size = visible_size(window).ok()?;
             Some(Choice { target: Target::of(title, window), size })
         })
-        .filter(|choice| choice.size.width >= SMALLEST && choice.size.height >= SMALLEST)
+        .filter(|choice| is_large_enough(choice.size))
         .filter(|choice| !is_desktop(&choice.target))
         .collect();
     choices

@@ -37,7 +37,13 @@ impl Chooser {
         self.last.as_ref()
     }
 
-    pub fn show(&mut self, ui: &mut Ui) -> Option<Target> {
+    pub fn choices(&mut self, ui: &Ui) -> &[Choice] {
+        self.look();
+        ui.ctx().request_repaint_after(LOOK);
+        &self.choices
+    }
+
+    pub fn show(&mut self, ui: &mut Ui) -> Option<Choice> {
         self.look();
         ui.ctx().request_repaint_after(LOOK);
         if let Some(problem) = &self.problem
@@ -76,16 +82,13 @@ impl Chooser {
                         let meta = describe(choice);
                         let row = Row::new(&choice.target.title, &meta).first(index == 0);
                         if ui.push_id(id, |ui| ui.add(row).clicked()).inner {
-                            chosen = Some(choice.target.clone());
+                            chosen = Some(choice.clone());
                         }
                     }
                 });
             }
         };
         sheet(ui, |ui| ScrollArea::vertical().auto_shrink(false).show(ui, list));
-        if let Some(target) = &chosen {
-            self.remember(target);
-        }
         chosen
     }
 
@@ -100,7 +103,7 @@ impl Chooser {
         }
     }
 
-    fn remember(&mut self, target: &Target) {
+    pub fn remember(&mut self, target: &Target) {
         self.last = Some(target.clone());
         if let Err(error) = write(&self.file, target) {
             tracing::warn!(%error, "can't remember the program for the next start");
@@ -115,12 +118,12 @@ fn write(file: &Path, target: &Target) -> io::Result<()> {
     fs::write(file, to_text(target))
 }
 
-fn to_text(target: &Target) -> String {
+pub fn to_text(target: &Target) -> String {
     let title = target.title.replace(['\r', '\n'], " ");
     format!("{}\n{title}\n", target.program.as_deref().unwrap_or_default())
 }
 
-fn from_text(text: &str) -> Option<Target> {
+pub fn from_text(text: &str) -> Option<Target> {
     let mut lines = text.lines();
     let program = Some(lines.next()?.to_owned()).filter(|program| !program.is_empty());
     let title = lines.next().filter(|title| !title.is_empty())?.to_owned();

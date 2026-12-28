@@ -22,7 +22,18 @@ pub enum Recording {
     Paused,
     TargetLost,
     Stopped,
+    Ended,
     Failed,
+}
+
+impl Recording {
+    pub fn is_active(self) -> bool {
+        matches!(self, Self::Starting | Self::Running | Self::Paused | Self::TargetLost)
+    }
+
+    pub fn can_save(self) -> bool {
+        matches!(self, Self::Running | Self::Paused | Self::TargetLost | Self::Stopped)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -112,7 +123,7 @@ impl BufferView {
         source: Source,
         segments: Vec<Segment>,
     ) -> Self {
-        let status = Status { title, recording: Recording::Stopped, ..Status::default() };
+        let status = Status { title, recording: Recording::Ended, ..Status::default() };
         let segments = Arc::new(segments.into_iter().map(Arc::new).collect());
         let state = State { segments, status, source: Some(source), ..State::default() };
         Self { state: Mutex::new(state), changed: Box::new(changed), notify: OnceLock::new() }
@@ -123,7 +134,11 @@ impl BufferView {
     }
 
     pub fn is_growing(&self) -> bool {
-        !matches!(self.state().status.recording, Recording::Stopped | Recording::Failed)
+        self.state().status.recording.is_active()
+    }
+
+    pub fn takes_requests(&self) -> bool {
+        self.state().requests.is_some()
     }
 
     pub fn segments(&self) -> Segments {
@@ -167,7 +182,7 @@ impl BufferView {
     }
 
     pub fn hold(&self, range: Option<(Ticks, Ticks)>) -> bool {
-        !self.is_growing() || self.request(Message::Hold(range))
+        !self.takes_requests() || self.request(Message::Hold(range))
     }
 
     fn request(&self, message: Message) -> bool {
@@ -235,7 +250,7 @@ impl BufferView {
         self.change(|state| {
             state.requests = None;
             state.status.recording =
-                if error.is_some() { Recording::Failed } else { Recording::Stopped };
+                if error.is_some() { Recording::Failed } else { Recording::Ended };
             state.status.problems.extend(error);
         });
     }
