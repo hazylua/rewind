@@ -28,7 +28,6 @@ const INSET: f32 = 1.0;
 const GRIP: f32 = 10.0;
 const BETWEEN_THUMBNAILS: f32 = 3.0;
 const SEGMENT: Ticks = Ticks::from_seconds(2);
-const WHEEL: f32 = 2.0;
 const KEY_ZOOM: f64 = 1.5;
 const KEY_SCROLL: f64 = 0.8;
 const KEY_JUMP: Ticks = Ticks::from_seconds(1);
@@ -199,7 +198,7 @@ impl Timeline {
             if zoomed != 1.0 {
                 self.zoom(whole, f64::from(zoomed), scale.time(pointer.x));
             } else if scrolled != Vec2::ZERO {
-                self.view.pan(whole, scale.duration(-scrolled.x - scrolled.y * WHEEL));
+                self.view.pan(whole, scale.duration(-scrolled.x - scrolled.y));
             }
         }
         let is_pulled =
