@@ -27,11 +27,11 @@ Windows 10 or 11, 64-bit. Free for noncommercial use.
 
 ## Why I made it
 
-Steam's replay buffer is great and really convenient, but I always feel like little things are missing, like going back frame by frame, or clips just being normal files without having to export each one from Steam. And of course it's bound to Steam. Having to add a non-Steam game every time I want to record one is really kind of annoying.
+Steam's replay buffer is great and really convenient, but I always feel like little things are missing. You can nudge the video a bit, but it's not very accurate, and sometimes it jumps more than one frame. Clips aren't just normal files either, you have to export each one. And of course it's bound to Steam. Having to add a non-Steam game every time I want to record one is really kind of annoying.
 
 So I looked around for something with the same features: a buffer you can scroll, nudging forward and back, saving clips, easy to use. Most of what I found was either AI slop or, like Medal, wanted money for basic stuff like recording above 1080p and 60 fps, or getting rid of the watermark. OBS is kind of obnoxious to set up when you're not a streamer. Getting it to start with the PC, setting up the buffer and saving it just isn't fun. The AMD and NVIDIA ones only work with their own cards, and in my experience they're sometimes just bad.
 
-In my head, something so simple should have been made a long time ago. So I made it: intuitive, easy to use, easy to share from, and especially fast, without hogging your resources. It does one thing, does it really well, and doesn't get in your way. That's the whole point.
+In my head, something so simple should have been made a long time ago. So I made it: accurate, fast, intuitive and easy to use, without hogging your resources. It does one thing, does it really well, and doesn't get in your way. That's the whole point.
 
 I use it for two things:
 
