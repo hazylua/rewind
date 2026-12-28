@@ -130,7 +130,7 @@ try {
 
 New-Item -ItemType Directory "$data\update" | Out-Null
 Set-Content "$data\update\rewind-0.0.1-installer.exe" 'x'
-$ours = "$data\buffer\segment-00000001.ts", "$data\buffer\segment-00000001.index", "$data\buffer\buffer.txt", $settings
+$ours = "$data\buffer\segment-00000001.ts", "$data\buffer\segment-00000001.index", "$data\buffer\buffer.txt", "$data\auto-record.txt", "$data\last-upload.txt", "$data\youtube-token", $settings
 $clip = "$data\buffer\a clip.mp4"
 foreach ($file in $ours + $clip) { Set-Content -LiteralPath $file 'x' }
 Assert-That 'uninstalls' ((Invoke-Uninstall) -eq 0)
@@ -146,4 +146,5 @@ Assert-That 'starts with Windows only if asked' (-not (Get-StartCommand) -and -n
 Assert-That 'uninstalls with the data' ((Invoke-Uninstall '/DELETEDATA=yes') -eq 0)
 Assert-That 'deleted the settings' (-not (Test-Path (Split-Path $settings)))
 $left = @(Get-ChildItem $data -Recurse -File | ForEach-Object FullName)
+Write-Output "left: $($left -join ', ')"
 Assert-That 'deleted everything but the clip' ($left.Count -eq 1 -and $left[0] -eq $clip)
