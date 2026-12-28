@@ -9,7 +9,7 @@ pub fn notice(ui: &mut Ui, tone: Tone, message: &str) -> bool {
     let colors = theme::colors(ui);
     let (fill, icon, mark) = match tone {
         Tone::Neutral => (colors.surface_2, Icon::Info, colors.text_muted),
-        _ => (theme::mix(colors.bg, tone.mark(colors), 0.12), tone.icon(), tone.mark(colors)),
+        _ => (theme::mix(colors.surface, tone.mark(colors), 0.12), tone.icon(), tone.mark(colors)),
     };
     let border = if tone == Tone::Danger { colors.danger } else { fill };
     Frame::new()

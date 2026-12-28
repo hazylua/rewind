@@ -166,23 +166,23 @@ fn tray_icon(look: TrayLook) -> Result<Icon, tray_icon::BadIcon> {
 }
 
 fn tray_pixels(look: TrayLook) -> (u32, &'static [u8]) {
-    let drawings = if look.is_light { &INK } else { &CREAM };
+    let drawings = if look.is_light { &PLUM } else { &PALE };
     let fits = drawings.iter().find(|(size, _)| *size >= look.size);
     let &(size, pixels) = fits.unwrap_or(&drawings[drawings.len() - 1]);
     (size, pixels)
 }
 
-const CREAM: [(u32, &[u8]); 4] = [
-    (16, include_bytes!("../../assets/icon/tray-cream-16.rgba")),
-    (20, include_bytes!("../../assets/icon/tray-cream-20.rgba")),
-    (24, include_bytes!("../../assets/icon/tray-cream-24.rgba")),
-    (32, include_bytes!("../../assets/icon/tray-cream-32.rgba")),
+const PALE: [(u32, &[u8]); 4] = [
+    (16, include_bytes!("../../assets/icon/tray-pale-16.rgba")),
+    (20, include_bytes!("../../assets/icon/tray-pale-20.rgba")),
+    (24, include_bytes!("../../assets/icon/tray-pale-24.rgba")),
+    (32, include_bytes!("../../assets/icon/tray-pale-32.rgba")),
 ];
-const INK: [(u32, &[u8]); 4] = [
-    (16, include_bytes!("../../assets/icon/tray-ink-16.rgba")),
-    (20, include_bytes!("../../assets/icon/tray-ink-20.rgba")),
-    (24, include_bytes!("../../assets/icon/tray-ink-24.rgba")),
-    (32, include_bytes!("../../assets/icon/tray-ink-32.rgba")),
+const PLUM: [(u32, &[u8]); 4] = [
+    (16, include_bytes!("../../assets/icon/tray-plum-16.rgba")),
+    (20, include_bytes!("../../assets/icon/tray-plum-20.rgba")),
+    (24, include_bytes!("../../assets/icon/tray-plum-24.rgba")),
+    (32, include_bytes!("../../assets/icon/tray-plum-32.rgba")),
 ];
 const WINDOW_SIZE: u32 = 64;
 const WINDOW_ICON: &[u8] = include_bytes!("../../assets/icon/icon-64.rgba");
@@ -194,23 +194,21 @@ mod tests {
     #[test]
     fn every_icon_holds_one_rgba_pixel_per_point() {
         assert_eq!(WINDOW_ICON.len(), (WINDOW_SIZE * WINDOW_SIZE * 4) as usize);
-        for (size, pixels) in CREAM.iter().chain(&INK) {
+        for (size, pixels) in PALE.iter().chain(&PLUM) {
             assert_eq!(pixels.len(), (size * size * 4) as usize);
             assert!(pixels.chunks(4).any(|pixel| pixel[3] == 0));
         }
     }
 
     #[test]
-    fn the_border_has_a_solid_pixel_on_every_side() {
-        for (size, pixels) in CREAM.iter().chain(&INK) {
+    fn the_moon_fills_the_height() {
+        for (size, pixels) in PALE.iter().chain(&PLUM) {
             let last = size - 1;
-            let middle = size / 2;
             let opacity = |x: u32, y: u32| pixels[((y * size + x) * 4 + 3) as usize];
-            let is_solid = |edge: [u8; 2]| edge.iter().any(|&opacity| opacity > 230);
-            assert!(is_solid([0, 1].map(|x| opacity(x, middle))), "left at {size}");
-            assert!(is_solid([0, 1].map(|x| opacity(last - x, middle))), "right at {size}");
-            assert!(is_solid([0, 1].map(|y| opacity(middle, y))), "top at {size}");
-            assert!(is_solid([0, 1].map(|y| opacity(middle, last - y))), "bottom at {size}");
+            let is_solid =
+                |rows: [u32; 2]| rows.iter().any(|&y| (0..*size).any(|x| opacity(x, y) > 230));
+            assert!(is_solid([0, 1]), "top at {size}");
+            assert!(is_solid([last - 1, last]), "bottom at {size}");
         }
     }
 
@@ -218,12 +216,12 @@ mod tests {
     fn the_tray_takes_the_smallest_drawing_that_fills_it() {
         let dark = |size| tray_pixels(TrayLook { is_light: false, size });
         let light = |size| tray_pixels(TrayLook { is_light: true, size });
-        assert_eq!(dark(16), (16, CREAM[0].1));
+        assert_eq!(dark(16), (16, PALE[0].1));
         assert_eq!(dark(18).0, 20);
-        assert_eq!(dark(24), (24, CREAM[2].1));
+        assert_eq!(dark(24), (24, PALE[2].1));
         assert_eq!(dark(40).0, 32);
         assert_eq!(dark(0).0, 16);
-        assert_eq!(light(20), (20, INK[1].1));
+        assert_eq!(light(20), (20, PLUM[1].1));
     }
 
     #[test]
