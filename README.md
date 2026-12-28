@@ -21,10 +21,7 @@ or scroll back and look at any moment, frame by frame.
 
 Free. No ads, no account, no watermark.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/rewind-dark.webp">
-  <img src="docs/images/rewind-light.webp" width="920" alt="rewind's window: a kart race paused on one frame, a timeline of small pictures below it, and a marked part ready to export">
-</picture>
+<img src="docs/images/buffer.webp" width="920" alt="rewind's window: Path of Exile 2 paused on one frame, 27 seconds back, with a timeline of small pictures below it">
 
 </div>
 
@@ -40,7 +37,7 @@ Tick **Auto-record** and you can skip the first step: rewind starts whenever tha
 
 Pause, then step through the game one frame at a time with `.` and `,`. Mark a start and an end, and export that part as an MP4.
 
-<img src="docs/images/stepping.webp" width="920" alt="Stepping through the race one frame at a time, then marking a start and an end">
+<img src="docs/images/stepping.webp" width="920" alt="The buttons and keys for moving through the game: play, previous frame, next frame, live, mark start and mark end">
 
 rewind shows how many milliseconds passed between two frames, and how many frames it is from the start you marked. Handy when a combo drops and you want to know by how much.
 
@@ -48,10 +45,7 @@ rewind shows how many milliseconds passed between two frames, and how many frame
 
 Pick a clip, press the upload icon, and it goes to your channel with the title, visibility and playlist you choose.
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/images/clips-dark.webp">
-  <img src="docs/images/clips-light.webp" width="920" alt="rewind's list of clips, two of them with a YouTube icon, beside the clip that is open">
-</picture>
+<img src="docs/images/clips.webp" width="920" alt="Three Path of Exile 2 clips in rewind, two of them with a YouTube icon, beside the clip that is open">
 
 - Keep playing while it uploads. If your connection drops, the upload goes on where it stopped.
 - Clips that are already on your channel have a YouTube icon, which opens the video.
@@ -94,7 +88,7 @@ Anyone may use, change and share this for free for noncommercial purposes. Selli
 
 Companies can ask for a commercial license at [hazylua@proton.me](mailto:hazylua@proton.me).
 
-<sub>The pictures show [SuperTuxKart](https://supertuxkart.net) on Cocoa Temple, a track by Jean-Manuel Clémençon. The track is under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), and so are these pictures.</sub>
+<sub>The game in the pictures is Path of Exile 2, by Grinding Gear Games, which has nothing to do with rewind.</sub>
 
 [medal]: https://support.medal.tv/support/solutions/articles/48001218475-medal-premium-faq
 [medal-account]: https://support.medal.tv/support/solutions/articles/48001147502-what-is-medal-and-how-to-create-an-account
