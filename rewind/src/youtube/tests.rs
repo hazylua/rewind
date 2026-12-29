@@ -130,6 +130,16 @@ fn header<'a>(asked: &'a Asked, name: &str) -> &'a str {
 }
 
 #[test]
+fn the_agreement_names_every_document_it_links() {
+    let google = google(Vec::new());
+    let (youtube, _, _folder) = youtube("agreement", &google, "");
+    let agreement = youtube.agreement();
+    for document in youtube.documents() {
+        assert!(agreement.contains(document.name), "{} isn't in: {agreement}", document.name);
+    }
+}
+
+#[test]
 fn signs_in_once_and_sends_a_clip_in_parts() {
     let google = google(vec![
         ("200 OK", TOKENS),
