@@ -1,25 +1,25 @@
 use std::time::Duration;
 
 use egui::{
-    Color32, ColorImage, Id, Rect, Role, Sense, TextureHandle, TextureOptions, Ui, WidgetInfo,
-    pos2, vec2,
+    Color32, ColorImage, Id, Rect, Role, Sense, TextureHandle, TextureOptions, Ui, Vec2,
+    WidgetInfo, pos2, vec2,
 };
 
-use crate::drawing::{self, Contours};
+use crate::drawing;
 use crate::{theme, tokens};
 
 const HALF_BLINK: f64 = 0.55;
 const BELOW: f32 = 15.0;
 const LINES_PER_PIXEL: usize = 8;
 
-struct Shape {
-    x: f32,
-    contours: Contours,
-    color: Color32,
+pub(super) struct Shape<'a> {
+    pub x: f32,
+    pub contours: &'a [&'a [(f32, f32)]],
+    pub color: Color32,
 }
 
 struct Drawing {
-    shapes: Vec<Shape>,
+    shapes: Vec<Shape<'static>>,
     caret: f32,
     width: f32,
 }
@@ -32,9 +32,13 @@ struct Key {
 }
 
 pub fn wordmark(ui: &mut Ui, tool: &str) {
+    wordmark_at(ui, tool, tokens::SIZE_WORDMARK_TITLE);
+}
+
+pub(super) fn wordmark_at(ui: &mut Ui, tool: &str, size: f32) {
     let colors = theme::colors(ui);
     let drawing = compose(tool, colors);
-    let unit = tokens::SIZE_TYPE_TITLE / drawing::HEIGHT;
+    let unit = size / drawing::HEIGHT;
     let size = vec2(drawing.width, drawing::HEIGHT) * unit;
     let (rect, response) = ui.allocate_exact_size(size, Sense::hover());
     response.widget_info(|| WidgetInfo::labeled(Role::Label, true, format!("://{tool}")));
@@ -50,7 +54,8 @@ pub fn wordmark(ui: &mut Ui, tool: &str) {
     let texture = match cached {
         Some((drawn, texture)) if drawn == key => texture,
         _ => {
-            let image = rasterize(&drawing, pixels_per_unit);
+            let size = vec2(drawing.width, drawing::HEIGHT + BELOW);
+            let image = rasterize(&drawing.shapes, size, drawing::TOP, pixels_per_unit);
             let texture = ui.ctx().load_texture("self-wordmark", image, TextureOptions::NEAREST);
             ui.data_mut(|data| data.insert_temp(id, (key, texture.clone())));
             texture
@@ -72,7 +77,7 @@ pub fn wordmark(ui: &mut Ui, tool: &str) {
     }
 }
 
-fn snap(point: f32, pixels_per_point: f32) -> f32 {
+pub(super) fn snap(point: f32, pixels_per_point: f32) -> f32 {
     (point * pixels_per_point).round() / pixels_per_point
 }
 
@@ -117,33 +122,33 @@ fn write(shapes: &mut Vec<Shape>, mut x: f32, word: &str, color: Color32) -> f32
     x
 }
 
-fn rasterize(drawing: &Drawing, scale: f32) -> ColorImage {
-    let width = (drawing.width * scale).ceil() as usize;
-    let height = ((drawing::HEIGHT + BELOW) * scale).ceil() as usize;
+pub(super) fn rasterize(shapes: &[Shape], size: Vec2, top: f32, scale: f32) -> ColorImage {
+    let width = (size.x * scale).ceil() as usize;
+    let height = (size.y * scale).ceil() as usize;
     let mut image = ColorImage::filled([width, height], Color32::TRANSPARENT);
     let mut covered = vec![0.0; width];
-    for shape in &drawing.shapes {
+    for shape in shapes {
         for row in 0..height {
             covered.fill(0.0);
             for line in 0..LINES_PER_PIXEL {
                 let y = row as f32 + (line as f32 + 0.5) / LINES_PER_PIXEL as f32;
-                cover_line(&mut covered, shape, scale, y);
+                cover_line(&mut covered, shape, top, scale, y);
             }
             for (x, cover) in covered.iter().enumerate().filter(|(_, cover)| **cover > 0.0) {
                 let share = (cover / LINES_PER_PIXEL as f32).min(1.0);
-                image[(x, row)] = image[(x, row)] + shape.color.gamma_multiply(share);
+                image[(x, row)] = image[(x, row)].blend(shape.color.gamma_multiply(share));
             }
         }
     }
     image
 }
 
-fn cover_line(covered: &mut [f32], shape: &Shape, scale: f32, y: f32) {
+fn cover_line(covered: &mut [f32], shape: &Shape, top: f32, scale: f32, y: f32) {
     let mut crossings: Vec<(f32, i32)> = Vec::new();
     for contour in shape.contours {
         let ends = contour.iter().cycle().skip(1);
         for (&(from_x, from_y), &(to_x, to_y)) in contour.iter().zip(ends) {
-            let (from_y, to_y) = ((from_y - drawing::TOP) * scale, (to_y - drawing::TOP) * scale);
+            let (from_y, to_y) = ((from_y - top) * scale, (to_y - top) * scale);
             if (from_y <= y) != (to_y <= y) {
                 let along = (y - from_y) / (to_y - from_y);
                 let x = (shape.x + from_x + (to_x - from_x) * along) * scale;
@@ -189,7 +194,8 @@ mod tests {
         let colors = tokens::LIGHT;
         let o = drawing::GLYPHS.iter().find(|glyph| glyph.letter == 'o').unwrap();
         let shapes = vec![Shape { x: 0.0, contours: o.contours, color: colors.text }];
-        let image = rasterize(&Drawing { shapes, caret: 0.0, width: o.advance }, 1.0);
+        let size = vec2(o.advance, drawing::HEIGHT);
+        let image = rasterize(&shapes, size, drawing::TOP, 1.0);
         let middle = (-drawing::TOP) as usize - 25;
         assert_eq!(image[(o.advance as usize / 2, middle)], Color32::TRANSPARENT);
         assert_eq!(image[(8, middle)], colors.text);

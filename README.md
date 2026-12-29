@@ -8,7 +8,7 @@
 <h1>
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/wordmark-dark.svg">
-    <img src="docs/images/wordmark-light.svg" height="44" alt="rewind">
+    <img src="docs/images/wordmark-light.svg" height="48" alt="rewind">
   </picture>
 </h1>
 

@@ -13,6 +13,7 @@ mod segmented;
 mod select;
 mod shortcuts;
 mod sidebar;
+mod tool_icon;
 mod wordmark;
 mod work_area;
 

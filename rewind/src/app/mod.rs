@@ -54,6 +54,7 @@ use updates::{UpdateScreen, Work};
 use uploads::UploadScreen;
 
 const NAME: &str = "rewind";
+const ICON: &str = include_str!("../../assets/icon/rewind.svg");
 
 const LOOK: Duration = Duration::from_millis(500);
 
@@ -826,7 +827,7 @@ impl App {
                 opens_dialog |= uploads.show_in_sidebar(ui);
             }
         };
-        sidebar(ui, NAME, update::current_version(), &mut self.menu_open, places, |ui| {
+        sidebar(ui, (NAME, ICON), update::current_version(), &mut self.menu_open, places, |ui| {
             if let Some(updated) = updated {
                 dot(ui, Tone::Success, &updated);
             }

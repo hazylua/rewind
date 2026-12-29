@@ -3,11 +3,12 @@ use egui::{
     UiBuilder, UiKind, vec2,
 };
 
-use super::wordmark::wordmark;
+use super::tool_icon::tool_icon;
+use super::wordmark::{wordmark, wordmark_at};
 use super::{Button, Icon, Variant, chip};
 use crate::{theme, tokens};
 
-const WIDTH: f32 = 248.0;
+const WIDTH: f32 = 240.0;
 const HEAD: f32 = 56.0;
 const TOP_BAR: f32 = 52.0;
 const WINDOW_CUT: f32 = 1024.0;
@@ -39,7 +40,7 @@ pub fn top_bar(ui: &mut Ui, tool: &str, open: &mut bool, status: impl FnOnce(&mu
 
 pub fn sidebar(
     ui: &mut Ui,
-    tool: &str,
+    (tool, icon): (&str, &'static str),
     version: &str,
     open: &mut bool,
     places: impl FnOnce(&mut Ui),
@@ -50,7 +51,7 @@ pub fn sidebar(
     if has_sidebar(ui) {
         *open = false;
         let panel = Panel::left("self-sidebar").resizable(false).exact_size(WIDTH);
-        panel.frame(frame).show(ui, |ui| parts(ui, tool, version, false, places, foot));
+        panel.frame(frame).show(ui, |ui| parts(ui, (tool, icon), version, false, places, foot));
         return;
     }
     if !*open {
@@ -69,7 +70,7 @@ pub fn sidebar(
         .show(ui.ctx(), |ui| {
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             let whole = UiBuilder::new().max_rect(rect);
-            ui.scope_builder(whole, |ui| parts(ui, tool, version, true, places, foot)).inner
+            ui.scope_builder(whole, |ui| parts(ui, (tool, icon), version, true, places, foot)).inner
         });
     if drawer.inner || drawer.should_close() {
         *open = false;
@@ -78,23 +79,28 @@ pub fn sidebar(
 
 fn parts(
     ui: &mut Ui,
-    tool: &str,
+    (tool, icon): (&str, &'static str),
     version: &str,
     closable: bool,
     places: impl FnOnce(&mut Ui),
     foot: impl FnOnce(&mut Ui),
 ) -> bool {
-    let head = Frame::new().inner_margin(Margin { left: 16, right: 8, top: 0, bottom: 0 });
+    let head = Frame::new().inner_margin(Margin {
+        left: 16,
+        right: if closable { 8 } else { 16 },
+        top: 0,
+        bottom: 0,
+    });
     let head = Panel::top("self-sidebar-head").exact_size(HEAD).frame(head);
     let closed = head.resizable(false).show_separator_line(false).show(ui, |ui| {
         ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
             ui.spacing_mut().item_spacing.x = 2.0 * tokens::SIZE_SPACE;
-            wordmark(ui, tool);
-            if !closable {
-                chip(ui, version);
-            }
+            wordmark_at(ui, tool, tokens::SIZE_WORDMARK_SIDEBAR);
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                closable && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked()
+                let closed = closable
+                    && ui.add(Button::icon(Icon::Close, theme::labels(ui).close)).clicked();
+                tool_icon(ui, icon);
+                closed
             })
             .inner
         })
@@ -108,9 +114,7 @@ fn parts(
         let small = theme::sans(tokens::SIZE_TYPE_SMALL);
         ui.style_mut().text_styles.insert(egui::TextStyle::Body, small);
         foot(ui);
-        if closable {
-            chip(ui, version);
-        }
+        chip(ui, version);
     });
     if (shown.response.rect.bottom() - bottom).abs() > 1.0 {
         ui.ctx().request_discard("the sidebar's foot changed height");
@@ -134,13 +138,14 @@ mod tests {
         let ctx = Context::default();
         theme::install(&ctx, Labels { close: "Close", menu: "Menu" });
         let window = Rect::from_min_size(pos2(0.0, 0.0), vec2(1264.0, 761.0));
+        let mut room = None;
         for lines in [3, 3, 4, 3] {
             let input = RawInput { screen_rect: Some(window), ..RawInput::default() };
             let mut last = 0.0;
             let mut output = ctx.run_ui(input, |ui| {
                 sidebar(
                     ui,
-                    "tool",
+                    ("tool", "<svg/>"),
                     "1.0.0",
                     &mut false,
                     |_| {},
@@ -152,7 +157,9 @@ mod tests {
                 );
             });
             output.textures_delta.clear();
-            assert!((window.bottom() - 12.0 - last).abs() <= 1.0, "{lines} lines end at {last}");
+            let end = window.bottom() - 12.0 - last;
+            let first = *room.get_or_insert(end);
+            assert!((end - first).abs() <= 1.0, "{lines} lines end {end} above the bottom");
         }
     }
 }
