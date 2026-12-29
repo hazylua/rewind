@@ -4,7 +4,8 @@ use eframe::egui::{RichText, Ui};
 use rewind_core::release::Release;
 use self_egui::theme;
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, checkbox, dialog, fieldset, meter, notice,
+    Button, Head, Icon, NavItem, Tone, Variant, checkbox, dialog, dialog_section, fieldset, notice,
+    progress,
 };
 
 use crate::messages::message;
@@ -31,7 +32,6 @@ enum Choice {
     Update,
     Close,
     Cancel,
-    ReadNotes,
 }
 
 impl UpdateScreen {
@@ -112,9 +112,10 @@ impl UpdateScreen {
             self.is_open = false;
             return;
         };
-        let title = message!("update.to", version = release.version);
-        let content = |ui: &mut Ui| show_state(ui, &state, work);
-        let choice = dialog(ui, &title, content, |ui| choose(ui, &state, work));
+        let (icon, tone, title) = summary(&state, release);
+        let head = Head { icon, tone, title: &title, detail: "" };
+        let content = |ui: &mut Ui| show_state(ui, &state, release, work);
+        let choice = dialog(ui, &head, content, |ui| choose(ui, &state, work));
         match choice {
             None | Some(Some(Choice::Close)) => {
                 self.updates.cancel();
@@ -124,7 +125,6 @@ impl UpdateScreen {
             Some(Some(Choice::Update)) => {
                 self.updates.update(release.clone(), work.is_recording);
             }
-            Some(Some(Choice::ReadNotes)) => update::open_release_page(release),
             Some(None) => return,
         }
         ui.ctx().request_repaint();
@@ -141,34 +141,51 @@ fn offered(state: &State) -> Option<&Release> {
     }
 }
 
-fn show_state(ui: &mut Ui, state: &State, work: Work) {
+fn summary(state: &State, release: &Release) -> (Icon, Tone, String) {
+    let version = release.version;
     match state {
-        State::Downloading(_, done) => {
-            ui.horizontal(|ui| {
-                ui.label(message!("update.downloading"));
-                meter(ui, *done);
-            });
+        State::Downloading(..) | State::Installing(_) => {
+            (Icon::Download, Tone::Neutral, message!("update.updatingTo", version = version))
         }
-        State::Installing(_) => {
-            ui.label(message!("update.installing"));
+        State::NotUpdated(..) => {
+            (Icon::Failure, Tone::Danger, message!("update.notUpdatedTo", version = version))
         }
-        State::NotUpdated(_, error) => {
-            let text = message!("update.notUpdated", error = error);
-            ui.label(RichText::new(text).color(theme::colors(ui).danger));
-        }
-        _ if work.is_exporting => {
-            ui.label(message!("update.waitForExport"));
-        }
-        _ if work.is_uploading => {
-            ui.label(message!("update.waitForUpload"));
-        }
-        _ if work.is_recording => {
-            ui.label(message!("update.interruptsRecording"));
-        }
-        _ => {
-            ui.label(message!("update.restarts"));
-        }
+        _ => (Icon::Download, Tone::Neutral, message!("update.to", version = version)),
     }
+}
+
+fn show_state(ui: &mut Ui, state: &State, release: &Release, work: Work) {
+    dialog_section(ui, |ui| {
+        match state {
+            State::Downloading(_, done) => {
+                progress(ui, *done, message!("update.downloading"));
+            }
+            State::Installing(_) => {
+                ui.label(message!("update.installing"));
+            }
+            State::NotUpdated(_, error) => {
+                let text = message!("update.notUpdated", error = error);
+                ui.label(RichText::new(text).color(theme::colors(ui).danger));
+            }
+            _ if work.is_exporting => {
+                ui.label(message!("update.waitForExport"));
+            }
+            _ if work.is_uploading => {
+                ui.label(message!("update.waitForUpload"));
+            }
+            _ if work.is_recording => {
+                ui.label(message!("update.interruptsRecording"));
+            }
+            _ => {
+                ui.label(message!("update.restarts"));
+            }
+        }
+        if !matches!(state, State::Downloading(..) | State::Installing(_))
+            && ui.link(RichText::new(message!("update.notes")).underline()).clicked()
+        {
+            update::open_release_page(release);
+        }
+    });
 }
 
 fn choose(ui: &mut Ui, state: &State, work: Work) -> Option<Choice> {
@@ -179,7 +196,9 @@ fn choose(ui: &mut Ui, state: &State, work: Work) -> Option<Choice> {
         }
     };
     match state {
-        State::Installing(_) => {}
+        State::Installing(_) => {
+            offer(false, Variant::Secondary, message!("update.cancel"), Choice::Cancel);
+        }
         State::Downloading(..) => {
             offer(true, Variant::Secondary, message!("update.cancel"), Choice::Cancel);
         }
@@ -191,7 +210,6 @@ fn choose(ui: &mut Ui, state: &State, work: Work) -> Option<Choice> {
             let can_start = !work.is_exporting && !work.is_uploading;
             offer(can_start, Variant::Primary, label, Choice::Update);
             offer(true, Variant::Secondary, message!("update.cancel"), Choice::Close);
-            offer(true, Variant::Ghost, message!("update.notes"), Choice::ReadNotes);
         }
     }
     choice

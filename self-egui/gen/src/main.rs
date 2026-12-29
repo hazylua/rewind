@@ -36,6 +36,7 @@ const COLORS: &[&str] = &[
     "brand-scheme-end",
     "brand-tint",
     "shadow-pop",
+    "shadow-modal",
     "scrim",
 ];
 

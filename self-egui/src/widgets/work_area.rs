@@ -21,9 +21,13 @@ pub fn work_area(ui: &Ui, rect: Rect, message: &str) {
 }
 
 pub fn hatch(painter: &Painter, rect: Rect, color: Color32) {
+    hatch_every(GAP, painter, rect, color);
+}
+
+pub(super) fn hatch_every(gap: f32, painter: &Painter, rect: Rect, color: Color32) {
     let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
     let visible = painter.clip_rect();
-    let step = GAP * std::f32::consts::SQRT_2;
+    let step = gap * std::f32::consts::SQRT_2;
     let first = ((visible.left() + visible.top()) / step).floor() as i32;
     let last = ((visible.right() + visible.bottom()) / step).ceil() as i32;
     painter.extend((first..=last).map(|line| {
