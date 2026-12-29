@@ -12,7 +12,9 @@ use super::viewer::row;
 use crate::clips::Clip;
 use crate::ffi::shell;
 use crate::messages::message;
-use crate::upload::{Destination, Playlist, Playlists, Stage, State, Upload, Uploads, Visibility};
+use crate::upload::{
+    Destination, Document, Playlist, Playlists, Stage, State, Upload, Uploads, Visibility,
+};
 
 const TITLE_WIDTH: f32 = 470.0;
 
@@ -130,14 +132,20 @@ impl UploadScreen {
     }
 
     pub fn show_settings(&mut self, ui: &mut Ui) {
-        let (name, is_signed_in) = {
+        let (name, documents, is_signed_in) = {
             let destination = self.uploads.destination();
-            (destination.name(), destination.is_signed_in())
+            (destination.name(), destination.documents(), destination.is_signed_in())
         };
-        if !is_signed_in && self.problem.is_none() {
-            return;
-        }
         fieldset(ui, name, "", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                for document in &documents {
+                    show_link_to(ui, document.label, document.url);
+                }
+            });
+            if !is_signed_in && self.problem.is_none() {
+                return;
+            }
             row(ui, |ui| {
                 let sign_out = Button::new(Variant::Secondary, message!("upload.signOut"));
                 if ui.add_enabled(!self.uploads.is_working(), sign_out).clicked() {
@@ -182,6 +190,9 @@ impl UploadScreen {
                     if destination.has_playlists() && !is_signed_out {
                         let last = self.last.playlist.as_ref();
                         show_playlists(ui, &playlists, last, &mut upload.playlist);
+                    }
+                    if matches!(step, Step::SignIn) {
+                        show_agreement(ui, &destination.agreement(), &destination.documents());
                     }
                     if is_asking {
                         ui.label(message!("upload.waitingForSignIn"));
@@ -300,6 +311,29 @@ fn show_form(
         field(ui, message!("upload.visibility"), "", None, |ui| {
             segmented(ui, &mut upload.visibility, &options);
         });
+    }
+}
+
+fn show_agreement(ui: &mut Ui, text: &str, documents: &[Document]) {
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing.x = 0.0;
+        let mut rest = text;
+        while let Some((start, document)) = documents
+            .iter()
+            .filter_map(|document| Some((rest.find(document.name)?, document)))
+            .min_by_key(|(start, _)| *start)
+        {
+            ui.label(&rest[..start]);
+            show_link_to(ui, document.name, document.url);
+            rest = &rest[start + document.name.len()..];
+        }
+        ui.label(rest);
+    });
+}
+
+fn show_link_to(ui: &mut Ui, text: &str, url: &str) {
+    if ui.link(RichText::new(text).underline()).clicked() {
+        shell::open_page(url);
     }
 }
 

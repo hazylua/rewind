@@ -58,6 +58,13 @@ pub enum Error {
     Failed(Box<dyn std::error::Error + Send + Sync>),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Document {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub url: &'static str,
+}
+
 pub type GoOn<'a> = &'a dyn Fn(Stage) -> bool;
 
 pub trait Destination: Send + Sync {
@@ -65,6 +72,8 @@ pub trait Destination: Send + Sync {
     fn icon(&self) -> Icon;
     fn visibilities(&self) -> &'static [Visibility];
     fn title_problem(&self, title: &str) -> Option<String>;
+    fn agreement(&self) -> String;
+    fn documents(&self) -> Vec<Document>;
     fn is_signed_in(&self) -> bool;
     fn sign_out(&self) -> io::Result<()>;
     fn has_playlists(&self) -> bool;
@@ -382,6 +391,14 @@ mod tests {
 
         fn title_problem(&self, _title: &str) -> Option<String> {
             None
+        }
+
+        fn agreement(&self) -> String {
+            String::new()
+        }
+
+        fn documents(&self) -> Vec<Document> {
+            Vec::new()
         }
 
         fn is_signed_in(&self) -> bool {

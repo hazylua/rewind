@@ -14,11 +14,16 @@ use self_egui::widgets::Icon;
 use crate::ffi::http::{self, Answer};
 use crate::ffi::shell;
 use crate::messages::message;
-use crate::upload::{self, Destination, GoOn, Playlist, Posted, Upload, Uploaded, Visibility};
+use crate::upload::{
+    self, Destination, Document, GoOn, Playlist, Posted, Upload, Uploaded, Visibility,
+};
 use account::Account;
 
 const CLIENT_ID: Option<&str> = option_env!("REWIND_YOUTUBE_CLIENT_ID");
 const CLIENT_SECRET: Option<&str> = option_env!("REWIND_YOUTUBE_CLIENT_SECRET");
+const TERMS: &str = "https://hazylua.dev/rewind/terms/";
+const PRIVACY_POLICY: &str = "https://hazylua.dev/rewind/privacy/";
+const YOUTUBE_TERMS: &str = "https://www.youtube.com/t/terms";
 const TOKEN_FILE: &str = "youtube-token";
 
 pub struct Youtube {
@@ -80,6 +85,38 @@ impl Destination for Youtube {
             TitleProblem::TooLong { longest } => message!("youtube.titleTooLong", max = longest),
             TitleProblem::AngleBrackets => message!("youtube.titleAngleBrackets").to_owned(),
         })
+    }
+
+    fn agreement(&self) -> String {
+        let terms = message!("youtube.terms");
+        let policy = message!("youtube.privacyPolicy");
+        let youtube_terms = message!("youtube.youtubeTerms");
+        message!(
+            "youtube.agreement",
+            terms = terms,
+            privacyPolicy = policy,
+            youtubeTerms = youtube_terms,
+        )
+    }
+
+    fn documents(&self) -> Vec<Document> {
+        vec![
+            Document {
+                name: message!("youtube.terms"),
+                label: message!("youtube.termsLink"),
+                url: TERMS,
+            },
+            Document {
+                name: message!("youtube.privacyPolicy"),
+                label: message!("youtube.privacyPolicyLink"),
+                url: PRIVACY_POLICY,
+            },
+            Document {
+                name: message!("youtube.youtubeTerms"),
+                label: message!("youtube.youtubeTerms"),
+                url: YOUTUBE_TERMS,
+            },
+        ]
     }
 
     fn is_signed_in(&self) -> bool {
