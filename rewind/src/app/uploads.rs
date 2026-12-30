@@ -12,7 +12,8 @@ use super::clips::UploadPage;
 use super::duration_text;
 use super::viewer::row;
 use crate::clips::Clip;
-use crate::ffi::shell;
+use crate::ffi::window::Owner;
+use crate::ffi::{clipboard, shell};
 use crate::messages::message;
 use crate::upload::{
     Destination, Document, Playlist, Playlists, Stage, State, Upload, Uploads, Visibility,
@@ -223,12 +224,12 @@ impl UploadScreen {
         match choice {
             None => self.close(),
             Some(None) => return,
-            Some(Some(choice)) => self.act(ui, choice),
+            Some(Some(choice)) => self.act(choice),
         }
         ui.ctx().request_repaint();
     }
 
-    fn act(&mut self, ui: &Ui, choice: Choice) {
+    fn act(&mut self, choice: Choice) {
         match choice {
             Choice::Close => self.close(),
             Choice::SignIn => self.uploads.sign_in_for_playlists(),
@@ -256,8 +257,10 @@ impl UploadScreen {
                 self.close();
             }
             Choice::CopyLink => {
-                if let Some(url) = self.shown_url() {
-                    ui.ctx().copy_text(url);
+                let Some(url) = self.shown_url() else { return };
+                if let Err(error) = clipboard::copy_text(&url, Owner::foreground()) {
+                    tracing::error!(%error, "can't copy a link");
+                    return;
                 }
                 if let Some(Open::Form { is_copied, .. } | Open::Progress { is_copied }) =
                     &mut self.open

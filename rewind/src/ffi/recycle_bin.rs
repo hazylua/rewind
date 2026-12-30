@@ -1,49 +1,13 @@
 use std::path::Path;
 
-use windows::Win32::Foundation::HWND;
-use windows::Win32::System::Com::{
-    CLSCTX_ALL, COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoCreateInstance, CoInitializeEx,
-    CoUninitialize,
-};
+use windows::Win32::System::Com::{CLSCTX_ALL, CoCreateInstance};
 use windows::Win32::UI::Shell::{
     FOF_ALLOWUNDO, FOF_NOCONFIRMATION, FOF_SILENT, FOF_WANTNUKEWARNING, FOFX_RECYCLEONDELETE,
     FileOperation, IFileOperation, IShellItem, SHCreateItemFromParsingName,
 };
-use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 use windows::core::{HSTRING, Result};
 
-#[derive(Clone, Copy)]
-pub struct Owner(usize);
-
-impl Owner {
-    pub fn foreground() -> Self {
-        // SAFETY: asking for the window in the foreground has no preconditions.
-        Self(unsafe { GetForegroundWindow() }.0 as usize)
-    }
-
-    #[cfg(test)]
-    pub fn none() -> Self {
-        Self(0)
-    }
-}
-
-struct Apartment;
-
-impl Apartment {
-    fn enter() -> Result<Self> {
-        // SAFETY: the reserved pointer is left out, and `drop` undoes a call that
-        // succeeded, on the same thread, because `Apartment` never leaves this file.
-        unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.ok()?;
-        Ok(Self)
-    }
-}
-
-impl Drop for Apartment {
-    fn drop(&mut self) {
-        // SAFETY: it only exists after `CoInitializeEx` succeeded on this thread.
-        unsafe { CoUninitialize() };
-    }
-}
+use super::window::{Apartment, Owner};
 
 pub fn recycle(path: &Path, owner: Owner) -> Result<bool> {
     let _apartment = Apartment::enter()?;
@@ -53,7 +17,7 @@ pub fn recycle(path: &Path, owner: Owner) -> Result<bool> {
     // may be passed as the owner's window.
     unsafe {
         let operation: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
-        operation.SetOwnerWindow(HWND(owner.0 as *mut _))?;
+        operation.SetOwnerWindow(owner.window())?;
         operation.SetOperationFlags(
             FOF_ALLOWUNDO
                 | FOFX_RECYCLEONDELETE

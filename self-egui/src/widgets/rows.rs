@@ -102,7 +102,7 @@ impl<'a> Row<'a> {
         if self.selected {
             let tint = theme::mix(colors.surface, colors.accent, 0.08);
             painter.rect_filled(rect, 0.0, tint);
-        } else if is_under_pointer(ui, &response) {
+        } else if is_under_pointer(ui, &response) || response.context_menu_opened() {
             painter.rect_filled(rect, 0.0, colors.surface_2);
         }
         if !self.first {
