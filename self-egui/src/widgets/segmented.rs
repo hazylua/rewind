@@ -8,14 +8,34 @@ const INSET: f32 = 3.0;
 const PADDING: f32 = 12.0;
 
 pub fn segmented<T: PartialEq + Copy>(ui: &mut Ui, value: &mut T, options: &[(T, &str)]) -> bool {
+    show(ui, value, options, 0.0)
+}
+
+pub fn wide_segmented<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+) -> bool {
+    let width = ui.available_width();
+    show(ui, value, options, width)
+}
+
+fn show<T: PartialEq + Copy>(
+    ui: &mut Ui,
+    value: &mut T,
+    options: &[(T, &str)],
+    narrowest: f32,
+) -> bool {
     let colors = theme::colors(ui);
     let font = theme::medium(tokens::SIZE_TYPE_SMALL);
     let layout = |label: &str| {
         ui.painter().layout_no_wrap(label.to_owned(), font.clone(), Color32::PLACEHOLDER)
     };
     let labels: Vec<_> = options.iter().map(|(_, label)| layout(label)).collect();
-    let width = |label: f32| label + 2.0 * PADDING;
-    let whole = labels.iter().map(|label| width(label.size().x)).sum::<f32>() + 2.0 * INSET;
+    let hugged: f32 = labels.iter().map(|label| label.size().x + 2.0 * PADDING).sum();
+    let whole = (hugged + 2.0 * INSET).max(narrowest);
+    let extra = (whole - 2.0 * INSET - hugged) / labels.len().max(1) as f32;
+    let width = |label: f32| label + 2.0 * PADDING + extra;
 
     let (well, group) = ui.allocate_exact_size(vec2(whole, tokens::SIZE_CONTROL_H), Sense::hover());
     let hairline = Stroke::new(1.0, colors.border);

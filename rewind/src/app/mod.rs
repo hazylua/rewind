@@ -26,8 +26,8 @@ use eframe::wgpu;
 use rewind_core::settings::Settings;
 use self_egui::theme::{self, Labels};
 use self_egui::widgets::{
-    Button, NavItem, Tone, Variant, checkbox, dialog, dot, inset, main_area, meter, notice,
-    page_head, sheet, sidebar, top_bar, work_area,
+    Button, Head, Icon, NavItem, Tone, Variant, checkbox, dialog, dialog_section, dot, inset,
+    main_area, meter, notice, page_head, sheet, sidebar, top_bar, work_area,
 };
 
 use crate::audio::Heard;
@@ -700,11 +700,17 @@ impl App {
 
     fn ask_about_game_capture(&mut self, ui: &egui::Ui, status: &Status, segments: &Segments) {
         let Some(settings) = self.unaccepted.take() else { return };
+        let head = Head {
+            icon: Icon::Warning,
+            tone: Tone::Warning,
+            title: message!("gameCapture.use"),
+            detail: "",
+        };
         let decision = dialog(
             ui,
-            message!("gameCapture.use"),
+            &head,
             |ui| {
-                ui.label(message!("gameCapture.warning"));
+                dialog_section(ui, |ui| ui.label(message!("gameCapture.warning")));
             },
             |ui| {
                 let accept = Button::new(Variant::Primary, message!("gameCapture.use"));
@@ -739,12 +745,21 @@ impl App {
         if !settled {
             ui.ctx().request_repaint_after(BUTTONS_SETTLE);
         }
+        let (icon, tone) =
+            if can_start { (Icon::Delete, Tone::Danger) } else { (Icon::Warning, Tone::Warning) };
+        let is_named_below = chosen.is_some() || !can_start;
+        let head = Head {
+            icon,
+            tone,
+            title: message!("buffer.startNew"),
+            detail: if is_named_below { "" } else { &status.title },
+        };
         let decision = dialog(
             ui,
-            message!("buffer.startNew"),
+            &head,
             |ui| {
                 let length = duration_text(recorded_seconds(segments));
-                ui.label(if let Some(chosen) = &chosen {
+                let text = if let Some(chosen) = &chosen {
                     message!(
                         "buffer.recordingDeletes",
                         chosen = chosen,
@@ -757,7 +772,8 @@ impl App {
                     message!("settings.windowNotOpen").to_owned()
                 } else {
                     message!("settings.titledWindowNotOpen", title = status.title)
-                });
+                };
+                dialog_section(ui, |ui| ui.label(text));
             },
             |ui| {
                 let mut decision = None;
