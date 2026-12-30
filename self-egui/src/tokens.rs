@@ -23,6 +23,7 @@ pub struct Colors {
     pub brand_scheme_end: Color32,
     pub brand_tint: Color32,
     pub shadow_pop: Color32,
+    pub shadow_modal: Color32,
     pub scrim: Color32,
 }
 
@@ -48,6 +49,7 @@ pub const LIGHT: Colors = Colors {
     brand_scheme_end: Color32::from_rgb(161, 153, 213),
     brand_tint: Color32::from_rgb(179, 195, 212),
     shadow_pop: Color32::from_black_alpha(41),
+    shadow_modal: Color32::from_black_alpha(112),
     scrim: Color32::from_black_alpha(115),
 };
 
@@ -73,6 +75,7 @@ pub const DARK: Colors = Colors {
     brand_scheme_end: Color32::from_rgb(114, 108, 159),
     brand_tint: Color32::from_rgb(46, 61, 75),
     shadow_pop: Color32::from_black_alpha(153),
+    shadow_modal: Color32::from_rgb(44, 40, 47),
     scrim: Color32::from_black_alpha(115),
 };
 

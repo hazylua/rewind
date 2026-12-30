@@ -12,7 +12,7 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 
 - `tokens` has SELF's colors for light and dark, its sizes for both densities, and its durations.
 - `theme` loads the fonts, keeps the few words the widgets show themselves, and sets egui's own styles. egui follows the system's choice of light or dark.
-- `widgets` has the workbench frame (`sidebar`, which takes the app's name and its icon file, a 48 grid with two paths of absolute `M`, `L`, `C` and `Z` commands: the pebble and the drawing on it, `main_area`, `page_head`, and `top_bar` for narrow windows), the `wordmark` for a window without that frame, the sheet under a page's head (`sheet`, `inset` for what keeps off its edges, `sheet_foot`), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog`, `chip`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `text_input`, `segmented`, `select` and `checkbox`, and `context_menu` for a right click. More are added when an app needs them.
+- `widgets` has the workbench frame (`sidebar`, which takes the app's name and its icon file, a 48 grid with two paths of absolute `M`, `L`, `C` and `Z` commands: the pebble and the drawing on it, `main_area`, `page_head`, and `top_bar` for narrow windows), the `wordmark` for a window without that frame, the sheet under a page's head (`sheet`, `inset` for what keeps off its edges, `sheet_foot`), `Button`, `NavItem`, `rows` with `Row` (a Desk table's rows), `dialog` with its `Head` and a `dialog_section` for each function, `progress`, `facts` (a Description list), `chip`, `dot`, `meter`, `notice`, `Icon`, `work_area` and what forms need: `fieldset`, `field`, `field_beside`, `text_input`, `segmented`, `wide_segmented`, `select` and `checkbox`, and `context_menu` for a right click. More are added when an app needs them.
 
 ## Update to a new SELF version
 
@@ -31,6 +31,7 @@ This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files,
 - A sheet keeps SELF's insets for a narrow window, 16, at every width.
 - A sheet's content ends 16 above the window's edge, not 40, because it fills the window instead of scrolling.
 - A `fieldset` is a Section: it brings the sheet's inset and the hairline over it.
+- `meter` has only the size for a table cell, 64 wide.
 - A one-line notice is 48 high, with its text centered on the close button.
 - egui places text by its own baseline rules.
 

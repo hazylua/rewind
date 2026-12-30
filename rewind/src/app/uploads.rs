@@ -2,12 +2,14 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use eframe::egui::{RichText, Ui};
-use self_egui::theme;
 use self_egui::widgets::{
-    Button, Icon, NavItem, Variant, dialog, field, fieldset, meter, segmented, select, text_input,
+    Button, Head, Icon, NavItem, Tone, Variant, dialog, dialog_section, facts, field, field_beside,
+    fieldset, progress, select, text_input, wide_segmented,
 };
+use self_egui::{theme, tokens};
 
 use super::clips::UploadPage;
+use super::duration_text;
 use super::viewer::row;
 use crate::clips::Clip;
 use crate::ffi::window::Owner;
@@ -16,8 +18,6 @@ use crate::messages::message;
 use crate::upload::{
     Destination, Document, Playlist, Playlists, Stage, State, Upload, Uploads, Visibility,
 };
-
-const TITLE_WIDTH: f32 = 470.0;
 
 pub struct UploadScreen {
     uploads: Uploads,
@@ -35,7 +35,7 @@ struct Last {
 }
 
 enum Open {
-    Form { upload: Upload, is_copied: bool },
+    Form { upload: Upload, detail: String, is_copied: bool },
     Progress { is_copied: bool },
 }
 
@@ -103,6 +103,7 @@ impl UploadScreen {
                     visibility: self.last.visibility,
                     playlist: self.last.playlist.clone(),
                 },
+                detail: describe(clip),
                 is_copied: false,
             });
             self.uploads.load_playlists();
@@ -166,10 +167,9 @@ impl UploadScreen {
 
     pub fn show_dialog(&mut self, ui: &Ui) {
         let Some(open) = &mut self.open else { return };
-        let title = message!("upload.to", destination = self.uploads.destination().name());
+        let destination = self.uploads.destination();
         let choice = match open {
-            Open::Form { upload, is_copied } => {
-                let destination = self.uploads.destination();
+            Open::Form { upload, detail, is_copied } => {
                 let problem = destination.title_problem(&upload.title);
                 let is_valid = problem.is_none();
                 let playlists = self.uploads.playlists();
@@ -185,31 +185,28 @@ impl UploadScreen {
                 } else {
                     Step::Upload { is_valid }
                 };
-                let posted = self.uploads.find(upload.bytes);
-                let content = |ui: &mut Ui| {
-                    show_form(ui, destination, upload, problem.as_deref());
-                    if destination.has_playlists() && !is_signed_out {
-                        let last = self.last.playlist.as_ref();
-                        show_playlists(ui, &playlists, last, &mut upload.playlist);
-                    }
-                    if matches!(step, Step::SignIn) {
-                        show_agreement(ui, &destination.agreement(), &destination.documents());
-                    }
-                    if is_asking {
-                        ui.label(message!("upload.waitingForSignIn"));
-                    }
-                    if let Some(error) = self.uploads.look_problem() {
-                        let text = message!("upload.lookFailed", error = error);
-                        ui.label(RichText::new(text).color(theme::colors(ui).danger));
-                    }
-                };
-                match posted {
-                    Some(posted) => {
-                        let text = message!("upload.alreadyUploaded", title = posted.title);
-                        let content = |ui: &mut Ui| show_link(ui, &text, &posted.url);
-                        dialog(ui, &title, content, |ui| choose_when_done(ui, *is_copied))
-                    }
-                    None => dialog(ui, &title, content, |ui| choose_in_form(ui, step)),
+                if let Some(posted) = self.uploads.find(upload.bytes) {
+                    let title = message!("upload.alreadyOn", destination = destination.name());
+                    let head = Head {
+                        icon: Icon::Info,
+                        tone: Tone::Neutral,
+                        title: &title,
+                        detail: &posted.title,
+                    };
+                    let content = |ui: &mut Ui| dialog_section(ui, |ui| show_url(ui, &posted.url));
+                    dialog(ui, &head, content, |ui| choose_when_done(ui, *is_copied))
+                } else {
+                    let title = message!("upload.to", destination = destination.name());
+                    let head =
+                        Head { icon: Icon::Upload, tone: Tone::Neutral, title: &title, detail };
+                    let content = |ui: &mut Ui| {
+                        dialog_section(ui, |ui| show_title(ui, upload, problem.as_deref()));
+                        let playlists = (destination.has_playlists() && !is_signed_out)
+                            .then_some((&playlists, self.last.playlist.as_ref()));
+                        show_choices(ui, destination, upload, playlists);
+                        show_step(ui, destination, step, self.uploads.look_problem());
+                    };
+                    dialog(ui, &head, content, |ui| choose_in_form(ui, step))
                 }
             }
             Open::Progress { is_copied } => {
@@ -217,8 +214,11 @@ impl UploadScreen {
                     self.open = None;
                     return;
                 };
+                let (icon, tone, title) = summary(&state, destination.name());
+                let detail = if matches!(state, State::Failed(_)) { "" } else { &upload.title };
+                let head = Head { icon, tone, title: &title, detail };
                 let content = |ui: &mut Ui| show_state(ui, upload, &state);
-                dialog(ui, &title, content, |ui| choose_in_progress(ui, &state, *is_copied))
+                dialog(ui, &head, content, |ui| choose_in_progress(ui, &state, *is_copied))
             }
         };
         match choice {
@@ -294,27 +294,75 @@ impl UploadScreen {
     }
 }
 
-fn show_form(
+fn describe(clip: &Clip) -> String {
+    let megabytes = megabytes(clip.bytes as f64);
+    match clip.length {
+        Some(length) => {
+            let length = duration_text((length.as_millis_f64() / 1000.0).round() as u64);
+            message!("upload.clipDetail", length = length, megabytes = megabytes)
+        }
+        None => message!("upload.clipDetailUnreadable", megabytes = megabytes),
+    }
+}
+
+fn megabytes(bytes: f64) -> String {
+    format!("{:.0}", bytes / 1e6)
+}
+
+fn show_title(ui: &mut Ui, upload: &mut Upload, problem: Option<&str>) {
+    let width = ui.available_width();
+    field(ui, message!("upload.title"), "", problem, |ui| {
+        text_input(ui, message!("upload.title"), &mut upload.title, width, problem.is_some());
+    });
+}
+
+fn show_choices(
     ui: &mut Ui,
     destination: &dyn Destination,
     upload: &mut Upload,
-    problem: Option<&str>,
+    playlists: Option<(&Playlists, Option<&Playlist>)>,
 ) {
-    ui.spacing_mut().item_spacing.y = 12.0;
-    let width = TITLE_WIDTH.min(ui.available_width());
-    field(ui, message!("upload.title"), "", Some(problem.unwrap_or_default()), |ui| {
-        text_input(ui, message!("upload.title"), &mut upload.title, width, problem.is_some());
-    });
     let options: Vec<_> = destination
         .visibilities()
         .iter()
         .map(|&visibility| (visibility, visibility_name(visibility)))
         .collect();
-    if !options.is_empty() {
-        field(ui, message!("upload.visibility"), "", None, |ui| {
-            segmented(ui, &mut upload.visibility, &options);
-        });
+    if options.is_empty() && playlists.is_none() {
+        return;
     }
+    dialog_section(ui, |ui| {
+        if !options.is_empty() {
+            field_beside(ui, message!("upload.visibility"), |ui| {
+                wide_segmented(ui, &mut upload.visibility, &options);
+            });
+        }
+        if let Some((playlists, last)) = playlists {
+            show_playlists(ui, playlists, last, &mut upload.playlist);
+        }
+    });
+}
+
+fn show_step(ui: &mut Ui, destination: &dyn Destination, step: Step, problem: Option<&str>) {
+    let is_signing_in = matches!(step, Step::SignIn | Step::SigningIn);
+    if !is_signing_in && problem.is_none() {
+        return;
+    }
+    dialog_section(ui, |ui| {
+        match step {
+            Step::SignIn => show_agreement(ui, &destination.agreement(), &destination.documents()),
+            Step::SigningIn => {
+                ui.label(message!("upload.waitingForSignIn"));
+            }
+            Step::Looking | Step::Upload { .. } => {}
+        }
+        if let Some(error) = problem {
+            show_problem(ui, &message!("upload.lookFailed", error = error));
+        }
+    });
+}
+
+fn show_problem(ui: &mut Ui, text: &str) {
+    ui.label(RichText::new(text).color(theme::colors(ui).danger));
 }
 
 fn show_agreement(ui: &mut Ui, text: &str, documents: &[Document]) {
@@ -354,22 +402,21 @@ fn show_playlists(
         .as_ref()
         .and_then(|chosen| known.iter().position(|playlist| playlist.id == chosen.id));
     *chosen = position.map(|position| known[position].clone());
-    let problem = match playlists {
-        Playlists::Failed(error) => message!("upload.playlistsFailed", error = error),
-        _ => String::new(),
-    };
-    let width = TITLE_WIDTH.min(ui.available_width());
     let name = message!("upload.playlist");
-    field(ui, name, "", Some(&problem), |ui| {
+    field_beside(ui, name, |ui| {
         let mut names = vec![message!("upload.playlistNone")];
         names.extend(known.iter().map(|playlist| &*playlist.title));
         let index = position.map_or(0, |position| position + 1);
+        let width = ui.available_width();
         let pick = |ui: &mut Ui| select(ui, name, &names, index, width);
         let is_loaded = !matches!(playlists, Playlists::Loading);
         if let Some(picked) = ui.add_enabled_ui(is_loaded, pick).inner {
             *chosen = picked.checked_sub(1).map(|at| known[at].clone());
         }
     });
+    if let Playlists::Failed(error) = playlists {
+        show_problem(ui, &message!("upload.playlistsFailed", error = error));
+    }
 }
 
 fn choose_in_form(ui: &mut Ui, step: Step) -> Option<Choice> {
@@ -386,29 +433,60 @@ fn choose_in_form(ui: &mut Ui, step: Step) -> Option<Choice> {
     ui.add(cancel).clicked().then_some(Choice::Close)
 }
 
-fn show_state(ui: &mut Ui, upload: &Upload, state: &State) {
-    let title = &upload.title;
+fn summary(state: &State, destination: &str) -> (Icon, Tone, String) {
     match state {
         State::Working(Stage::SigningIn) => {
-            ui.label(message!("upload.waitingForSignIn"));
+            (Icon::Upload, Tone::Neutral, message!("upload.signInTo", destination = destination))
         }
-        State::Working(Stage::Sending(done)) => {
-            ui.label(message!("upload.sending", title = title));
-            meter(ui, *done);
+        State::Working(Stage::Sending(_)) => {
+            (Icon::Upload, Tone::Neutral, message!("upload.sendingTo", destination = destination))
         }
-        State::Done(uploaded) => {
-            show_link(ui, &message!("upload.uploaded", title = title), &uploaded.url);
-            if let (Some(error), Some(playlist)) = (&uploaded.playlist_error, &upload.playlist) {
-                let text =
-                    message!("upload.notInPlaylist", playlist = playlist.title, error = error);
-                ui.label(RichText::new(text).color(theme::colors(ui).danger));
-            }
+        State::Done(_) => {
+            (Icon::Check, Tone::Success, message!("upload.uploadedTo", destination = destination))
         }
-        State::Failed(error) => {
-            let text = message!("upload.notUploaded", title = title, error = error);
-            ui.label(RichText::new(text).color(theme::colors(ui).danger));
+        State::Failed(_) => {
+            (Icon::Failure, Tone::Danger, message!("upload.failedTo", destination = destination))
         }
     }
+}
+
+fn show_state(ui: &mut Ui, upload: &Upload, state: &State) {
+    match state {
+        State::Working(Stage::SigningIn) => {
+            dialog_section(ui, |ui| ui.label(message!("upload.waitingForSignIn")));
+        }
+        State::Working(Stage::Sending(done)) => {
+            let total = upload.bytes as f64;
+            let sent = message!(
+                "upload.sent",
+                sent = megabytes(total * f64::from(*done)),
+                total = megabytes(total)
+            );
+            dialog_section(ui, |ui| progress(ui, *done, &sent));
+            show_facts(ui, upload, upload.playlist.as_ref());
+        }
+        State::Done(uploaded) => {
+            dialog_section(ui, |ui| show_url(ui, &uploaded.url));
+            let Some((error, playlist)) =
+                uploaded.playlist_error.as_ref().zip(upload.playlist.as_ref())
+            else {
+                return show_facts(ui, upload, upload.playlist.as_ref());
+            };
+            show_facts(ui, upload, None);
+            let text = message!("upload.notInPlaylist", playlist = playlist.title, error = error);
+            dialog_section(ui, |ui| show_problem(ui, &text));
+        }
+        State::Failed(error) => {
+            let text = message!("upload.notUploaded", title = upload.title, error = error);
+            dialog_section(ui, |ui| show_problem(ui, &text));
+        }
+    }
+}
+
+fn show_facts(ui: &mut Ui, upload: &Upload, playlist: Option<&Playlist>) {
+    let mut rows = vec![(message!("upload.visibility"), visibility_name(upload.visibility))];
+    rows.extend(playlist.map(|playlist| (message!("upload.playlist"), &*playlist.title)));
+    dialog_section(ui, |ui| facts(ui, &rows));
 }
 
 fn choose_in_progress(ui: &mut Ui, state: &State, is_copied: bool) -> Option<Choice> {
@@ -431,9 +509,8 @@ fn choose_in_progress(ui: &mut Ui, state: &State, is_copied: bool) -> Option<Cho
     choice
 }
 
-fn show_link(ui: &mut Ui, text: &str, url: &str) {
-    ui.label(text);
-    ui.label(RichText::new(url).color(theme::colors(ui).text_muted));
+fn show_url(ui: &mut Ui, url: &str) {
+    ui.label(RichText::new(url).font(theme::mono(tokens::SIZE_TYPE_SMALL)));
 }
 
 fn choose_when_done(ui: &mut Ui, is_copied: bool) -> Option<Choice> {

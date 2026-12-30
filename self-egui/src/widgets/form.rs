@@ -1,12 +1,15 @@
 use egui::{
     Color32, CursorIcon, Frame, Margin, Rect, Response, RichText, Role, Sense, Stroke, StrokeKind,
-    TextEdit, Ui, WidgetInfo, pos2, vec2,
+    TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
 use crate::{theme, tokens};
 
 const BOX: f32 = 16.0;
 const FIELDSET: f32 = 560.0;
+const PHONE: f32 = 512.0;
+const LABEL: f32 = 96.0;
+const LABEL_GAP: f32 = 12.0;
 
 pub fn fieldset(ui: &mut Ui, legend: &str, description: &str, fields: impl FnOnce(&mut Ui)) {
     let is_first = ui.min_rect().height() == 0.0;
@@ -51,6 +54,20 @@ pub fn field<R>(
         result
     })
     .inner
+}
+
+pub fn field_beside<R>(ui: &mut Ui, label: &str, control: impl FnOnce(&mut Ui) -> R) -> R {
+    if ui.ctx().content_rect().width() < PHONE {
+        return field(ui, label, "", None, control);
+    }
+    let size = vec2(ui.available_width(), tokens::SIZE_CONTROL_H);
+    let (row, _) = ui.allocate_exact_size(size, Sense::hover());
+    let font = theme::medium(tokens::SIZE_TYPE_SMALL);
+    let label = ui.painter().layout(label.to_owned(), font, theme::colors(ui).text, LABEL);
+    let label_at = pos2(row.left(), row.center().y - label.size().y / 2.0);
+    ui.painter().galley(label_at, label, Color32::PLACEHOLDER);
+    let place = row.with_min_x(row.left() + LABEL + LABEL_GAP);
+    ui.scope_builder(UiBuilder::new().max_rect(place), control).inner
 }
 
 fn small(text: &str, color: Color32) -> RichText {
