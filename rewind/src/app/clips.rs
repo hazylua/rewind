@@ -1,4 +1,4 @@
-use std::fmt::Debug;
+use std::fmt::{Debug, Display};
 use std::hash::Hash;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -16,15 +16,16 @@ use rewind_core::time::Ticks;
 use rewind_core::timeline::recorded;
 use self_egui::theme;
 use self_egui::widgets::{
-    Icon, Row, RowResponse, Tone, has_sidebar, inset, notice, rows, sheet, work_area,
+    Icon, Row, RowResponse, Tone, context_menu, has_sidebar, inset, notice, rows, sheet, work_area,
 };
 
 use super::shortcuts;
 use super::timeline::Timeline;
 use super::viewer::{Showing, Viewer};
 use crate::buffer::{BufferView, Source};
-use crate::clips::{self, Clip, ClipList, Deleted, OpenError, Owner};
-use crate::ffi::shell;
+use crate::clips::{self, Clip, ClipList, Deleted, OpenError};
+use crate::ffi::window::Owner;
+use crate::ffi::{clipboard, open_file, shell};
 use crate::messages::message;
 use crate::review::{Command, Review};
 
@@ -39,6 +40,7 @@ pub struct Clips {
     opening: Option<Opening>,
     open: Option<OpenClip>,
     deleting: Vec<Deleting>,
+    handing_over: Vec<Receiver<String>>,
     problem: Option<String>,
     visible: bool,
 }
@@ -52,6 +54,15 @@ enum Asked {
     Open(Clip),
     Delete(Clip),
     OpenPage(String),
+    HandOver(Clip, HandOver),
+}
+
+#[derive(Clone, Copy)]
+enum HandOver {
+    OpenInDefaultApp,
+    OpenWith,
+    CopyVideo,
+    CopyPath,
 }
 
 pub struct UploadPage {
@@ -82,6 +93,7 @@ impl Clips {
             opening: None,
             open: None,
             deleting: Vec::new(),
+            handing_over: Vec::new(),
             problem: None,
             visible: false,
         })
@@ -118,6 +130,7 @@ impl Clips {
 
     pub fn show(&mut self, ui: &mut Ui, find_page: &dyn Fn(&Clip) -> Option<UploadPage>) {
         self.finish_deleting();
+        self.finish_handing_over();
         let clips = self.list.clips();
         if self
             .open
@@ -184,6 +197,7 @@ impl Clips {
             Some(Asked::Open(clip)) => self.start_opening(ui.ctx(), clip),
             Some(Asked::Delete(clip)) => self.start_deleting(ui.ctx(), clip),
             Some(Asked::OpenPage(url)) => shell::open_page(&url),
+            Some(Asked::HandOver(clip, how)) => self.hand_over(ui.ctx(), clip, how),
             None => {}
         }
     }
@@ -213,6 +227,10 @@ impl Clips {
             let RowResponse { row, button, lasting } = ui.push_id(&clip.path, show).inner;
             if row.clicked() && !is_open {
                 asked = Some(Asked::Open(clip.clone()));
+            }
+            let names = HandOver::ALL.map(HandOver::name);
+            if let Some(picked) = context_menu(ui, &row, &names) {
+                asked = Some(Asked::HandOver(clip.clone(), HandOver::ALL[picked]));
             }
             let button = button.on_hover_text(delete);
             let is_repeated = button.double_clicked() || button.triple_clicked();
@@ -273,6 +291,40 @@ impl Clips {
         });
     }
 
+    fn hand_over(&mut self, ctx: &Context, clip: Clip, how: HandOver) {
+        self.problem = None;
+        let act = match how {
+            HandOver::OpenInDefaultApp => open_file::open_in_default_app,
+            HandOver::OpenWith => open_file::choose_app,
+            HandOver::CopyVideo => clipboard::copy_file,
+            HandOver::CopyPath => clipboard::copy_path,
+        };
+        let (sender, problem) = bounded(1);
+        let (Clip { path, name, .. }, ctx, owner) =
+            (clip.clone(), ctx.clone(), Owner::foreground());
+        let run = move || {
+            if let Err(error) = act(&path, owner) {
+                tracing::error!(path = %path.display(), %error, "can't hand over a clip");
+                let _delivered = sender.send(how.problem(&name, &error));
+                ctx.request_repaint();
+            }
+        };
+        match thread::Builder::new().name("hand over clip".to_owned()).spawn(run) {
+            Ok(_) => self.handing_over.push(problem),
+            Err(error) => self.problem = Some(how.problem(&clip.name, &error)),
+        }
+    }
+
+    fn finish_handing_over(&mut self) {
+        self.handing_over.retain(|problem| match problem.try_recv() {
+            Ok(problem) => {
+                self.problem = Some(problem);
+                false
+            }
+            Err(error) => error == TryRecvError::Empty,
+        });
+    }
+
     fn is_current(&self, path: &Path) -> bool {
         match (&self.opening, &self.open) {
             (Some(opening), _) => opening.clip.path == path,
@@ -313,6 +365,30 @@ impl Clips {
                 self.open = None;
                 self.problem = Some(message!("clips.cantOpen", name = clip.name, error = error));
             }
+        }
+    }
+}
+
+impl HandOver {
+    const ALL: [Self; 4] =
+        [Self::OpenInDefaultApp, Self::OpenWith, Self::CopyVideo, Self::CopyPath];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::OpenInDefaultApp => message!("clips.openInDefaultApp"),
+            Self::OpenWith => message!("clips.openWith"),
+            Self::CopyVideo => message!("clips.copyVideo"),
+            Self::CopyPath => message!("clips.copyPath"),
+        }
+    }
+
+    fn problem(self, name: &str, error: &dyn Display) -> String {
+        match self {
+            Self::OpenInDefaultApp | Self::OpenWith => {
+                message!("clips.cantOpen", name = name, error = error)
+            }
+            Self::CopyVideo => message!("clips.notCopied", name = name, error = error),
+            Self::CopyPath => message!("clips.pathNotCopied", name = name, error = error),
         }
     }
 }

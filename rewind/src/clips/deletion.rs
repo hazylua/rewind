@@ -10,8 +10,7 @@ use windows::Win32::Storage::FileSystem::{
 };
 
 use crate::ffi::recycle_bin::recycle;
-
-pub use crate::ffi::recycle_bin::Owner;
+use crate::ffi::window::Owner;
 
 const LONGEST_WAIT: Duration = Duration::from_secs(3);
 const RETRY: Duration = Duration::from_millis(20);

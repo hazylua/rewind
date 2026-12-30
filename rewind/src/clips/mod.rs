@@ -15,7 +15,7 @@ use rewind_core::time::Ticks;
 use crate::buffer::TITLE_TAG;
 use crate::encode::TIME_BASE;
 
-pub use deletion::{Deleted, Owner, delete};
+pub use deletion::{Deleted, delete};
 pub use file::{OpenError, open};
 
 const LOOK_AGAIN: Duration = Duration::from_secs(1);
