@@ -5,7 +5,7 @@ use egui::{
 
 use super::tool_icon::tool_icon;
 use super::wordmark::{wordmark, wordmark_at};
-use super::{Button, Icon, Variant, chip};
+use super::{Button, Icon, Variant, chip, hand_drawn};
 use crate::{theme, tokens};
 
 const WIDTH: f32 = 240.0;
@@ -47,11 +47,13 @@ pub fn sidebar(
     foot: impl FnOnce(&mut Ui),
 ) {
     let colors = theme::colors(ui);
-    let frame = Frame::new().fill(colors.room);
+    let frame = Frame::new().fill(colors.glass);
     if has_sidebar(ui) {
         *open = false;
         let panel = Panel::left("self-sidebar").resizable(false).exact_size(WIDTH);
-        panel.frame(frame).show(ui, |ui| parts(ui, (tool, icon), version, false, places, foot));
+        let panel = panel.show_separator_line(false).frame(frame);
+        let shown = panel.show(ui, |ui| parts(ui, (tool, icon), version, false, places, foot));
+        hand_drawn::sidebar_edge(ui, shown.response.rect);
         return;
     }
     if !*open {
@@ -106,6 +108,7 @@ fn parts(
         })
         .inner
     });
+    hand_drawn::divider(ui, closed.response.rect);
     let frame = Frame::new().inner_margin(Margin::same(12));
     let bottom = ui.max_rect().bottom();
     let shown = Panel::bottom("self-sidebar-foot").resizable(false).frame(frame).show(ui, |ui| {
@@ -119,7 +122,8 @@ fn parts(
     if (shown.response.rect.bottom() - bottom).abs() > 1.0 {
         ui.ctx().request_discard("the sidebar's foot changed height");
     }
-    Frame::new().inner_margin(Margin::symmetric(8, 4)).show(ui, |ui| {
+    let around = Margin { left: 8, right: 8, top: 12, bottom: 4 };
+    Frame::new().inner_margin(around).show(ui, |ui| {
         ui.spacing_mut().item_spacing.y = tokens::SIZE_SPACE / 2.0;
         places(ui);
     });

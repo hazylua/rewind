@@ -1,8 +1,9 @@
 use egui::{
-    CursorIcon, Frame, Margin, Popup, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui,
-    WidgetInfo, pos2, vec2,
+    CursorIcon, Frame, Margin, Popup, Rect, Response, Role, Sense, Stroke, Ui, WidgetInfo, pos2,
+    vec2,
 };
 
+use super::focus_box;
 use super::nav_item::one_line;
 use crate::{theme, tokens};
 
@@ -34,7 +35,7 @@ pub fn context_menu(ui: &Ui, of: &Response, items: &[&str]) -> Option<usize> {
 pub(super) fn layer(ui: &Ui) -> Frame {
     let colors = theme::colors(ui);
     Frame::new()
-        .fill(colors.room)
+        .fill(colors.glass)
         .stroke(Stroke::new(1.0, colors.border_strong))
         .corner_radius(tokens::COMPACT.size_radius_card)
         .shadow(ui.visuals().popup_shadow)
@@ -59,10 +60,7 @@ pub(super) fn item(ui: &mut Ui, name: &str, is_chosen: Option<bool>) -> Response
     if response.hovered() || response.has_focus() {
         painter.rect_filled(rect, radius, colors.surface_2);
     }
-    if response.has_focus() {
-        let ring = Stroke::new(2.0, colors.accent);
-        painter.rect_stroke(rect, radius, ring, StrokeKind::Inside);
-    }
+    focus_box(ui, &response, rect, 0.0);
     let top = rect.center().y - text.size().y / 2.0;
     painter.galley(pos2(rect.left() + ITEM_PADDING, top), text, colors.text);
     if is_chosen == Some(true) {

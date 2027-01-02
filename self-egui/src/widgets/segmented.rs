@@ -2,6 +2,7 @@ use egui::{
     Color32, CursorIcon, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, WidgetInfo, vec2,
 };
 
+use super::focus_box;
 use crate::{theme, tokens};
 
 const INSET: f32 = 3.0;
@@ -62,10 +63,7 @@ fn show<T: PartialEq + Copy>(
         if chosen {
             painter.rect(rect, radius, colors.surface, hairline, StrokeKind::Inside);
         }
-        if response.has_focus() {
-            let ring = Stroke::new(2.0, colors.accent);
-            painter.rect_stroke(rect, radius, ring, StrokeKind::Outside);
-        }
+        focus_box(ui, &response, rect, 2.0);
         let is_plain = chosen || response.hovered();
         let color = if is_plain { colors.text } else { colors.text_muted };
         painter.galley(rect.center() - label.size() / 2.0, label, color);

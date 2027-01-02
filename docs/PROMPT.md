@@ -258,7 +258,7 @@ the Rust side can have its own character.
   workbench frame (sidebar: Buffer, Clips, Settings), preferences pattern for
   settings, confirmation pattern for the restart prompt, list-detail for clips.
 - Dotted edges, hatches and glow are custom-painted. Known gaps, accepted: no
-  backdrop blur (the Room uses SELF's opaque `color-room` fill), egui's own text
+  backdrop blur (Glass uses SELF's opaque `color-glass` fill), egui's own text
   baseline placement, no OpenType tabular figures (use Lilex for figures that
   must line up).
 - SELF has no scrubber. The timeline, playhead, handles and preview are drawn

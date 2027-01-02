@@ -3,6 +3,7 @@ use egui::{
     TextEdit, Ui, UiBuilder, WidgetInfo, pos2, vec2,
 };
 
+use super::focus_box;
 use crate::{theme, tokens};
 
 const BOX: f32 = 16.0;
@@ -142,10 +143,7 @@ pub fn checkbox(ui: &mut Ui, checked: &mut bool, label: &str) -> Response {
         let mark = Rect::from_center_size(square.center(), vec2(6.0, 6.0));
         painter.rect_filled(mark, 1.0, colors.accent_contrast);
     }
-    if response.has_focus() {
-        let ring = Stroke::new(2.0, colors.accent);
-        painter.rect_stroke(square.expand(2.0), radius, ring, StrokeKind::Outside);
-    }
+    focus_box(ui, &response, square, 2.0);
     painter.galley(
         pos2(square.right() + 8.0, rect.center().y - text.size().y / 2.0),
         text,

@@ -1,9 +1,10 @@
 use egui::text::LayoutJob;
 use egui::{
-    Color32, CornerRadius, CursorIcon, Rect, Response, Role, Sense, Stroke, StrokeKind, Ui, Widget,
-    WidgetInfo, pos2, vec2,
+    Color32, CornerRadius, CursorIcon, Rect, Response, Role, Sense, Ui, Widget, WidgetInfo, pos2,
+    vec2,
 };
 
+use super::focus_box;
 use crate::{theme, tokens};
 
 const PADDING: f32 = 8.0;
@@ -58,10 +59,7 @@ impl Widget for NavItem<'_> {
             let end = pos2(rect.left() + tokens::SIZE_RAIL, rect.bottom());
             painter.rect_filled(Rect::from_min_max(rect.min, end), 0.0, colors.brand);
         }
-        if response.has_focus() {
-            let ring = Stroke::new(2.0, colors.accent);
-            painter.rect_stroke(rect, corners, ring, StrokeKind::Inside);
-        }
+        focus_box(ui, &response, rect, 2.0);
 
         let mut right = rect.right() - PADDING;
         if let Some(count) = self.count {

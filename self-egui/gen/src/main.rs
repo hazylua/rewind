@@ -5,6 +5,7 @@ use std::{env, fs};
 
 use serde_json::{Map, Value};
 
+mod hand_drawn;
 mod wordmark;
 
 type Tokens = Map<String, Value>;
@@ -18,7 +19,7 @@ const COLORS: &[&str] = &[
     "bg",
     "surface",
     "surface-2",
-    "room",
+    "glass",
     "border",
     "border-strong",
     "text",
@@ -37,6 +38,7 @@ const COLORS: &[&str] = &[
     "brand-tint",
     "shadow-pop",
     "shadow-modal",
+    "shadow-edge",
     "scrim",
 ];
 
@@ -83,6 +85,10 @@ fn main() -> Result<()> {
     fs::write(
         target.join("src/drawing.rs"),
         wordmark::generate(&read(&source.join("brand/wordmark.json"))?)?,
+    )?;
+    fs::write(
+        target.join("src/hand_drawn.rs"),
+        hand_drawn::generate(&read(&source.join("drawings/room.json"))?)?,
     )?;
     fs::copy(source.join("brand/LICENSE"), target.join("wordmark-LICENSE.txt"))?;
     fs::write(target.join("DESIGN_SYSTEM_VERSION"), format!("{}\n", version.trim()))?;

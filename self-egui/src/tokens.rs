@@ -5,7 +5,7 @@ pub struct Colors {
     pub bg: Color32,
     pub surface: Color32,
     pub surface_2: Color32,
-    pub room: Color32,
+    pub glass: Color32,
     pub border: Color32,
     pub border_strong: Color32,
     pub text: Color32,
@@ -24,6 +24,7 @@ pub struct Colors {
     pub brand_tint: Color32,
     pub shadow_pop: Color32,
     pub shadow_modal: Color32,
+    pub shadow_edge: Color32,
     pub scrim: Color32,
 }
 
@@ -31,7 +32,7 @@ pub const LIGHT: Colors = Colors {
     bg: Color32::from_rgb(206, 216, 229),
     surface: Color32::from_rgb(255, 255, 255),
     surface_2: Color32::from_rgb(235, 238, 244),
-    room: Color32::from_rgb(206, 216, 229),
+    glass: Color32::from_rgb(206, 216, 229),
     border: Color32::from_rgb(199, 204, 213),
     border_strong: Color32::from_rgb(130, 108, 122),
     text: Color32::from_rgb(47, 27, 43),
@@ -50,6 +51,7 @@ pub const LIGHT: Colors = Colors {
     brand_tint: Color32::from_rgb(179, 195, 212),
     shadow_pop: Color32::from_black_alpha(41),
     shadow_modal: Color32::from_black_alpha(112),
+    shadow_edge: Color32::from_black_alpha(18),
     scrim: Color32::from_black_alpha(115),
 };
 
@@ -57,7 +59,7 @@ pub const DARK: Colors = Colors {
     bg: Color32::from_rgb(19, 16, 22),
     surface: Color32::from_rgb(30, 26, 33),
     surface_2: Color32::from_rgb(44, 40, 47),
-    room: Color32::from_rgb(19, 16, 22),
+    glass: Color32::from_rgb(19, 16, 22),
     border: Color32::from_rgb(55, 51, 58),
     border_strong: Color32::from_rgb(133, 127, 136),
     text: Color32::from_rgb(235, 227, 230),
@@ -76,6 +78,7 @@ pub const DARK: Colors = Colors {
     brand_tint: Color32::from_rgb(46, 61, 75),
     shadow_pop: Color32::from_black_alpha(153),
     shadow_modal: Color32::from_rgb(44, 40, 47),
+    shadow_edge: Color32::from_black_alpha(102),
     scrim: Color32::from_black_alpha(115),
 };
 
