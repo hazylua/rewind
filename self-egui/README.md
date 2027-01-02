@@ -20,13 +20,15 @@ if ui.add(Button::new(Variant::Primary, "Save")).clicked() { /* … */ }
 cargo run -p self-egui-gen -- path\to\designs\systems\self
 ```
 
-This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files, with the colors of its default theme, Plum and sky, and `src/drawing.rs`, the wordmark's shapes, from its `brand/wordmark.json`. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
+This writes `src/tokens.rs` and `DESIGN_SYSTEM_VERSION` from SELF's token files, with the colors of its default theme, Plum and sky, `src/drawing.rs`, the wordmark's shapes, from its `brand/wordmark.json`, and `src/hand_drawn.rs`, the sidebar's edge and divider and the five focus boxes, from its `drawings/room.json`. Changes to components are in SELF's changelog and have to be applied to the widgets by hand.
 
 ## Differences from SELF
 
-- The Room (header, sidebar and footer) is opaque. egui can't blur what is behind it.
+- Glass (header, sidebar, footer and menus) is opaque. egui can't blur what is behind it.
 - The wordmark is drawn into a texture at the screen's scale, because egui can't fill the letters' outlines itself.
 - The wordmark isn't a link, so its underscore shows only under the pointer. It blinks there even when the system asks for less motion, which egui doesn't report.
+- The five focus boxes go in turn to whatever takes focus next, not to neighbors by their position.
+- A dialog keeps its actions at the end of its foot in every window, because it is never under 512 wide.
 - A narrow window has a Menu button in its top bar instead of a Tab bar at the bottom.
 - A sheet keeps SELF's insets for a narrow window, 16, at every width.
 - A sheet's content ends 16 above the window's edge, not 40, because it fills the window instead of scrolling.

@@ -3,8 +3,10 @@ mod chip;
 mod dialog;
 mod dot;
 mod facts;
+mod focus;
 mod form;
 mod frame;
+mod hand_drawn;
 mod icon;
 mod menu;
 mod meter;
@@ -42,6 +44,8 @@ pub use wordmark::wordmark;
 pub use work_area::{hatch, work_area};
 
 use egui::{Color32, Response};
+
+use focus::focus_box;
 
 use crate::tokens::Colors;
 

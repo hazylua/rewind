@@ -3,7 +3,7 @@ use egui::{
     vec2,
 };
 
-use super::Icon;
+use super::{Icon, focus_box};
 use crate::{theme, tokens};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -82,15 +82,7 @@ impl Widget for Button<'_> {
         let painter = ui.painter();
         let stroke = Stroke::new(1.0, border);
         painter.rect(rect, tokens::SIZE_RADIUS_CTL, fill, stroke, StrokeKind::Inside);
-        if response.has_focus() {
-            let ring = Stroke::new(2.0, colors.accent);
-            painter.rect_stroke(
-                rect.expand(2.0),
-                tokens::SIZE_RADIUS_CTL,
-                ring,
-                StrokeKind::Outside,
-            );
-        }
+        focus_box(ui, &response, rect, 2.0);
         if let Some(icon) = self.icon {
             icon.paint(painter, Rect::from_center_size(rect.center(), Icon::SIZE), text);
         } else {
